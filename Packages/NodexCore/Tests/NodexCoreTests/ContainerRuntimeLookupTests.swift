@@ -6,6 +6,7 @@ import Testing
 /// The probe and every later container command must mean the same program (issue #138). The generated commands are
 /// read as text and looked up in tables of invented servers; the two scripts with their own lookup also run in sh
 /// with stand-ins.
+@Suite(.shellRunDiagnostics)
 struct ContainerRuntimeLookupTests {
     struct Server: CustomTestStringConvertible, Sendable {
         let testDescription: String
@@ -90,37 +91,24 @@ struct ContainerRuntimeLookupTests {
     /// The fixed path cannot be faked in a test, so the script runs with a folder of its own in its place.
     @Test(arguments: [(["docker"], false, "docker"), (["podman"], true, "podman"), ([], true, "local"), ([], false, "none")])
     func discoveryAndSupportFindTheSameRuntime(onPath: [String], hasLocal: Bool, expected: String) throws {
-        let folder = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nodex-lookup-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let path = folder.appendingPathComponent("path"), local = folder.appendingPathComponent("local")
-        for directory in [path, local] {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        }
-        func add(_ name: String, to directory: URL, _ body: String) throws {
-            let file = directory.appendingPathComponent(name)
-            try "#!/bin/sh\n\(body)\n".write(to: file, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
-        }
-        for name in onPath { try add(name, to: path, "echo ran-\(name)") }
-        if hasLocal { try add("docker", to: local, "echo ran-local") }
+        var path = try ShellFixture("lookup-path")
+        defer { path.remove() }
+        for name in onPath { try path.add(name, "echo ran-\(name)") }
+
+        let local = try ShellFixture("lookup-local", standIns: hasLocal ? ["docker": "echo ran-local"] : [:])
+        defer { local.remove() }
+        _ = try local.run(":")
+        let localDocker = local.programs.appendingPathComponent("docker").path
 
         // Only the lookup is run: no other program of the machine is asked anything.
         func lookup(_ script: String, from first: String, to last: String, name: String) throws -> String {
             let start = try #require(script.range(of: first)), end = try #require(script.range(of: last))
             let part = script[start.lowerBound..<end.lowerBound]
-                .replacingOccurrences(of: "/usr/local/bin/docker", with: local.appendingPathComponent("docker").path)
-            #expect(part.contains(local.path))
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/bin/sh")
-            process.arguments = ["-c", "\(part)\nif [ -n \"$\(name)\" ]; then \"$\(name)\"; else echo ran-none; fi"]
-            process.environment = ["PATH": path.path]
-            let output = Pipe()
-            process.standardOutput = output
-            try process.run()
-            let data = output.fileHandleForReading.readDataToEndOfFile()
-            process.waitUntilExit()
-            return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+                .replacingOccurrences(of: "/usr/local/bin/docker", with: localDocker)
+            #expect(part.contains(localDocker))
+            let result = try path.run("\(part)\nif [ -n \"$\(name)\" ]; then \"$\(name)\"; else echo ran-none; fi")
+            #expect(result.status == 0)
+            return result.output.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         let discovery = try lookup(
             AutoDiscoveryPolicy.containersCommand, from: "_nx_st=absent; _nx_rt=", to: "if [ -n \"$_nx_rt\" ]", name: "_nx_rt")
