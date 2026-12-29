@@ -19,15 +19,22 @@ extension AppViewModel {
         guard !isDemoMode, !serversLoadFailed else { return }
         let now = Date()
         let problems = BackgroundAlertStore.loadState().signInProblems
-        var readable: [UUID] = []
+        var candidates: [UUID: HostConfig] = [:]
+        var order: [UUID] = []
         for server in servers where server.id != selectedServerID {
             if let reason = standingFailure(of: server, problems: problems) {
                 fleetCheck.recordFailure(reason, from: server.id, at: now)
-            } else if connectionIssue(for: server) == nil {
-                readable.append(server.id)
+            } else {
+                candidates[server.id] = server
+                order.append(server.id)
             }
         }
-        guard userAsked || autoConnect, fleetCheck.request(readable, at: now, userAsked: userAsked) else { return }
+        // `connectionIssue` reads the Keychain, so it is asked only about a server that is due.
+        guard userAsked || autoConnect,
+            fleetCheck.request(
+                order, at: now, userAsked: userAsked,
+                isReadable: { id in candidates[id].map { connectionIssue(for: $0) == nil } ?? false })
+        else { return }
         fleetCheckTask = Task { [previous = fleetCheckTask] in
             // One that was cancelled a moment ago may still be handing in its results.
             await previous?.value

@@ -80,13 +80,16 @@ public struct FleetCheckTracker: Equatable, Sendable {
     }
 
     /// Queues the servers that are due. True when the caller has to start a run for them; false when none is due or
-    /// the run that goes on takes them along.
-    public mutating func request(_ serverIDs: [UUID], at now: Date, userAsked: Bool) -> Bool {
+    /// the run that goes on takes them along. `isReadable` is asked only about a server that would join the queue,
+    /// because its answer may need a look into the Keychain.
+    public mutating func request(
+        _ serverIDs: [UUID], at now: Date, userAsked: Bool, isReadable: (UUID) -> Bool = { _ in true }
+    ) -> Bool {
         if !isRunning { askedInThisRun = [] }
         for id in serverIDs where turns[id] == nil {
             if let index = queue.firstIndex(where: { $0.serverID == id }) {
                 queue[index].userAsked = queue[index].userAsked || userAsked
-            } else if isDue(id, at: now, userAsked: userAsked) {
+            } else if isDue(id, at: now, userAsked: userAsked), isReadable(id) {
                 queue.append(Request(serverID: id, userAsked: userAsked))
             }
         }
