@@ -90,7 +90,7 @@ struct BackgroundChecksView: View {
                         title: finding.title,
                         value: finding.severity.rawValue.capitalized,
                         leadingIcon: "exclamationmark.triangle",
-                        leadingIconColor: color(for: finding.severity)
+                        leadingIconColor: finding.severity.color
                     )
                 }
                 CardRow(
@@ -129,20 +129,12 @@ struct BackgroundChecksView: View {
         switch report.status {
         case .off: return ("bell.slash", DS.textSecondary)
         case .waiting: return ("hourglass", DS.textSecondary)
-        case .findings(let severity): return ("bell.badge.fill", color(for: severity))
+        case .findings(let severity): return (icon: "bell.badge.fill", color: severity.color)
         case .outOfDate: return ("clock.badge.exclamationmark", DS.warning)
         case .snoozed: return ("zzz", DS.textSecondary)
         case .changedSince: return ("arrow.triangle.2.circlepath", DS.textSecondary)
         case .incomplete: return ("circle.dashed", DS.textSecondary)
         case .clear: return ("checkmark.circle.fill", DS.success)
-        }
-    }
-
-    private func color(for severity: HealthRuleSeverity) -> Color {
-        switch severity {
-        case .info: return DS.textSecondary
-        case .warning: return DS.warning
-        case .critical: return DS.destructive
         }
     }
 }

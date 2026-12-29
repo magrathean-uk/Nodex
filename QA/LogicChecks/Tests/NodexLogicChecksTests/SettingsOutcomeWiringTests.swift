@@ -206,4 +206,29 @@ struct SettingsOutcomeWiringTests {
             """
         #expect(try SourceHarness.run(sourceFiles: [], program: program, linkNodexCore: true).hasSuffix("ok\n"))
     }
+
+    /// Health Rules and Background Checks show a finding in the same colour, because both ask the severity for it.
+    /// Each finding also names its severity, so the colour is not the only sign.
+    @Test func bothToolsTakeTheColourOfAFindingFromItsSeverity() throws {
+        let health = "Nodex/UI/Screens/Settings/Tools/HealthRulesToolView.swift"
+        let background = "Nodex/UI/Screens/Settings/Tools/BackgroundChecksView.swift"
+        let mapping = try ConnectionLifecycleRuntimeTests.declaration("extension HealthRuleSeverity {", in: health)
+        let output = try SourceHarness.run(
+            sourceFiles: [],
+            program: """
+                import NodexCore
+                enum Color: String { case secondary, warning, destructive }
+                enum DS { static let textSecondary = Color.secondary, warning = Color.warning, destructive = Color.destructive }
+                \(mapping)
+                for severity in [HealthRuleSeverity.info, .warning, .critical] { print(severity.rawValue, severity.color) }
+                """,
+            linkNodexCore: true)
+        #expect(output == "info secondary\nwarning warning\ncritical destructive\n")
+        for path in [health, background] {
+            let view = try SourceHarness.text(path)
+            #expect(view.contains("value: finding.severity.rawValue.capitalized"), "\(path)")
+            #expect(view.contains("leadingIconColor: finding.severity.color"), "\(path)")
+        }
+        #expect(try SourceHarness.text(background).contains("color: severity.color"))
+    }
 }
