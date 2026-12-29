@@ -306,6 +306,22 @@ struct DestructiveActionConfirmationSourceTests {
         #expect(Self.functionBody(vm, "performDockerAction").contains("PowerExecutionGuard.allows(expected: expectedServerID"))
     }
 
+    /// The outcome of a container password reaches the screen only through `PasswordPromptTracker`, which drops it
+    /// after a switch of the server or when the prompt was opened again.
+    @Test
+    func aLateContainerPasswordErrorPassesTheTracker() throws {
+        let code = try Self.code("Nodex/UI/Screens/Docker/DockerView.swift")
+        let sheet = Self.functionBody(code, "sudoPasswordSheet")
+        #expect(Self.matches(sheet, #"let attempt = sudoPrompt\.begin\(selection: viewModel\.serverSelections\)\s*Task \{"#))
+        #expect(Self.matches(sheet, #"let error = await viewModel\.useSudoPasswordForContainers\(password, expectedServerID: server\.id\)\s*sudoPrompt\.finish\(attempt, message: error, selection: viewModel\.serverSelections\)"#))
+        #expect(Self.matches(code, #"onChange\(of: viewModel\.selectedServerID\)[^}]*sudoPrompt\.reset\(\)"#))
+        #expect(Self.matches(code, #"sudoPrompt\.open\(\)\s*sudoPromptServer = SudoPromptServer\("#))
+        #expect(sheet.contains("onCancel: { sudoPrompt.cancel() }"))
+        #expect(Self.occurrences(code, "useSudoPasswordForContainers(") == 1)
+        let model = try Self.code("Nodex/App/AppViewModel.swift")
+        #expect(model.contains("didSet { if selectedServerID != oldValue { serverSelections += 1;"))
+    }
+
     /// Issue #26 items 25, 32, 35, read from the real view sources with comments and strings blanked.
     @Test
     func dockerDetailShowsFailuresAndLogsKeepNewestLoad() throws {

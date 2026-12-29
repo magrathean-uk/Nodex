@@ -15,7 +15,7 @@ struct DockerView: View {
     @State private var closedDetailNotice: String?
     /// The server a sudo password is being typed for; nil while the prompt is closed.
     @State private var sudoPromptServer: SudoPromptServer?
-    @State private var sudoPasswordError: String?
+    @State private var sudoPrompt = PasswordPromptTracker()
 
     /// The newest container action on this server that failed or whose outcome is unknown, until it is dismissed or
     /// a later action on the same container replaces it. Read from the view model's record, so closing the detail
@@ -132,7 +132,7 @@ struct DockerView: View {
         // A prompt and its error belong to the server they were opened for.
         .onChange(of: viewModel.selectedServerID) { _, _ in
             sudoPromptServer = nil
-            sudoPasswordError = nil
+            sudoPrompt.reset()
         }
         .outcomeRefreshable { await viewModel.refreshOrConnect(scope: .docker) }
         .sheet(item: $selectedContainer) { container in
@@ -151,12 +151,13 @@ struct DockerView: View {
             message: "Nodex uses it to list containers on \(server.name) until the connection ends. To keep it, save it in the server settings.",
             confirmTitle: "Use",
             onConfirm: { password in
-                sudoPasswordError = nil
+                let attempt = sudoPrompt.begin(selection: viewModel.serverSelections)
                 Task {
-                    sudoPasswordError = await viewModel.useSudoPasswordForContainers(password, expectedServerID: server.id)
+                    let error = await viewModel.useSudoPasswordForContainers(password, expectedServerID: server.id)
+                    sudoPrompt.finish(attempt, message: error, selection: viewModel.serverSelections)
                 }
             },
-            onCancel: {}
+            onCancel: { sudoPrompt.cancel() }
         )
         .presentationDetents([.medium])
     }
@@ -306,11 +307,12 @@ struct DockerView: View {
 
     @ViewBuilder
     private var sudoAccessButtons: some View {
-        if let sudoPasswordError {
-            Label(sudoPasswordError, systemImage: "exclamationmark.triangle")
+        if let message = sudoPrompt.message {
+            Label(message, systemImage: "exclamationmark.triangle")
                 .foregroundStyle(DS.destructive)
         }
         Button {
+            sudoPrompt.open()
             sudoPromptServer = SudoPromptServer(id: viewModel.hostConfig.id, name: viewModel.hostConfig.displayName)
         } label: {
             Label("Enter sudo password", systemImage: "key")
