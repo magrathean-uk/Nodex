@@ -71,7 +71,7 @@ struct AlertOverrideRefreshRuntimeTests {
     private static let scenarios = #"""
 
         @MainActor func show(_ label: String, _ model: AppViewModel) {
-            print("\(label) listed=\(model.listedAlerts.count) snoozed=\(model.snoozedAlerts.count)"
+            print("\(label) listed=\(model.alertsBySnooze.listed.count) snoozed=\(model.alertsBySnooze.snoozed.count)"
                 + " acknowledged=\(model.alerts.filter { $0.localState?.isAcknowledged == true }.count)")
         }
 

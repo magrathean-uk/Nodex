@@ -13,31 +13,24 @@ struct AlertsExpandableSection: View {
     /// One per view: with two windows, closing one must not stop the poll of the other.
     @State private var pollOwner = UUID().uuidString
 
-    private var alerts: [AlertItem] { viewModel.listedAlerts }
-    private var snoozedCount: Int { viewModel.snoozedAlerts.count }
     private var hasGaps: Bool { !viewModel.alertsCheck.gaps.isEmpty }
-    private var counts: AlertsDisclosurePolicy.Counts {
-        AlertsDisclosurePolicy.counts(resolvedFlags: alerts.map(\.isResolved))
-    }
-    private var summary: AlertsCheckStatus.Summary {
-        viewModel.alertsCheck.summary(active: counts.active, resolved: counts.resolved)
-    }
-    private var criticalCount: Int { alerts.filter { $0.severity == .critical && !$0.isResolved }.count }
-    private var badgeColor: Color {
-        if criticalCount > 0 { return DS.destructive }
-        if counts.active > 0 { return DS.warning }
-        return DS.textSecondary
-    }
 
     var body: some View {
+        // Read once per update, so that the label, the counts and the rows agree when a snooze ends meanwhile.
+        let reading = viewModel.alertsBySnooze
+        let alerts = reading.listed
+        let snoozedCount = reading.snoozed.count
+        let counts = AlertsDisclosurePolicy.counts(resolvedFlags: alerts.map(\.isResolved))
+        let summary = viewModel.alertsCheck.summary(active: counts.active, resolved: counts.resolved)
+        let labelColor = headerColor(summary, alerts: alerts)
         Section {
             DisclosureGroup(isExpanded: $isExpanded) {
-                alertsList
+                alertsList(alerts, summary: summary, snoozedCount: snoozedCount)
             } label: {
                 LabeledContent {
-                    Text(headerValue)
+                    Text(headerValue(summary, snoozedCount: snoozedCount))
                         .monospacedDigit()
-                        .foregroundStyle(headerColor)
+                        .foregroundStyle(labelColor)
                         .contentTransition(.numericText())
                         .animation(DS.valueChange, value: counts.active)
                 } label: {
@@ -45,7 +38,7 @@ struct AlertsExpandableSection: View {
                         Text("Alerts")
                     } icon: {
                         Image(systemName: counts.active == 0 ? "bell" : "bell.badge.fill")
-                            .foregroundStyle(headerColor)
+                            .foregroundStyle(labelColor)
                     }
                 }
             }
@@ -80,7 +73,7 @@ struct AlertsExpandableSection: View {
         }
     }
 
-    private var headerValue: String {
+    private func headerValue(_ summary: AlertsCheckStatus.Summary, snoozedCount: Int) -> String {
         switch summary {
         case .unchecked: return "Not checked"
         case .checking: return "Checking…"
@@ -92,9 +85,11 @@ struct AlertsExpandableSection: View {
         }
     }
 
-    private var headerColor: Color {
+    private func headerColor(_ summary: AlertsCheckStatus.Summary, alerts: [AlertItem]) -> Color {
         switch summary {
-        case .checked(_, _, let active, _, _): return active == 0 ? DS.textSecondary : badgeColor
+        case .checked(_, _, let active, _, _):
+            if active == 0 { return DS.textSecondary }
+            return alerts.contains { $0.severity == .critical && !$0.isResolved } ? DS.destructive : DS.warning
         case .failed: return DS.warning
         default: return DS.textSecondary
         }
@@ -109,7 +104,9 @@ struct AlertsExpandableSection: View {
     }
 
     @ViewBuilder
-    private var alertsList: some View {
+    private func alertsList(
+        _ alerts: [AlertItem], summary: AlertsCheckStatus.Summary, snoozedCount: Int
+    ) -> some View {
         switch summary {
         case .unchecked:
             Label(
@@ -125,9 +122,9 @@ struct AlertsExpandableSection: View {
             }
         case .failed:
             AlertsCheckNotices()
-            alertRows
+            alertRows(alerts)
         case .checked(let at, let minutes, let active, let resolved, let isRefreshing):
-            countsRow(minutes: minutes, active: active, resolved: resolved)
+            countsRow(minutes: minutes, active: active, resolved: resolved, snoozedCount: snoozedCount)
             AlertsCheckNotices()
             Text(
                 (isRefreshing ? "Refreshing. " : "")
@@ -135,7 +132,7 @@ struct AlertsExpandableSection: View {
             )
             .font(.footnote)
             .foregroundStyle(DS.textSecondary)
-            alertRows
+            alertRows(alerts)
         }
         // Always reachable: snooze, acknowledge, journal access and service journals live there.
         NavigationLink {
@@ -151,7 +148,7 @@ struct AlertsExpandableSection: View {
 
     /// Green only when nothing is open, nothing is snoozed and the check saw everything.
     @ViewBuilder
-    private func countsRow(minutes: Int, active: Int, resolved: Int) -> some View {
+    private func countsRow(minutes: Int, active: Int, resolved: Int, snoozedCount: Int) -> some View {
         if active + resolved + snoozedCount > 0 {
             Text("\(active) active, \(resolved) resolved" + (snoozedCount > 0 ? ", \(snoozedCount) snoozed" : ""))
                 .foregroundStyle(DS.textSecondary)
@@ -164,8 +161,7 @@ struct AlertsExpandableSection: View {
         }
     }
 
-    @ViewBuilder
-    private var alertRows: some View {
+    private func alertRows(_ alerts: [AlertItem]) -> some View {
         ForEach(alerts.prefix(AlertsDisclosurePolicy.inlineLimit)) { alert in
             alertRow(alert: alert)
         }
