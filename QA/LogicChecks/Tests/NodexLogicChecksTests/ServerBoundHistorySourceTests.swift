@@ -13,9 +13,11 @@ struct ServerBoundHistorySourceTests {
     func everyRecordedActionCarriesItsServerAndLookupsAreScoped() throws {
         for path in ["Nodex/App/AppViewModel+Services.swift", "Nodex/App/AppViewModel+Docker.swift"] {
             let code = try Self.read(path)
-            let entries = code.components(separatedBy: "ActionTranscriptEntry(").count - 1
+            // Every entry is made from a subject, and every subject names the confirmed server.
+            #expect(!code.contains("ActionTranscriptEntry("), "\(path)")
+            let subjects = code.components(separatedBy: "ActionTranscriptSubject(").count - 1
             let stamped = code.components(separatedBy: "serverID: expectedServerID,").count - 1
-            #expect(entries == stamped, "\(path)")
+            #expect(subjects > 0 && subjects == stamped, "\(path)")
         }
         let helpers = try Self.read("Nodex/App/AppViewModel+Helpers.swift")
         #expect(helpers.contains("ActionTranscriptScope.entries("))

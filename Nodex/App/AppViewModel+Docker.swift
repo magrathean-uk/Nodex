@@ -298,13 +298,11 @@ extension AppViewModel {
             try? await Task.sleep(nanoseconds: 500_000_000)
             triggerHaptic(.success)
             applySimulatedContainerAction(action, containerID: containerID)
+            let subject = ActionTranscriptSubject(
+                serverID: expectedServerID, feature: "docker.\(action.rawValue)", target: containerID, command: command,
+                privilege: "user")
             appendActionTranscript(
-                ActionTranscriptEntry(
-                    serverID: expectedServerID,
-                    feature: "docker.\(action.rawValue)",
-                    target: containerID,
-                    command: command,
-                    privilege: "user",
+                subject.entry(
                     summary: "Simulated \(action.rawValue)",
                     evidence: "demo mode",
                     outcome: .success,
@@ -329,7 +327,9 @@ extension AppViewModel {
             triggerHaptic(.warning)
             return .failure(PowerExecutionGuard.refusal)
         }
-        let privilege = access.privilege == .sudo ? "sudo" : "user"
+        let subject = ActionTranscriptSubject(
+            serverID: expectedServerID, feature: "docker.\(action.rawValue)", target: containerID, command: command,
+            privilege: access.privilege == .sudo ? "sudo" : "user")
         let startedAt = Date()
         do {
             let result = try await monitoringService.performDockerAction(
@@ -338,12 +338,7 @@ extension AppViewModel {
             runningActions.end(running)
             let trimmed = result.trimmingCharacters(in: .whitespacesAndNewlines)
             appendActionTranscript(
-                ActionTranscriptEntry(
-                    serverID: expectedServerID,
-                    feature: "docker.\(action.rawValue)",
-                    target: containerID,
-                    command: command,
-                    privilege: privilege,
+                subject.entry(
                     summary: trimmed.isEmpty ? "Done" : ActionTranscriptFormatter.sanitize(trimmed, maxLength: 180),
                     evidence: ActionTranscriptFormatter.sanitize(trimmed.isEmpty ? "remote command accepted" : trimmed),
                     outcome: .success,
@@ -361,12 +356,7 @@ extension AppViewModel {
             runningActions.end(running)
             let result = QuickActionResult(after: error)
             appendActionTranscript(
-                ActionTranscriptEntry(
-                    serverID: expectedServerID,
-                    feature: "docker.\(action.rawValue)",
-                    target: containerID,
-                    command: command,
-                    privilege: privilege,
+                subject.entry(
                     summary: ActionTranscriptFormatter.sanitize(error.localizedDescription, maxLength: 180),
                     evidence: ActionTranscriptFormatter.sanitize(error.localizedDescription),
                     outcome: result.transcriptOutcome,
