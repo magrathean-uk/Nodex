@@ -147,6 +147,13 @@ struct FleetCheckRuntimeTests {
             /// Every call with all it was given.
             private(set) var writes: [Write] = []
             var readings: [UUID: Date] { Dictionary(writes.map { ($0.serverId, $0.timestamp) }) { $1 } }
+            var latestReadings: [UUID: FleetLatestReadings] {
+                readings.mapValues { date in
+                    var latest = FleetLatestReadings()
+                    latest.record(timestamp: date, cpu: nil, memory: nil, disk: nil)
+                    return latest
+                }
+            }
             func recordLatestReading(
                 serverId: UUID, cpu: Double?, memory: Double?, disk: Double?, diskObservedAt: Date?, timestamp: Date
             ) {
@@ -195,7 +202,8 @@ struct FleetCheckRuntimeTests {
                 .sorted().joined(separator: ",")
             }
             func reason(_ index: Int) -> String {
-                fleetCheck.failure(of: servers[index].id, lastSampleAt: metricsStore.readings[servers[index].id])?
+                fleetCheck.failure(
+                    of: servers[index].id, lastSampleAt: metricsStore.readings[servers[index].id], now: Date())?
                     .message ?? "none"
             }
             func problem(_ index: Int) -> BackgroundSignInProblem? {
@@ -482,6 +490,6 @@ struct FleetCheckRuntimeTests {
         #expect(!overview.contains("await viewModel.refreshFleetReadings") && !overview.contains("cancelFleetCheck"))
         #expect(try body("func forgetBackgroundAlerts(", Self.alerts).contains("fleetCheck.forget(serverID)"))
         let board = try SourceHarness.text("Nodex/UI/Screens/Dashboard/OverviewFleetSnapshot.swift")
-        #expect(board.contains("fleetCheck.failuresFirst(summary.notConnected).prefix(5)"))
+        #expect(board.contains("fleetCheck.failuresFirst(summary.notConnected, now: now).prefix(5)"))
     }
 }

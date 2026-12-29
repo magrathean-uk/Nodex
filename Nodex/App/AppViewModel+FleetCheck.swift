@@ -23,7 +23,9 @@ extension AppViewModel {
         var order: [UUID] = []
         for server in servers where server.id != selectedServerID {
             if let reason = standingFailure(of: server, problems: problems) {
-                fleetCheck.recordFailure(reason, from: server.id, at: now)
+                fleetCheck.recordFailure(
+                    reason, from: server.id, at: now,
+                    lastSampleAt: metricsStore.latestReadings[server.id]?.lastSampleAt)
             } else {
                 candidates[server.id] = server
                 order.append(server.id)
@@ -127,6 +129,7 @@ extension AppViewModel {
         let reason = FleetCheckFailure(signIn)
         // The app itself ended the attempt, so the server did not fail to answer.
         guard !(wasCutShort && reason == .noAnswer) else { return }
-        fleetCheck.recordFailure(reason, from: host.id, at: now)
+        fleetCheck.recordFailure(
+            reason, from: host.id, at: now, lastSampleAt: metricsStore.latestReadings[host.id]?.lastSampleAt)
     }
 }

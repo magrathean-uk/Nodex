@@ -186,11 +186,11 @@ extension AppViewModel {
             // Public IP uses a slow external HTTP call — fire-and-forget so it never
             // blocks the fast-metrics loop. It lands whenever curl finishes.
             let lowPowerMode = Foundation.ProcessInfo.processInfo.isLowPowerModeEnabled
-            let publicIPAge = pollingService.lastPublicIPUpdated.map { fastStart.timeIntervalSince($0) }
             let shouldFetchPublicIP = config.publicIPEnabled
                 && isSceneActive
                 && !lowPowerMode
-                && (publicIPAge ?? .infinity) >= PublicIPPolicy.repeatInterval(after: publicIPRecord)
+                && PublicIPPolicy.isLookupDue(
+                    lastLookupAt: pollingService.lastPublicIPUpdated, record: publicIPRecord, now: fastStart)
             if shouldFetchPublicIP {
                 publicIPTask?.cancel()
                 let token = UUID()

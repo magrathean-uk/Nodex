@@ -187,7 +187,7 @@ struct FleetBoardSection: View {
                         .font(DS.rowSubtitleFont)
                         .foregroundStyle(DS.textSecondary)
                 }
-                ForEach(viewModel.fleetCheck.failuresFirst(summary.notConnected).prefix(5)) { server in
+                ForEach(viewModel.fleetCheck.failuresFirst(summary.notConnected, now: now).prefix(5)) { server in
                     unpolledRow(server, now: now)
                 }
                 if summary.notConnected.count > 5 {
@@ -209,8 +209,10 @@ struct FleetBoardSection: View {
 
     /// A server the app is not connected to: what its last short reading said, or why that brought nothing.
     private func unpolledRow(_ server: FleetUnpolledServer, now: Date) -> some View {
-        let failure = viewModel.fleetCheck.failure(of: server.id, lastSampleAt: server.lastSampleAt)
-        let lastRead = server.lastSampleAt.map { "last read \(fleetAge($0, now: now))" } ?? "never read"
+        let failure = viewModel.fleetCheck.failure(of: server.id, lastSampleAt: server.lastSampleAt, now: now)
+        let lastRead = server.lastSampleAt.map {
+            ClockPolicy.isAhead($0, of: now) ? "last read at an unknown time" : "last read \(fleetAge($0, now: now))"
+        } ?? "never read"
         return CardRow(
             title: server.name,
             subtitle: "\(failure?.message ?? "Not connected"), \(lastRead)",

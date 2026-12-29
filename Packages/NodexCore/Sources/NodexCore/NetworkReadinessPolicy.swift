@@ -74,7 +74,9 @@ public enum NetworkStreamPolicy {
             guard let requestedAt else { return .starting }
             return now.timeIntervalSince(requestedAt) < startTimeout ? .starting : .failed
         }
-        return now.timeIntervalSince(lastFrameAt) <= staleAfter ? .receiving : .interrupted
+        // A frame dated ahead of the clock has no age, so the stream counts as silent until the next one.
+        let isRecent = now.timeIntervalSince(lastFrameAt) <= staleAfter && !ClockPolicy.isAhead(lastFrameAt, of: now)
+        return isRecent ? .receiving : .interrupted
     }
 
     public static func status(
@@ -185,6 +187,12 @@ public enum PublicIPPolicy {
         record.lastAttemptFailed ? 1_800 : 300
     }
 
+    /// Whether the next automatic lookup is due. A last one dated ahead of the clock holds nothing off.
+    public static func isLookupDue(lastLookupAt: Date?, record: PublicIPRecord, now: Date) -> Bool {
+        guard let lastLookupAt, !ClockPolicy.isAhead(lastLookupAt, of: now) else { return true }
+        return now.timeIntervalSince(lastLookupAt) >= repeatInterval(after: record)
+    }
+
     public static func display(
         enabled: Bool, isConnected: Bool, lookupPaused: Bool, record: PublicIPRecord, now: Date
     ) -> PublicIPDisplay {
@@ -193,7 +201,7 @@ public enum PublicIPPolicy {
             let fetchedAt = record.fetchedAt ?? record.lastAttemptAt ?? .distantPast
             // While lookups are paused nothing would notice a change, so the address never counts as current.
             let current = isConnected && !record.lastAttemptFailed && !lookupPaused
-                && now.timeIntervalSince(fetchedAt) <= currentFor
+                && now.timeIntervalSince(fetchedAt) <= currentFor && !ClockPolicy.isAhead(fetchedAt, of: now)
             return current ? .fresh(address) : .cached(address, fetchedAt: fetchedAt)
         }
         guard isConnected else { return .waiting("Connect to look up the public address") }
