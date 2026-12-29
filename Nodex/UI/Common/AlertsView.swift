@@ -392,7 +392,7 @@ private struct AlertCard: View {
             leadingIconColor: iconColor,
             action: onSelect,
             accessory: {
-                DSChip(text: alert.statusLabel, style: statusChipStyle)
+                DSChip(text: alert.statusLabel, style: alert.statusChipStyle)
             }
         )
     }
@@ -434,21 +434,6 @@ private struct AlertCard: View {
         case .critical: return DS.destructive
         case .warning: return DS.warning
         case .info: return DS.textSecondary
-        }
-    }
-
-    private var statusChipStyle: DSChipStyle {
-        if alert.isSnoozedAway {
-            return .statusNeutral
-        }
-        if alert.localState?.isAcknowledged == true && !alert.isResolved {
-            return .statusWarning
-        }
-        switch alert.currentServiceState {
-        case .failed: return .statusDanger
-        case .running: return .statusSuccess
-        case .stopped: return .statusNeutral
-        case .other: return alert.isResolved ? .statusNeutral : .statusWarning
         }
     }
 }
@@ -506,7 +491,7 @@ private struct AlertDetailView: View {
         Card(title: "Status") {
             CardRow(
                 title: "Current Status",
-                accessory: { DSChip(text: alert.statusLabel, style: statusStyle) }
+                accessory: { DSChip(text: alert.statusLabel, style: alert.statusChipStyle) }
             )
             CardRow(title: "Service", value: alert.serviceName ?? "System")
             CardRow(title: "State", value: alert.currentServiceStateText)
@@ -587,21 +572,6 @@ private struct AlertDetailView: View {
         }
     }
 
-    private var statusStyle: DSChipStyle {
-        if alert.isSnoozedAway {
-            return .statusNeutral
-        }
-        if alert.localState?.isAcknowledged == true && !alert.isResolved {
-            return .statusWarning
-        }
-        switch alert.currentServiceState {
-        case .failed: return .statusDanger
-        case .running: return .statusSuccess
-        case .stopped: return .statusNeutral
-        case .other: return alert.isResolved ? .statusNeutral : .statusWarning
-        }
-    }
-
     private var localStateSummary: String {
         if let localState = alert.localState {
             if localState.isSnoozed(now: .now), let until = localState.snoozedUntil {
@@ -650,6 +620,23 @@ extension AlertItem {
         case .failed: return "Failed"
         case .stopped: return "Stopped"
         case .other(let text): return text.capitalized
+        }
+    }
+
+    /// The style of the status chip, for the list and the detail alike. The order decides, as in `statusLabel`:
+    /// a snooze comes before an acknowledgement, and neither counts once the alert is resolved.
+    fileprivate var statusChipStyle: DSChipStyle {
+        if isSnoozedAway {
+            return .statusNeutral
+        }
+        if localState?.isAcknowledged == true && !isResolved {
+            return .statusWarning
+        }
+        switch currentServiceState {
+        case .failed: return .statusDanger
+        case .running: return .statusSuccess
+        case .stopped: return .statusNeutral
+        case .other: return isResolved ? .statusNeutral : .statusWarning
         }
     }
 }
