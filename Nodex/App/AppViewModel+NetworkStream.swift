@@ -3,6 +3,7 @@ import NodexCore
 import SwiftUI
 
 extension AppViewModel {
+    /// `screen` names one view in one window: two windows can show the same screen.
     func networkStreamScreenAppeared(_ screen: String) {
         _ = networkStreamScreens.add(screen)
     }
@@ -12,6 +13,13 @@ extension AppViewModel {
     func networkStreamScreenDisappeared(_ screen: String) async {
         guard networkStreamScreens.remove(screen) else { return }
         try? await Task.sleep(for: .milliseconds(500))
+        guard networkStreamScreens.isEmpty else { return }
+        await endNetworkStreaming()
+    }
+
+    /// A window shows another tab. The stream goes on while a screen of it is open in any window; the screen that
+    /// this window left lets go of it by itself.
+    func endUnseenNetworkStreaming() async {
         guard networkStreamScreens.isEmpty else { return }
         await endNetworkStreaming()
     }

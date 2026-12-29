@@ -128,10 +128,20 @@ struct NetworkReadinessRuntimeTests {
         #expect(network.contains("PublicIPPolicy.display("))
         #expect(network.contains("InterfaceDetailResolution.resolve("))
         // The list and an interface's detail both keep the live stream; leaving both ends it.
+        // Each open one has a name of its own, because two windows can show the same screen.
         for screen in ["list", "interface"] {
-            #expect(network.contains("viewModel.networkStreamScreenAppeared(\"\(screen)\")"))
-            #expect(network.contains("viewModel.networkStreamScreenDisappeared(\"\(screen)\")"))
+            #expect(network.contains(#"@State private var streamOwner = "\#(screen)-\(UUID().uuidString)""#))
         }
+        for call in ["Appeared", "Disappeared"] {
+            #expect(network.components(separatedBy: "viewModel.networkStreamScreen\(call)(streamOwner)").count == 3)
+            #expect(network.components(separatedBy: "networkStreamScreen\(call)(").count == 3)
+        }
+        let root = try text("Nodex/UI/Navigation/RootTabView.swift")
+        #expect(root.contains("viewModel.endUnseenNetworkStreaming()"))
+        #expect(!root.contains("viewModel.endNetworkStreaming()") && !root.contains("dockerTabActive"))
+        let containers = try text("Nodex/UI/Screens/Docker/DockerView.swift")
+        #expect(containers.contains(#"@State private var pollOwner = "docker-\(UUID().uuidString)""#))
+        #expect(!containers.contains("stopDockerPolling()") && !containers.contains("startDockerPolling()"))
         let grid = try text("Nodex/UI/Screens/Dashboard/OverviewMetricsGrid.swift")
         #expect(grid.contains("viewModel.capabilityGuidance"))
         let banner = try text("Nodex/UI/Common/SudoSuggestionBanner.swift")

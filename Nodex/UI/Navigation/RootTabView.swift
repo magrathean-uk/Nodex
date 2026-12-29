@@ -131,11 +131,10 @@ struct RootTabView: View {
 
     private func updateActiveTabSideEffects(for tab: RootTab) {
         updateNetworkStreaming(for: tab)
-        viewModel.dockerTabActive = (tab == .docker)
     }
     private func updateNetworkStreaming(for tab: RootTab) {
         if tab != .network {
-            Task { await viewModel.endNetworkStreaming() }
+            Task { await viewModel.endUnseenNetworkStreaming() }
         } else if viewModel.connectionState == .connected {
             viewModel.resumeNetworkStreaming()
         } else {

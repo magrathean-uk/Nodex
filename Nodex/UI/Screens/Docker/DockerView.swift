@@ -8,6 +8,8 @@ import NodexCore
 struct DockerView: View {
     @Environment(AppViewModel.self) private var viewModel
     @State private var selectedContainer: DockerContainer? = nil
+    /// One owner per open list, so closing one never stops the containers poll of another window.
+    @State private var pollOwner = "docker-\(UUID().uuidString)"
     @State private var searchText = ""
     @State private var filter: DockerContainerFilter = .all
     @State private var dismissedActionFailures: Set<UUID> = []
@@ -113,8 +115,7 @@ struct DockerView: View {
             updateDockerPollingAccess()
         }
         .onDisappear {
-            viewModel.dockerTabActive = false
-            viewModel.stopDockerPolling()
+            viewModel.releaseDockerPolling(owner: pollOwner)
         }
         .onChange(of: viewModel.isDemoMode) { _, _ in
             updateDockerPollingAccess()
@@ -163,13 +164,11 @@ struct DockerView: View {
     }
 
     private func updateDockerPollingAccess() {
-        let canReadDocker = viewModel.hasDockerAccess
-        viewModel.dockerTabActive = canReadDocker
-        if canReadDocker {
-            viewModel.startDockerPolling()
+        if viewModel.hasDockerAccess {
+            viewModel.requestDockerPolling(owner: pollOwner)
             consumePendingContainerRoute()
         } else {
-            viewModel.stopDockerPolling()
+            viewModel.releaseDockerPolling(owner: pollOwner)
         }
     }
 
