@@ -50,13 +50,15 @@ public struct ActionTranscriptEntry: Identifiable, Codable, Equatable, Sendable 
 }
 
 public enum ActionTranscriptScope {
-    /// Newest-first entries recorded for `serverID`, optionally narrowed to one resource and feature.
+    /// Newest-first entries recorded for `serverID`, optionally narrowed to one resource and feature. `featurePrefix`
+    /// ("service.") takes all actions of one kind: a server can have the name of one of its services.
     /// Entries without a server identity are never returned, so older history is not guessed onto a server.
     public static func entries(
         _ all: [ActionTranscriptEntry],
         serverID: UUID,
         target: String? = nil,
         feature: String? = nil,
+        featurePrefix: String? = nil,
         window: ActivityWindow? = nil,
         limit: Int = 12
     ) -> [ActionTranscriptEntry] {
@@ -66,6 +68,7 @@ public enum ActionTranscriptScope {
             if let window, !window.contains(entry.timestamp) { return false }
             if let target, entry.target != target { return false }
             if let feature, entry.feature != feature { return false }
+            if let featurePrefix, !entry.feature.hasPrefix(featurePrefix) { return false }
             return true
         }
         return Array(filtered.suffix(max(0, limit)).reversed())

@@ -62,16 +62,9 @@ struct ServiceJournalView: View {
 
     private static let lineLimit = 200
 
-    /// The page on screen; nil until one was read.
-    @State private var page: ServiceJournalPage?
-    @State private var readAt = Date()
-    @State private var isLoading = false
-    @State private var errorMessage: String?
-    @State private var windowMinutes = 120
-    /// Where the page ends; nil for the latest entries.
-    @State private var windowEnd: Date?
-    /// The ends of the newer pages passed on the way here, so that Newer goes back over the same ones.
-    @State private var newerWindowEnds: [Date?] = []
+    private static let windowMinutes = 120
+
+    @State private var pager = ServiceJournalPager()
 
     var body: some View {
         NavigationStack {
@@ -93,7 +86,6 @@ struct ServiceJournalView: View {
             }
             .outcomeRefreshable {
                 await refresh()
-                return errorMessage == nil ? .succeeded : .failed
             }
         }
     }
@@ -112,31 +104,31 @@ struct ServiceJournalView: View {
     private var journalSection: some View {
         Card(title: "Journal") {
             pagingControls
-            if isLoading {
+            if pager.isLoading {
                 LabeledContent("Loading logs…") {
                     ProgressView()
                 }
-            } else if let errorMessage {
+            } else if let errorMessage = pager.errorMessage {
                 EmptyStateCard(
                     icon: "exclamationmark.triangle.fill",
                     title: "Unable to load logs",
                     subtitle: errorMessage
                 )
-            } else if (page?.lines ?? []).isEmpty {
+            } else if (pager.page?.lines ?? []).isEmpty {
                 EmptyStateCard(
                     icon: "doc.text.magnifyingglass",
                     title: "No recent logs",
                     subtitle: "No journal entries found for this service."
                 )
             } else {
-                journalLines(page?.lines ?? [])
+                journalLines(pager.page?.lines ?? [])
             }
         }
     }
 
     @ViewBuilder
     private func journalLines(_ lines: [String]) -> some View {
-        if page?.reachedLimit == true {
+        if pager.page?.reachedLimit == true {
             Text("Only the newest \(Self.lineLimit) entries of this period are shown. Older continues before them.")
                 .font(.footnote)
                 .foregroundStyle(DS.textSecondary)
@@ -151,17 +143,17 @@ struct ServiceJournalView: View {
             Button("Older") {
                 Task { await loadOlder() }
             }
-            .disabled(isLoading || page == nil)
+            .disabled(pager.isLoading || pager.page == nil)
 
             Button("Latest") {
                 Task { await jumpToLatest() }
             }
-            .disabled(isLoading || windowEnd == nil)
+            .disabled(pager.isLoading || pager.isLatest)
 
             Button("Newer") {
                 Task { await loadNewer() }
             }
-            .disabled(isLoading || windowEnd == nil)
+            .disabled(pager.isLoading || pager.isLatest)
         }
         .buttonStyle(.bordered)
         .controlSize(.small)
@@ -185,32 +177,31 @@ struct ServiceJournalView: View {
         }
     }
 
+    /// What came of this read, for the feedback of a pull to refresh; a read that a newer one replaced says nothing.
     @MainActor
-    private func refresh() async {
-        isLoading = true
-        errorMessage = nil
-        page = nil
+    @discardableResult
+    private func refresh() async -> RefreshFeedback {
+        let read = pager.begin(minutes: Self.windowMinutes, at: Date())
+        let result: Result<ServiceJournalPage, any Error>
         do {
-            readAt = Date()
-            page = try await viewModel.fetchServiceJournal(
-                serviceName: service.name,
-                expectedServerID: serverID,
-                lines: Self.lineLimit,
-                minutesBack: windowMinutes,
-                windowEnd: windowEnd
-            )
+            result = .success(
+                try await viewModel.fetchServiceJournal(
+                    serviceName: service.name,
+                    expectedServerID: serverID,
+                    lines: Self.lineLimit,
+                    minutesBack: read.minutes,
+                    windowEnd: read.windowEnd
+                ))
         } catch {
-            errorMessage = error.localizedDescription
+            result = .failure(error)
         }
-        isLoading = false
+        guard pager.finish(read, with: result) else { return .skipped }
+        return pager.errorMessage == nil ? .succeeded : .failed
     }
 
     private var windowSummary: String {
-        let end = windowEnd ?? readAt
-        let windowStart = end.addingTimeInterval(-Double(windowMinutes * 60))
-        // A full page begins at its oldest entry, not at the start of the period that was asked for.
-        let start = page?.reachedLimit == true ? page?.oldest ?? windowStart : windowStart
-        return "\(timeLabel(start)) to \(timeLabel(end))"
+        guard let period = pager.period else { return "" }
+        return "\(timeLabel(period.start)) to \(timeLabel(period.end))"
     }
 
     private func timeLabel(_ date: Date) -> String {
@@ -219,23 +210,20 @@ struct ServiceJournalView: View {
 
     @MainActor
     private func loadOlder() async {
-        guard let page else { return }
-        newerWindowEnds.append(windowEnd)
-        windowEnd = page.olderWindowEnd(windowEnd: windowEnd, readAt: readAt, windowMinutes: windowMinutes)
+        guard pager.showOlder() else { return }
         await refresh()
     }
 
     @MainActor
     private func jumpToLatest() async {
-        windowEnd = nil
-        newerWindowEnds = []
+        pager.showLatest()
         await refresh()
     }
 
     @MainActor
     private func loadNewer() async {
-        guard windowEnd != nil else { return }
-        windowEnd = newerWindowEnds.isEmpty ? nil : newerWindowEnds.removeLast()
+        guard !pager.isLatest else { return }
+        pager.showNewer()
         await refresh()
     }
 }

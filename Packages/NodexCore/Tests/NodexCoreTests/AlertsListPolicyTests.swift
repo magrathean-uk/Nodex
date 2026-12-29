@@ -189,3 +189,76 @@ struct ServiceJournalPageTests {
         #expect(ServiceJournalPage(raw: "-- No entries --\n", limit: 2).lines.isEmpty)
     }
 }
+
+/// Overlapping reads of the journal sheet: the first load, a pull to refresh and the paging buttons.
+struct ServiceJournalPagerTests {
+    private struct Failure: LocalizedError { var errorDescription: String? }
+    private let noon = Date(timeIntervalSince1970: 1_780_228_800)  // 2026-05-31 12:00:00 UTC
+
+    private func page(_ seconds: Int, limit: Int = 200) -> ServiceJournalPage {
+        ServiceJournalPage(raw: "2026-05-31T12:00:\(String(format: "%02d", seconds))+0000 host web[1]: line", limit: limit)
+    }
+
+    /// `#expect` cannot call a mutating member itself.
+    private func finish(
+        _ pager: inout ServiceJournalPager, _ read: ServiceJournalPager.Read, _ result: Result<ServiceJournalPage, any Error>
+    ) -> Bool { pager.finish(read, with: result) }
+
+    private func older(_ pager: inout ServiceJournalPager) -> Bool { pager.showOlder() }
+
+    @Test func onlyTheNewestReadChangesTheScreenInEitherOrder() {
+        for olderFirst in [true, false] {
+            for older: Result<ServiceJournalPage, any Error> in [.success(page(1)), .failure(Failure(errorDescription: "old"))] {
+                var pager = ServiceJournalPager()
+                let first = pager.begin(minutes: 120, at: noon)
+                let second = pager.begin(minutes: 120, at: noon.addingTimeInterval(5))
+                if olderFirst {
+                    #expect(!finish(&pager, first, older))
+                    #expect(pager.isLoading && pager.page == nil && pager.errorMessage == nil, "the newest is still on its way")
+                }
+                #expect(finish(&pager, second, .success(page(2))))
+                if !olderFirst { #expect(!finish(&pager, first, older)) }
+                #expect(!pager.isLoading && pager.page == page(2) && pager.errorMessage == nil)
+                #expect(pager.period?.end == noon.addingTimeInterval(5))
+            }
+        }
+    }
+
+    @Test func anOldSuccessDoesNotHideANewError() {
+        var pager = ServiceJournalPager()
+        let first = pager.begin(minutes: 120, at: noon)
+        let second = pager.begin(minutes: 120, at: noon)
+        #expect(finish(&pager, second, .failure(Failure(errorDescription: "new"))))
+        #expect(!finish(&pager, first, .success(page(1))))
+        #expect(pager.errorMessage == "new" && pager.page == nil && !pager.isLoading)
+        _ = pager.begin(minutes: 120, at: noon)
+        #expect(pager.errorMessage == nil && pager.isLoading)
+    }
+
+    /// A read keeps the interval it began with, and paging starts at the page on screen.
+    @Test func pagingGoesBackOverTheSamePages() {
+        var pager = ServiceJournalPager()
+        #expect(!older(&pager) && pager.isLatest, "nothing is on screen yet")
+        let latest = pager.begin(minutes: 120, at: noon.addingTimeInterval(60))
+        #expect(!older(&pager), "the page is still on its way")
+        #expect(finish(&pager, latest, .success(page(10, limit: 1))))
+        #expect(pager.period?.start == noon.addingTimeInterval(10), "a full page begins at its oldest entry")
+
+        #expect(older(&pager))
+        #expect(latest.windowEnd == nil)
+        let second = pager.begin(minutes: 120, at: noon.addingTimeInterval(300))
+        #expect(second.windowEnd == noon.addingTimeInterval(11))
+        #expect(finish(&pager, second, .success(page(5))))
+        #expect(older(&pager))
+        let oldest = pager.begin(minutes: 120, at: noon.addingTimeInterval(400))
+        #expect(oldest.windowEnd == noon.addingTimeInterval(11 - 7_200))
+        #expect(finish(&pager, oldest, .success(page(1))))
+
+        pager.showNewer()
+        #expect(pager.begin(minutes: 120, at: noon).windowEnd == second.windowEnd)
+        pager.showNewer()
+        #expect(pager.isLatest)
+        pager.showLatest()
+        #expect(pager.begin(minutes: 120, at: noon).windowEnd == nil)
+    }
+}

@@ -129,9 +129,11 @@ extension AppViewModel {
     func recentActionTranscripts(
         for target: String? = nil,
         serverID: UUID,
+        featurePrefix: String? = nil,
         window: ActivityWindow? = nil,
         limit: Int = 12
     ) -> [ActionTranscriptEntry] {
-        ActionTranscriptScope.entries(actionTranscripts, serverID: serverID, target: target, window: window, limit: limit)
+        ActionTranscriptScope.entries(
+            actionTranscripts, serverID: serverID, target: target, featurePrefix: featurePrefix, window: window, limit: limit)
     }
 }
