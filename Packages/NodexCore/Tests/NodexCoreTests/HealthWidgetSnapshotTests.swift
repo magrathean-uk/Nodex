@@ -17,8 +17,8 @@ struct HealthWidgetSnapshotTests {
         HealthWidgetSnapshot(access: access, rows: rows, expectedServerCount: expected == -1 ? rows.count : expected)
     }
 
-    private func summary(_ s: HealthWidgetSnapshot?, staleAfter: TimeInterval = 3600) -> HealthWidgetSummary {
-        HealthWidgetSummary(snapshot: s, now: t0, staleAfter: staleAfter)
+    private func summary(_ s: HealthWidgetSnapshot?) -> HealthWidgetSummary {
+        HealthWidgetSummary(snapshot: s, now: t0, staleAfter: 3600)
     }
 
     // MARK: Codec
@@ -89,7 +89,8 @@ struct HealthWidgetSnapshotTests {
         let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
         #expect(Set(object.keys) == ["schemaVersion", "access", "rows", "expectedServerCount"])
         let rows = try #require(object["rows"] as? [[String: Any]])
-        #expect(Set(rows[0].keys) == ["serverID", "checkedAt", "status", "partial"])
+        let first = try #require(rows.first)
+        #expect(Set(first.keys) == ["serverID", "checkedAt", "status", "partial"])
         let access = try #require(object["access"] as? [String: Any])
         #expect(Set(access.keys) == ["kind", "until"])
     }
@@ -190,8 +191,8 @@ struct HealthWidgetSnapshotTests {
 
     // MARK: Evaluation mapping
 
-    private func finding(_ severity: HealthRuleSeverity, title: String = "x") -> HealthFinding {
-        HealthFinding(ruleID: UUID(), title: title, message: "m", severity: severity)
+    private func finding(_ severity: HealthRuleSeverity) -> HealthFinding {
+        HealthFinding(ruleID: UUID(), title: "x", message: "m", severity: severity)
     }
 
     private func map(
@@ -370,7 +371,13 @@ struct HealthWidgetSnapshotTests {
         let snap = snapshot([row(.clear)], expected: 4)
         #expect(HealthWidgetSnapshot.decode(try snap.encode())?.expectedServerCount == 4)
         let old = #"{"schemaVersion":1,"access":{"kind":"lifetime"},"rows":[]}"#
-        #expect(HealthWidgetSnapshot.decode(Data(old.utf8))?.expectedServerCount == nil)
+        // An unreadable file shows "unavailable", so the old file must decode; a count of zero would not be unknown.
+        let decoded = try #require(HealthWidgetSnapshot.decode(Data(old.utf8)))
+        #expect(decoded.access == .lifetime)
+        #expect(decoded.rows.isEmpty)
+        #expect(decoded.expectedServerCount == nil)
+        #expect(!summary(decoded).coverageKnown)
+        #expect(summary(decoded).display == .empty)
     }
 
     @Test func latestCheckIsTheNewestRow() {

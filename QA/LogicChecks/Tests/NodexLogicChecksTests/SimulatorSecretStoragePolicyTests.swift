@@ -3,19 +3,9 @@ import Testing
 
 struct SimulatorSecretStoragePolicyTests {
     @Test
-    func uiTestsUseInMemoryFallbackOnly() {
-        #expect(
-            SimulatorSecretStoragePolicy.storage(for: .init(isUITest: true, hasUserDefaultsValue: false))
-                == .inMemoryFallback
-        )
-    }
-
-    @Test
-    func developerSimulatorCanReuseUserDefaultsFallback() {
-        #expect(
-            SimulatorSecretStoragePolicy.storage(for: .init(isUITest: false, hasUserDefaultsValue: true))
-                == .userDefaultsFallback
-        )
+    func onlyUITestsUseTheInMemoryFallback() {
+        #expect(SimulatorSecretStoragePolicy.storage(isUITest: true) == .inMemoryFallback)
+        #expect(SimulatorSecretStoragePolicy.storage(isUITest: false) == .userDefaultsFallback)
     }
 
     @Test

@@ -3,12 +3,12 @@ import Testing
 
 struct SystemdUnitMarkersTests {
     @Test(arguments: ["●", "○", "×", "↻", "*", ""])
-    func serviceColumnsWithOptionalMarker(marker: String) {
+    func serviceColumnsWithOptionalMarker(marker: String) throws {
         let row = "\(marker) foo.service loaded failed failed Foo"
         let parts = SystemdUnitMarkers.droppingLeadingMarker(
             row.split(whereSeparator: { $0.isWhitespace }))
 
-        #expect(parts.count == 5)
+        try #require(parts.count == 5)
         #expect(parts[0] == "foo.service")
         #expect(SystemdServiceStatePolicy.classify(
             load: String(parts[1]), active: String(parts[2]), sub: String(parts[3])

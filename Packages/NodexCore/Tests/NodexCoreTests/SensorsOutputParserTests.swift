@@ -64,9 +64,9 @@ struct SensorsOutputParserTests {
         """
 
     @Test
-    func jsonYieldsTemperaturesOnly() {
+    func jsonYieldsTemperaturesOnly() throws {
         let readings = SensorsOutputParser.parse(Self.json)
-        #expect(readings.map { "\($0.sensorName)/\($0.label)" } == [
+        try #require(readings.map { "\($0.sensorName)/\($0.label)" } == [
             "amdgpu-pci-0300/edge",
             "coretemp-isa-0000/Package id 0",
             "coretemp-isa-0000/Core 0",
@@ -103,12 +103,44 @@ struct SensorsOutputParserTests {
     }
 
     @Test
-    func plainTextStillParses() {
+    func plainTextStillParses() throws {
         let readings = SensorsOutputParser.parse(Self.text)
-        #expect(readings.count == 2)
+        try #require(readings.count == 2)
         #expect(readings[0] == SensorReading(
             sensorName: "coretemp-isa-0000", label: "Package id 0",
             currentCelsius: 52.0, highCelsius: 100.0, criticalCelsius: 100.0))
         #expect(readings[1].label == "Core 0")
+    }
+
+    /// One value line of a chip that hwmon knows as the CPU, in the plain format.
+    private static func line(_ value: String) -> [SensorReading] {
+        SensorsOutputParser.parse("coretemp-isa-0000\nAdapter: ISA adapter\nPackage id 0:  \(value)\n")
+    }
+
+    /// Issue #277: a limit in the place of the reading would show and save 85 degrees that nobody measured.
+    @Test(arguments: [
+        "N/A  (high = +85.0°C, crit = +100.0°C)", "N/A  (crit = +100.0°C, high = +85.0°C)", "N/A",
+        "FAULT  (high = +85.0°C)", "      (high = +85.0°C)", "N/A high = +85.0°C",
+    ])
+    func aLimitIsNoReading(value: String) {
+        #expect(Self.line(value).isEmpty)
+    }
+
+    @Test
+    func limitsAreReadByTheirNames() throws {
+        func limits(_ value: String) throws -> [Double?] {
+            let readings = Self.line(value)
+            try #require(readings.count == 1)
+            return [readings[0].currentCelsius, readings[0].highCelsius, readings[0].criticalCelsius]
+        }
+        #expect(try limits("+52.0°C  (high = +85.0°C, crit = +100.0°C)") == [52, 85, 100])
+        #expect(try limits("+52.0°C  (crit = +100.0°C, high = +85.0°C)") == [52, 85, 100])
+        #expect(try limits("+52.0°C  (low = -273.1°C, high = +85.0°C)") == [52, 85, nil])
+        #expect(try limits("+52.0°C  (crit = +100.0°C, hyst = +97.0°C)") == [52, nil, 100])
+        #expect(try limits("+52.0°C  (crit low = -40.0°C, crit = +100.0°C)") == [52, nil, 100])
+        #expect(try limits("+52.0°C") == [52, nil, nil])
+        // Zero and frost are readings like any other.
+        #expect(try limits("+0.0°C  (high = +85.0°C)") == [0, 85, nil])
+        #expect(try limits("-4.5°C  (high = +85.0°C)") == [-4.5, 85, nil])
     }
 }

@@ -49,14 +49,43 @@ public struct ActionTranscriptEntry: Identifiable, Codable, Equatable, Sendable 
     }
 }
 
+/// What every entry of one action has in common, whatever its outcome. The caller passes only what differs: the
+/// result and its times. A simulated action can record another privilege than the real one, so each has its own.
+public struct ActionTranscriptSubject: Equatable, Sendable {
+    /// The server that the confirmation named, never the one selected when the action ends.
+    public var serverID: UUID
+    public var feature: String
+    public var target: String
+    public var command: String
+    public var privilege: String
+
+    public init(serverID: UUID, feature: String, target: String, command: String, privilege: String) {
+        self.serverID = serverID
+        self.feature = feature
+        self.target = target
+        self.command = command
+        self.privilege = privilege
+    }
+
+    public func entry(
+        summary: String, evidence: String, outcome: ActionTranscriptOutcome, timestamp: Date, duration: TimeInterval
+    ) -> ActionTranscriptEntry {
+        ActionTranscriptEntry(
+            serverID: serverID, feature: feature, target: target, command: command, privilege: privilege,
+            summary: summary, evidence: evidence, outcome: outcome, timestamp: timestamp, duration: duration)
+    }
+}
+
 public enum ActionTranscriptScope {
-    /// Newest-first entries recorded for `serverID`, optionally narrowed to one resource and feature.
+    /// Newest-first entries recorded for `serverID`, optionally narrowed to one resource and feature. `featurePrefix`
+    /// ("service.") takes all actions of one kind: a server can have the name of one of its services.
     /// Entries without a server identity are never returned, so older history is not guessed onto a server.
     public static func entries(
         _ all: [ActionTranscriptEntry],
         serverID: UUID,
         target: String? = nil,
         feature: String? = nil,
+        featurePrefix: String? = nil,
         window: ActivityWindow? = nil,
         limit: Int = 12
     ) -> [ActionTranscriptEntry] {
@@ -66,6 +95,7 @@ public enum ActionTranscriptScope {
             if let window, !window.contains(entry.timestamp) { return false }
             if let target, entry.target != target { return false }
             if let feature, entry.feature != feature { return false }
+            if let featurePrefix, !entry.feature.hasPrefix(featurePrefix) { return false }
             return true
         }
         return Array(filtered.suffix(max(0, limit)).reversed())

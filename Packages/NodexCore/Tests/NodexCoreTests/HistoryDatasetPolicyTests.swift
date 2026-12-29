@@ -41,11 +41,11 @@ struct HistoryDatasetPolicyTests {
         #expect(HistoryOrdering.isOrdered(items, by: { $0 }))
     }
 
-    @Test func exportKeepsEveryObservationAndBlankMissingCells() {
+    @Test func exportKeepsEveryObservationAndBlankMissingCells() throws {
         let rows = observations(2000, cpu: nil)
         let csv = HistoryCSVFormatter.render(rows)
         let lines = csv.split(separator: "\n")
-        #expect(lines.count == 2001)
+        try #require(lines.count == 2001)
         #expect(lines[1].contains(",,,40.0,,5,"))
         #expect(csv.hasSuffix("\n"))
     }

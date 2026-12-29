@@ -21,7 +21,7 @@ struct FeatureExpansionPolicyTests {
 
         let hosts = SSHConfigImportPolicy.parse(raw)
 
-        #expect(hosts.count == 2)
+        try #require(hosts.count == 2)
         #expect(hosts[0].alias == "prod-api")
         #expect(hosts[0].hostname == "10.0.10.42")
         #expect(hosts[0].username == "deploy")
@@ -90,8 +90,9 @@ struct FeatureExpansionPolicyTests {
     @Test
     func healthRuleBulkTargetsAndRuleSetFollowSelectedServerMetadata() {
         let selectedID = UUID(uuidString: "00000000-0000-0000-0000-000000000001") ?? UUID()
-        let siblingID = UUID(uuidString: "00000000-0000-0000-0000-000000000002") ?? UUID()
+        let groupSiblingID = UUID(uuidString: "00000000-0000-0000-0000-000000000002") ?? UUID()
         let otherID = UUID(uuidString: "00000000-0000-0000-0000-000000000003") ?? UUID()
+        let tagSiblingID = UUID(uuidString: "00000000-0000-0000-0000-000000000004") ?? UUID()
 
         let targets = HealthRuleBulkApplyPolicy.availableTargets(
             selectedServerID: selectedID,
@@ -103,24 +104,37 @@ struct FeatureExpansionPolicyTests {
                     tags: ["docker", "edge"]
                 ),
                 HealthRuleTargetServer(
-                    id: siblingID,
+                    id: groupSiblingID,
                     displayName: "web-b",
                     groupName: "prod",
-                    tags: ["docker"]
+                    tags: ["web"]
                 ),
                 HealthRuleTargetServer(
                     id: otherID,
                     displayName: "gpu-a",
                     groupName: "gpu",
                     tags: ["llm"]
+                ),
+                HealthRuleTargetServer(
+                    id: tagSiblingID,
+                    displayName: "build-a",
+                    groupName: "staging",
+                    tags: ["docker"]
                 )
             ]
         )
 
-        #expect(targets.map(\.title).contains("This Server"))
-        #expect(targets.map(\.title).contains("Group: prod"))
-        #expect(targets.map(\.title).contains("Tag: docker"))
-        #expect(!targets.map(\.title).contains("Tag: edge"))
+        // A pack goes to these IDs, so a title over the wrong servers changes the rules of another server.
+        #expect(targets == [
+            HealthRuleBulkTarget(
+                kind: .currentServer, title: "This Server", subtitle: "web-a", serverIDs: [selectedID]),
+            HealthRuleBulkTarget(
+                kind: .group("prod"), title: "Group: prod", subtitle: "2 servers",
+                serverIDs: [selectedID, groupSiblingID]),
+            HealthRuleBulkTarget(
+                kind: .tag("docker"), title: "Tag: docker", subtitle: "2 servers",
+                serverIDs: [selectedID, tagSiblingID])
+        ])
 
         let dockerHostRules = HealthRuleBulkApplyPolicy.ruleSet(for: .dockerHost)
         #expect(dockerHostRules.contains {
@@ -131,10 +145,17 @@ struct FeatureExpansionPolicyTests {
             if case .portClosed(_, let port, _, _) = $0 { return port == 443 }
             return false
         })
+
+        let edited = HealthRule.threshold(id: UUID(), metric: .cpu, warning: 40, critical: 60, enabled: true)
+        let disabled = HealthRule.portClosed(id: UUID(), port: 443, severity: .critical, enabled: false)
+        let applied = HealthRulePackPolicy.adding(dockerHostRules, to: [edited, disabled])
+        #expect(Array(applied.prefix(2)) == [edited, disabled])
+        #expect(applied.count == dockerHostRules.count)
+        #expect(Set(applied.map(\.subject)) == Set(dockerHostRules.map(\.subject)))
     }
 
     @Test
-    func containerGroupingSummarizesComposePodsAndStandalone() {
+    func containerGroupingSummarizesComposePodsAndStandalone() throws {
         let groups = ContainerGroupingPolicy.summarize([
             ContainerGroupMember(
                 id: "web",
@@ -174,7 +195,7 @@ struct FeatureExpansionPolicyTests {
             )
         ])
 
-        #expect(groups.map(\.kind) == [.compose, .pod, .standalone])
+        try #require(groups.map(\.kind) == [.compose, .pod, .standalone])
         #expect(groups[0].title == "site")
         #expect(groups[0].health == .partial)
         #expect(groups[0].runningCount == 1)
@@ -386,8 +407,7 @@ struct FeatureExpansionPolicyTests {
             lines: 300,
             sinceMinutes: 90,
             search: "error",
-            windowEnd: anchor,
-            now: anchor.addingTimeInterval(600)
+            windowEnd: anchor
         )
 
         #expect(command.contains("docker logs"))
@@ -476,24 +496,32 @@ struct FeatureExpansionPolicyTests {
         #expect(report.findings.contains { $0.title.contains("SSH") })
     }
 
-    @Test
-    func autoDiscoveryGroupsCommonLinuxWorkloads() {
-        let raw = """
-        [SERVICES]
-        nginx.service loaded active running nginx
-        postgresql.service loaded active running postgres
-        [CONTAINERS]
-        {"ID":"0123456789ab","Names":"web","Image":"nginx:latest","Labels":"com.docker.compose.project=site,com.docker.compose.service=web"}
-        [PROCESSES]
-        redis-server
-        """
+    /// A section without its last line was cut short. Its rows still count, and it is named as not checked.
+    @Test(arguments: [
+        (nil, []),
+        ("SERVICES", ["Services not checked"]),
+        ("PROCESSES", ["Processes not checked"]),
+        ("CONTAINERS", ["Containers not checked"])
+    ] as [(String?, [String])])
+    func autoDiscoveryGroupsCommonLinuxWorkloads(cutSection: String?, notChecked: [String]) {
+        let sections = [
+            ("SERVICES", """
+            nginx.service loaded active running nginx
+            postgresql.service loaded active running postgres
+            """),
+            ("PROCESSES", "redis-server"),
+            ("CONTAINERS", """
+            {"ID":"0123456789ab","Names":"web","Image":"nginx:latest","Labels":"com.docker.compose.project=site,com.docker.compose.service=web"}
+            """)
+        ]
+        let raw = sections
+            .map { "[\($0)]\n\($1)\n" + ($0 == cutSection ? "" : "NODEX:ok\n") }
+            .joined(separator: "\n")
 
-        let discovered = AutoDiscoveryPolicy.discover(from: raw).workloads
+        let report = AutoDiscoveryPolicy.discover(from: raw)
 
-        #expect(discovered.contains { $0.kind == .web && $0.name == "nginx" })
-        #expect(discovered.contains { $0.kind == .database && $0.name == "postgresql" })
-        #expect(discovered.contains { $0.kind == .container && $0.name == "site/web" })
-        #expect(discovered.contains { $0.kind == .cache && $0.name == "redis" })
+        #expect(Set(report.workloads.map(\.id)) == ["web|nginx", "database|postgresql", "container|site/web", "cache|redis"])
+        #expect(report.notChecked.map(\.title) == notChecked)
     }
 
     @Test
@@ -526,21 +554,31 @@ struct FeatureExpansionPolicyTests {
         #expect(command.contains("[TCP]"))
         #expect(command.contains("[DNS]"))
         #expect(command.contains("[PING]"))
+        for label in [
+            "web (https://example.com)", "ssh (127.0.0.1:22)", "dns (example.com)", "edge (198.51.100.10)"
+        ] {
+            #expect(command.contains(" '\(label)' "), "\(label)")
+        }
 
         let results = UptimeCheckPolicy.parse("""
         [HTTP]
-        web\t200\tok
+        web (https://example.com)\t200\tok
         [TCP]
-        ssh\tfail
+        ssh (127.0.0.1:22)\tfail
         [DNS]
-        dns\tok
+        dns (example.com)\tok
         [PING]
-        edge\tfail
+        edge (198.51.100.10)\tdenied
         """)
 
-        #expect(results.count == 4)
-        #expect(results.first(where: { $0.name == "ssh" })?.isUp == false)
-        #expect(results.first(where: { $0.name == "web" })?.detail == "200")
+        #expect(results.map(\.state) == [.up, .down, .up, .notChecked])
+        // Four answers for four checks: a name that matches no check would add a line for the missing answer.
+        #expect(UptimeCheckPolicy.report(results, for: checks) == """
+        HTTP web (https://example.com): up (200)
+        TCP ssh (127.0.0.1:22): down
+        DNS dns (example.com): up
+        Ping edge (198.51.100.10): not checked (this account may not send a ping)
+        """)
     }
 
     @Test
@@ -620,14 +658,32 @@ struct FeatureExpansionPolicyTests {
         )
 
         let merged = SavedLogSearchPolicy.upsert(updated, into: [first], maxCount: 8)
-        #expect(merged.count == 1)
+        try #require(merged.count == 1)
         #expect(merged[0].id == first.id)
         #expect(merged[0].name == "Hot errors")
         #expect(merged[0].minutesBack == 240)
     }
 
+    /// The limit counts what is left after trimming, so spaces around a search never refuse it.
     @Test
-    func containerIncidentTimelineMergesEventsLogsAndActionsNewestFirst() {
+    func savedDockerSearchAllowsOneHundredAndTwentyCharactersWithoutTheSpacesAround() throws {
+        func saved(_ search: String) throws -> SavedLogSearch {
+            try SavedLogSearchPolicy.makeDocker(
+                name: nil, minutesBack: 180, containerID: "123456789abc", search: search)
+        }
+        let longest = String(repeating: "x", count: 120)
+
+        for search in [longest, "  \(longest)\n"] {
+            #expect(try saved(search).search == longest)
+            #expect(try saved(search).containerID == "123456789abc")
+        }
+        for search in [longest + "x", "  \(longest)x\n"] {
+            #expect(throws: CommandSafetyError.tooLong("Docker log search", max: 120)) { try saved(search) }
+        }
+    }
+
+    @Test
+    func containerIncidentTimelineMergesEventsLogsAndActionsNewestFirst() throws {
         let now = Date(timeIntervalSince1970: 1_720_000_000)
         let entries = ContainerIncidentTimelinePolicy.merge(
             events: [
@@ -658,7 +714,7 @@ struct FeatureExpansionPolicyTests {
             maxEntries: 4
         ).entries
 
-        #expect(entries.count == 4)
+        try #require(entries.count == 4)
         #expect(entries[0].kind == .action)
         #expect(entries[0].title == "docker restart")
         #expect(entries.contains { $0.kind == .event && $0.title == "Die" })
@@ -666,7 +722,7 @@ struct FeatureExpansionPolicyTests {
     }
 
     @Test
-    func serviceIncidentTimelineMergesJournalAndActionsNewestFirst() {
+    func serviceIncidentTimelineMergesJournalAndActionsNewestFirst() throws {
         let now = Date(timeIntervalSince1970: 1_720_000_000)
         let entries = ServiceIncidentTimelinePolicy.merge(
             journalLines: """
@@ -689,7 +745,7 @@ struct FeatureExpansionPolicyTests {
             maxEntries: 3
         ).entries
 
-        #expect(entries.count == 3)
+        try #require(entries.count == 3)
         #expect(entries[0].kind == .action)
         #expect(entries.contains { $0.kind == .log && $0.detail.contains("worker booted") })
         #expect(entries.contains { $0.title == "service restart" })

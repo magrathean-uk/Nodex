@@ -234,7 +234,7 @@ public enum DockerOutputParser {
     }
 
     /// The formatter takes three fraction digits at most; Podman prints up to nine.
-    private static func date(fromRFC3339 text: String, dates: ISO8601DateFormatter) -> Date? {
+    static func date(fromRFC3339 text: String, dates: ISO8601DateFormatter) -> Date? {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let dot = text.firstIndex(of: ".") else { return dates.date(from: text) }
         let digits = text[text.index(after: dot)...].prefix { $0.isASCII && $0.isNumber }

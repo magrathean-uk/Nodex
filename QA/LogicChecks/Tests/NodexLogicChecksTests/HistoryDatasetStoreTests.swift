@@ -35,7 +35,7 @@ struct HistoryDatasetStoreTests {
                 print("order", late)
                 print("lateBumped", store.historyRevision(for: server) == afterAppends + 1)
                 print("otherUntouched", store.historyRevision(for: other))
-                let rows = store.historyObservations(for: server, since: .distantPast)
+                let rows = store.historyObservations(for: server, since: .distantPast) ?? []
                 print("rows", rows.count)
                 print("csvLines", HistoryCSVFormatter.render(rows).split(separator: "\\n").count)
                 let before = store.historyRevision(for: server)

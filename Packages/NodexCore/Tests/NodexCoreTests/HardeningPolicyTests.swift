@@ -86,16 +86,12 @@ struct HardeningPolicyTests {
         let previous = MetricPersistenceSnapshot(
             cpuUsage: 40,
             memoryUsage: 55,
-            diskUsage: 70,
-            networkRxBytes: 1_000,
-            networkTxBytes: 2_000
+            diskUsage: 70
         )
         let smallChange = MetricPersistenceSnapshot(
             cpuUsage: 40.3,
             memoryUsage: 55.4,
-            diskUsage: 70.2,
-            networkRxBytes: 1_100,
-            networkTxBytes: 2_300
+            diskUsage: 70.2
         )
         #expect(
             !MetricPersistencePolicy.shouldPersist(

@@ -21,9 +21,12 @@ public enum HealthRuleChange {
         }.keys)
     }
 
-    /// True when a rule is in force now that no earlier check can have read: a new one, or one with other values.
+    /// True when the last check is no full answer for the new rules. A rule is in force that no earlier check can
+    /// have read: a new one, or one with other values. Or the last rule in force went, so that only the connection
+    /// is checked from now on.
     public static func needsCheck(from old: [HealthRule], to new: [HealthRule]) -> Bool {
-        new.contains { $0.enabled && !old.contains($0) }
+        if new.contains(where: { $0.enabled && !old.contains($0) }) { return true }
+        return old.contains(where: \.enabled) && !new.contains(where: \.enabled)
     }
 
     /// Rules whose snooze or acknowledgement ends: they are gone, or watch something else now.
@@ -39,24 +42,27 @@ public enum HealthRuleSwitch: Hashable, Sendable {
     case service(String)
     case container(String)
 
-    /// True when an enabled rule reports this service or container.
+    /// True when an enabled rule sends a notification about this service or container. An informational rule
+    /// reports it without one. A service with a rule of its own is left to that rule, as in `HealthRuleEngine`.
     public func isOn(in rules: [HealthRule]) -> Bool {
-        rules.contains { rule in
-            guard rule.enabled else { return false }
-            if case .service(let unit) = self, case .anyServiceFailed(_, let excluding, _, _) = rule {
-                return !excluding.contains(unit)
-            }
-            return isNamed(in: rule)
+        let own = rules.filter { $0.enabled && isNamed(in: $0) }
+        guard own.isEmpty else { return own.contains { !$0.isInformational } }
+        guard case .service(let unit) = self else { return false }
+        return rules.contains { rule in
+            guard case .anyServiceFailed(_, let excluding, _, true) = rule else { return false }
+            return !rule.isInformational && !excluding.contains(unit)
         }
     }
 
     public func setting(_ on: Bool, in rules: [HealthRule]) -> [HealthRule] {
         guard on != isOn(in: rules) else { return rules }
         guard on else {
-            // The rule for all services stays in force for the others.
+            // The rule for all services stays in force for the others, and for this one too if it never notifies.
             return rules.filter { !isNamed(in: $0) }.map { excludingUnit(from: $0) }
         }
-        if case .service(let unit) = self, rules.contains(where: { $0.enabled && $0.subject == "anyService" }) {
+        if case .service(let unit) = self,
+            rules.contains(where: { $0.enabled && $0.subject == "anyService" && !$0.isInformational }),
+            !rules.contains(where: { $0.enabled && isNamed(in: $0) }) {
             return rules.map { rule in
                 guard case .anyServiceFailed(let id, let excluding, let severity, true) = rule else { return rule }
                 return .anyServiceFailed(
@@ -64,7 +70,7 @@ public enum HealthRuleSwitch: Hashable, Sendable {
             }
         }
         if rules.contains(where: isNamed(in:)) {
-            return rules.map { isNamed(in: $0) ? $0.settingEnabled(true) : $0 }
+            return rules.map { isNamed(in: $0) ? $0.settingEnabled(true).raisedToNotify() : $0 }
         }
         switch self {
         case .service(let unit):
@@ -84,8 +90,33 @@ public enum HealthRuleSwitch: Hashable, Sendable {
 
     private func excludingUnit(from rule: HealthRule) -> HealthRule {
         guard case .service(let unit) = self,
-            case .anyServiceFailed(let id, let excluding, let severity, true) = rule, !excluding.contains(unit)
+            case .anyServiceFailed(let id, let excluding, let severity, true) = rule,
+            !rule.isInformational, !excluding.contains(unit)
         else { return rule }
         return .anyServiceFailed(id: id, excluding: excluding + [unit], severity: severity, enabled: true)
+    }
+}
+
+private extension HealthRule {
+    /// True for a service or container rule whose findings never notify (`AlertDeliveryPolicy`).
+    var isInformational: Bool {
+        switch self {
+        case .serviceFailed(_, _, .info, _), .anyServiceFailed(_, _, .info, _), .containerDown(_, _, .info, _):
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// An informational rule of one service or container at the severity that a new rule of the switch has.
+    func raisedToNotify() -> HealthRule {
+        switch self {
+        case .serviceFailed(let id, let serviceName, .info, let enabled):
+            return .serviceFailed(id: id, serviceName: serviceName, severity: .critical, enabled: enabled)
+        case .containerDown(let id, let name, .info, let enabled):
+            return .containerDown(id: id, name: name, severity: .critical, enabled: enabled)
+        default:
+            return self
+        }
     }
 }

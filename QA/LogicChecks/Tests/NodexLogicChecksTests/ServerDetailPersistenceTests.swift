@@ -253,7 +253,7 @@ struct ServerDetailPersistenceTests {
     }
 
     func tempKeyFile(_ contents: String) -> String {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("nodex-key-\\(UUID().uuidString)")
+        let url = harnessDirectory.appendingPathComponent("nodex-key-\\(UUID().uuidString)")
         try? Data(contents.utf8).write(to: url)
         return url.path
     }
@@ -666,12 +666,9 @@ struct ServerDetailPersistenceTests {
                 ServerConfigRecord.self, SSHKeyRecord.self, MetricRecordData.self, KnownHostKeyRecord.self,
                 KnownHostTrustEventRecord.self,
             ])
-            let temp = FileManager.default.temporaryDirectory.appendingPathComponent("nodex-order-\\(UUID().uuidString)")
-            try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
-            defer { try? FileManager.default.removeItem(at: temp) }
             func open(_ name: String, allowsSave: Bool = true) throws -> ModelContainer {
                 try ModelContainer(for: schema, configurations: [ModelConfiguration(
-                    name, schema: schema, url: temp.appendingPathComponent(name + ".store"),
+                    name, schema: schema, url: harnessDirectory.appendingPathComponent(name + ".store"),
                     allowsSave: allowsSave, cloudKitDatabase: .none
                 )])
             }
@@ -756,10 +753,11 @@ struct ServerDetailPersistenceTests {
                 let readOnly = try open("edit", allowsSave: false)
                 let env = Env(context: writable.mainContext)
                 let id = try seed(env)
+                let vault = env.secrets.items
                 let screen = keyDraft(env, id)
                 env.store.setModelContext(readOnly.mainContext)
                 let saved = env.leave(screen)
-                print("r4f1edit:saved=\\(saved),memory=\\(slot(env.store, id)),durable=\\(describe(relaunch(writable, env), env, id)),staged=\\(env.vault.hasSecret(id: alt(id)))")
+                print("r4f1edit:saved=\\(saved),memory=\\(slot(env.store, id)),durable=\\(describe(relaunch(writable, env), env, id)),sameVault=\\(env.secrets.items == vault)")
                 env.store.setModelContext(writable.mainContext)
                 env.leave(screen)
                 print("r4f1editRetry:\\(describe(relaunch(writable, env), env, id)),oldPassword=\\(env.vault.hasSecret(id: KeychainID.auth(for: id)))")
@@ -817,6 +815,27 @@ struct ServerDetailPersistenceTests {
                 print("r4f3legacy:loaded=\\(slot(locked, id)),stableCopy=\\(env.vault.hasSecret(id: KeychainID.auth(for: id))),next=\\(describe(relaunch(container, env), env, id))")
             }
 
+            // The same load when the row cannot be saved: the row on disk still names the older items, so they stay,
+            // nothing new is left behind, and the next launch moves them.
+            do {
+                let writable = try open("legacyRefused")
+                let readOnly = try open("legacyRefused", allowsSave: false)
+                let env = Env(context: writable.mainContext)
+                let id = try legacyKeyServer(env)
+                try env.vault.saveString("old-sudo", id: "legacy-sudo")
+                var server = env.store.server(for: id)!
+                server.sudoKeychainID = "legacy-sudo"
+                env.commit(server)
+                let vault = env.secrets.items
+                let refused = ServerPersistenceStore(credentialVault: env.vault, secretLookup: { env.secrets.status(id: $0) })
+                refused.setModelContext(readOnly.mainContext)
+                refused.load()
+                print("legacyRefused:sameVault=\\(env.secrets.items == vault),loaded=\\(describe(refused, env, id)),sudo=\\(refused.server(for: id)?.sudoKeychainID ?? "nil")")
+                let next = relaunch(writable, env)
+                let moved = [KeychainID.auth(for: id), KeychainID.authPassphrase(for: id), KeychainID.sudo(for: id)]
+                print("legacyRefused:next=\\(describe(next, env, id)),moved=\\(Set(env.secrets.items.keys) == Set(moved)),sudo=\\(env.vault.readString(id: KeychainID.sudo(for: id)) ?? "nil")")
+            }
+
             // Medium 4: re-entering the same password only moves its slot, which is not a connection
             // change; a real auth-kind change still is.
             do {
@@ -858,15 +877,123 @@ struct ServerDetailPersistenceTests {
     """)
 
     static let orderExpected = [
-        "r4f1edit:saved=false,memory=stable,durable=slot=stable,auth=password,usable=true,staged=false",
+        "r4f1edit:saved=false,memory=stable,durable=slot=stable,auth=password,usable=true,sameVault=true",
         "r4f1editRetry:slot=alternate,auth=key,usable=true,oldPassword=false",
         "r4f1relaunch:loaded=alternate,durable=slot=alternate,auth=key,usable=true",
         "r4f2distro:slot=alternate,auth=password,usable=true,password=new-password,fedora=true",
         "r4f3alternate:loaded=alternate,next=slot=alternate,auth=key,usable=true",
         "r4f3legacy:loaded=legacy-key,stableCopy=false,next=slot=stable,auth=key,usable=true",
+        "legacyRefused:sameVault=true,loaded=slot=legacy-key,auth=key,usable=true,sudo=legacy-sudo",
+        "legacyRefused:next=slot=stable,auth=key,usable=true,moved=true,sudo=old-sudo",
         "r4m4reconnect:slotMoved=true,samePassword=false,passwordToKey=true",
         "r4m5delete:rowGone=true,leftovers=0",
         "r4m5copyFailure:loaded=slot=legacy-key,auth=key,usable=true,stableCopy=false",
+    ]
+
+    /// A key-file passphrase and a sudo password under an older ID: the saved row reads these items, so a refused row
+    /// save leaves every item as it was, the next launch still reads them, and a retry writes the change once.
+    static let refusedEditScenarios = fileStoreProgram("""
+            let keyPath = temp.appendingPathComponent("id_file").path
+            /// Only its own passphrase opens the key file, so each edit replaces the file as well.
+            func keyFile(_ contents: String) throws { try contents.write(toFile: keyPath, atomically: true, encoding: .utf8) }
+            /// What the row reads through its references, and the IDs of all items.
+            @MainActor func reads(_ server: HostConfig?, _ env: Env) -> String {
+                guard let server else { return "no row" }
+                let passphrase = env.vault.readString(id: KeychainID.authPassphrase(for: server.id)) ?? "nil"
+                let sudo = server.sudoKeychainID.flatMap { env.vault.readString(id: $0) } ?? "nil"
+                return "\\(server.hostname),keyFile=\\(server.authMethod == .keyFile(keyPath)),passphrase=\\(passphrase),sudo=\\(sudo),items=\\(env.secrets.items.count)"
+            }
+            for (name, edit) in [
+                ("replace", { (screen: Screen) in screen.typePassphrase("new-pass") }),
+                ("clear", { (screen: Screen) in screen.typePassphrase("") }),
+                ("migrate", { (_: Screen) in }),
+            ] {
+                let writable = try open(name)
+                let readOnly = try open(name, allowsSave: false)
+                let env = Env(context: writable.mainContext)
+                let id = UUID()
+                try env.vault.saveString("old-pass", id: KeychainID.authPassphrase(for: id))
+                try env.vault.saveString("old-sudo", id: "legacy-sudo")
+                var server = makeServer(id, auth: .keyFile(keyPath))
+                server.sudoKeychainID = "legacy-sudo"
+                env.store.add(server)
+                let vault = env.secrets.items
+
+                let screen = env.open(id)
+                screen.setHost("changed.example", user: "root")
+                edit(screen)
+                try keyFile(["replace": "ENC:new-pass", "clear": "PLAIN"][name] ?? "ENC:old-pass")
+                env.store.setModelContext(readOnly.mainContext)
+                let saved = env.leave(screen)
+                print("refused:\\(name):saved=\\(saved),sameVault=\\(env.secrets.items == vault),\\(reads(env.store.server(for: id), env))")
+
+                // The next launch, on a copy of the Keychain, because loading moves the older sudo item itself.
+                let next = Env(context: writable.mainContext)
+                next.secrets.items = env.secrets.items
+                print("refused:\\(name):next:\\(reads(relaunch(writable, next).server(for: id), next))")
+
+                env.store.setModelContext(writable.mainContext)
+                let before = env.secrets.saves
+                let retried = env.leave(screen)
+                let stableSudo = env.store.server(for: id)?.sudoKeychainID == KeychainID.sudo(for: id)
+                print("refused:\\(name):retry=\\(retried),problems=\\(env.last?.problems.count ?? -1),writes=\\(env.secrets.saves - before),stableSudo=\\(stableSudo),\\(reads(relaunch(writable, env).server(for: id), env))")
+                env.leave(env.open(id))
+                print("refused:\\(name):again=\\(env.secrets.saves - before)")
+            }
+
+            // The Keychain refuses the new passphrase: that is known before the row is saved, so the edit counts as
+            // incomplete and a new address does not connect by itself.
+            do {
+                let env = Env(context: try open("passphraseRefused").mainContext)
+                let id = UUID()
+                try env.vault.saveString("old-pass", id: KeychainID.authPassphrase(for: id))
+                env.store.add(makeServer(id, auth: .keyFile(keyPath)))
+                try keyFile("ENC:new-pass")
+                let screen = env.open(id)
+                screen.setHost("changed.example", user: "root")
+                screen.typePassphrase("new-pass")
+                env.secrets.saveBudget = 0
+                let edit = ServerDetailLeavePolicy.settingsEdit(
+                    for: screen.form, savedServers: env.store.servers, isDemoMode: false, demoServerID: demoID,
+                    keyOpens: keyOpens, readKeyFile: { try? Data(contentsOf: URL(fileURLWithPath: $0)) })!
+                let attempt = env.coordinator.saveSettingsEdit(edit)!
+                print("passphraseRefused:incomplete=\\(attempt.problems.contains(where: \\.keepsEarlierSignIn)),changed=\\(attempt.secretChanged),\\(reads(env.store.server(for: id), env))")
+            }
+
+            // Only the last write fails: the old passphrase and the draft stay, and the failure is named.
+            do {
+                let env = Env(context: try open("passphraseFails").mainContext)
+                let id = UUID()
+                try env.vault.saveString("old-pass", id: KeychainID.authPassphrase(for: id))
+                env.store.add(makeServer(id, auth: .keyFile(keyPath)))
+                try keyFile("ENC:new-pass")
+                let screen = env.open(id)
+                screen.setHost("changed.example", user: "root")
+                screen.typePassphrase("new-pass")
+                env.secrets.failSaves = [KeychainID.authPassphrase(for: id)]
+                env.leave(screen)
+                print("passphraseFails:\\(env.last?.problems ?? []),committed=\\(env.last?.committedAuth == true),changed=\\(env.last?.secretChanged == true),unsaved=\\(env.hasUnsavedChanges(screen)),\\(reads(env.store.server(for: id), env))")
+                env.secrets.failSaves = []
+                env.leave(screen)
+                print("passphraseRetry:unsaved=\\(env.hasUnsavedChanges(screen)),\\(reads(env.store.server(for: id), env))")
+            }
+    """)
+
+    static let refusedEditExpected = ["replace", "clear", "migrate"].flatMap { name -> [String] in
+        let old = "box.example,keyFile=true,passphrase=old-pass,sudo=old-sudo,items=2"
+        let (writes, passphrase, items) = ["replace": (3, "new-pass", 2), "clear": (1, "nil", 1)][name] ?? (1, "old-pass", 2)
+        return [
+            "refused:\(name):saved=false,sameVault=true,\(old)",
+            "refused:\(name):next:\(old)",
+            "refused:\(name):retry=true,problems=0,writes=\(writes),stableSudo=true,"
+                + "changed.example,keyFile=true,passphrase=\(passphrase),sudo=old-sudo,items=\(items)",
+            "refused:\(name):again=\(writes)",
+        ]
+    } + [
+        "passphraseRefused:incomplete=true,changed=false,box.example,keyFile=true,passphrase=old-pass,sudo=nil,items=1",
+        "passphraseFails:[NodexCore.ServerCredentialProblem.credentialWriteFailed],committed=false,changed=false,unsaved=true,"
+            + "changed.example,keyFile=true,passphrase=old-pass,sudo=nil,items=1",
+        "passphraseRetry:unsaved=false,changed.example,keyFile=true,passphrase=new-pass,sudo=nil,items=1",
     ]
 
     /// Round-5 review (D30): a row's credential references change only through the detail screen's
@@ -930,9 +1057,9 @@ struct ServerDetailPersistenceTests {
                 print("d30sudoRetry:sudo=\\(sudo()),ref=\\(relaunch(writable, env).server(for: id)?.sudoKeychainID == KeychainID.sudo(for: id))")
             }
 
-            // (c) Review-5 medium 4: a Key Library deletion is pending in the shared context (its own save was
-            // refused) when a server edit's save is refused too. The deletion stays pending, and the server row
-            // the context holds for autosave is the saved one.
+            // (c) Review-5 medium 4: another store's row deletion is pending in the shared context when a server
+            // edit's save is refused. The deletion stays pending, and the server row the context holds for autosave
+            // is the saved one.
             do {
                 let writable = try open("shared")
                 let readOnly = try open("shared", allowsSave: false)
@@ -940,16 +1067,11 @@ struct ServerDetailPersistenceTests {
                 let id = try seed(env)
                 let before = env.store.server(for: id)!
                 let keyID = KeychainID.sshKey(for: UUID())
-                try env.vault.saveString("library-key", id: keyID)
                 writable.mainContext.insert(SSHKeyRecord(name: "Library", fingerprint: "test", keychainID: keyID, keyType: "ed25519"))
                 try writable.mainContext.save()
                 let context = readOnly.mainContext
                 env.store.setModelContext(context)
-                // SSHKeyStore.delete: the secret goes, the row deletion is staged, its refused save is ignored.
-                let record = try context.fetch(FetchDescriptor<SSHKeyRecord>()).first!
-                env.vault.clearAuthSecret(id: record.keychainID)
-                context.delete(record)
-                try? context.save()
+                context.delete(try context.fetch(FetchDescriptor<SSHKeyRecord>()).first!)
                 let screen = env.open(id)
                 screen.setHost("changed.example", user: "root")
                 let saved = env.leave(screen)
@@ -1124,6 +1246,22 @@ struct ServerDetailPersistenceTests {
                 print("unsaved:open=\\(atOpen),detected=\\(afterDetection),typed=\\(typed),saved=\\(env.hasUnsavedChanges(screen)),fedora=\\(fedora)")
             }
 
+            do {
+                let container = try open("usernameBytes")
+                let env = Env(context: container.mainContext)
+                let id = try seed(env)
+                var original = env.store.server(for: id)!
+                original.username = "caf\\u{E9}"
+                let prepared = env.commit(original)
+                let screen = env.open(id)
+                let replacement = "cafe\\u{301}"
+                screen.form.workingServer.username = replacement
+                let changed = env.hasUnsavedChanges(screen)
+                env.leave(screen)
+                let reloaded = relaunch(container, env).server(for: id)?.username
+                print("usernameBytes:prepared=\\(prepared),changed=\\(changed),saved=\\(reloaded?.utf8.elementsEqual(replacement.utf8) == true),unsaved=\\(env.hasUnsavedChanges(screen))")
+            }
+
             // Another sign-in method and back is no change for a stored key.
             do {
                 let container = try open("toggled")
@@ -1200,6 +1338,7 @@ struct ServerDetailPersistenceTests {
 
     static let saveOutcomeExpected = [
         "unsaved:open=false,detected=false,typed=true,saved=false,fedora=true",
+        "usernameBytes:prepared=true,changed=true,saved=true,unsaved=false",
         "toggled:away=true,back=false",
         "replacement:picked=true,passphrase=[]",
         "noKey:keyMissing,name=renamed,unsaved=true",
@@ -1214,15 +1353,7 @@ struct ServerDetailPersistenceTests {
     static let sourceFiles = [
         "Nodex/UI/Screens/Onboarding/ServerSetupCoordinator.swift",
         "Nodex/UI/Screens/Onboarding/ServerDraft.swift",
-        "Nodex/Models/Stores/ServerPersistenceStore.swift",
-        "Nodex/Models/Stores/HostKeyTrustStore.swift",
-        "Nodex/Models/Stores/MetricsStore.swift",
-        "Nodex/Models/Stores/CredentialStore.swift",
-        "Nodex/Models/Data/PersistentModels.swift",
-        "Nodex/Models/Data/MetricRecordData.swift",
-        "Nodex/Models/Models.swift",
-        "Nodex/Core/Utils/Logging.swift",
-    ]
+    ] + ServerPersistenceOrderTests.sourceFiles
 
     static let expected = [
         // #14
@@ -1284,6 +1415,14 @@ struct ServerDetailPersistenceTests {
     func rowSavesBeforeOldItemsGoAndBackgroundWritesKeepTheSavedCredential() throws {
         let lines = try Self.run(scenarios: Self.orderScenarios)
         for line in Self.orderExpected {
+            #expect(lines.contains(line), "missing \(line) in \(lines)")
+        }
+    }
+
+    @Test(.timeLimit(.minutes(5)))
+    func aRefusedEditLeavesTheItemsThatTheSavedRowReads() throws {
+        let lines = try Self.run(scenarios: Self.refusedEditScenarios)
+        for line in Self.refusedEditExpected {
             #expect(lines.contains(line), "missing \(line) in \(lines)")
         }
     }
@@ -1405,8 +1544,8 @@ struct ServerDetailPersistenceTests {
         "AppViewModel+ServerList.swift: func commitServerCredentials(",
         "AppViewModel+ServerList.swift: let saved = serverStore.commitCredentials(server)",
         "SettingsState.swift: func commitServerCredentials(",
-        "SettingsState.swift: viewModel.commitServerCredentials(",
-        "ServerDetailView.swift: let rowSaved = settings.commitServerCredentials(",
+        "SettingsState.swift: let rowSaved = viewModel.commitServerCredentials(attempt.server) {",
+        "ServerDetailView.swift: guard let result = settings.commitServerCredentials(attempt, finish: { rowSaved in",
     ]
 
     /// Round 4: the app code the Env actions mirror (distro detection, the reconnect check, persist()).
@@ -1424,11 +1563,12 @@ struct ServerDetailPersistenceTests {
         let services = try SourceHarness.text("Nodex/App/AppViewModel+Services.swift")
         #expect(Self.section(services, from: "func persistJournalUseRoot(", to: "\n    }\n").contains("updateServerFields(id, [.journalUseRoot(value)])"))
         let persistBody = Self.section(try Self.viewSource(), from: "private func persist()", to: "private func handlePowerActionTap")
-        #expect(persistBody.contains("attempt.server, secretChanged: attempt.secretChanged, sudoChanged: attempt.sudoChanged,"))
-        #expect(persistBody.contains("signInIncomplete: attempt.problems.contains(where: \\.keepsEarlierSignIn))"))
-        let settings = try SourceHarness.text("Nodex/Models/Stores/SettingsState.swift")
-        #expect(settings.contains("server, secretChanged: secretChanged, sudoChanged: sudoChanged, signInIncomplete: signInIncomplete)"))
+        #expect(persistBody.contains("settings.commitServerCredentials(attempt, finish: { rowSaved in"))
         #expect(persistBody.contains("setup.finishSettingsSave(attempt, rowSaved: rowSaved)"))
+        let settings = try SourceHarness.text("Nodex/Models/Stores/SettingsState.swift")
+        #expect(settings.contains("viewModel.commitServerCredentials(attempt.server) {"))
+        #expect(settings.contains("let finished = finish(true)"))
+        #expect(settings.contains("signInIncomplete: finished?.problems.contains(where: \\.keepsEarlierSignIn) ?? true"))
     }
 
     /// The text between two markers, or "" when either is missing (so every check still runs).

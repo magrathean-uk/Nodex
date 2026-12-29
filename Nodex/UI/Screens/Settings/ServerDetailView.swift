@@ -152,6 +152,7 @@ struct ServerDetailView: View {
                 if saveStatus.showsRetry {
                     Button("Retry") { save() }
                         .buttonStyle(.borderedProminent)
+                        .disabled(isCheckingKey)
                 }
             }
         }
@@ -684,6 +685,8 @@ struct ServerDetailView: View {
     /// True when everything on the screen is saved.
     @discardableResult
     private func persist() -> Bool {
+        // The draft still holds the key from before the import that is being checked.
+        guard !isCheckingKey else { return false }
         // The view only gathers inputs: ServerDetailLeavePolicy decides what is saved (nothing
         // after a delete or for the demo server in demo mode) and ServerDetailAuthPolicy makes
         // the one auth decision, re-validating any key with the passphrase in the field now.
@@ -698,13 +701,10 @@ struct ServerDetailView: View {
             },
             readKeyFile: { path in try? Data(contentsOf: URL(fileURLWithPath: path)) }
         ), let attempt = setup.saveSettingsEdit(edit) else { return true }
-        // The one credential commit: the row is saved before any Keychain item it stops referencing
-        // goes and before the sudo item it reads is overwritten; a failed row save removes only the
-        // items written for it and keeps the draft. The screen then says so and offers Retry.
-        let rowSaved = settings.commitServerCredentials(
-            attempt.server, secretChanged: attempt.secretChanged, sudoChanged: attempt.sudoChanged,
-            signInIncomplete: attempt.problems.contains(where: \.keepsEarlierSignIn))
-        guard let result = setup.finishSettingsSave(attempt, rowSaved: rowSaved) else {
+        // Save the row before finishing the Keychain writes, then let that outcome govern reconnecting.
+        guard let result = settings.commitServerCredentials(attempt, finish: { rowSaved in
+            setup.finishSettingsSave(attempt, rowSaved: rowSaved)
+        }) else {
             saveStatus = .failed
             showSaveProblem = true
             return false

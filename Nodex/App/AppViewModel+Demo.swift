@@ -68,7 +68,6 @@ extension AppViewModel {
         isReconnecting = false
         reconnectAttempt = 0
         consecutiveFailures = 0
-        lastPollInterval = minimumPollInterval
         journalUseRoot = false
         temperatures = SystemTemperatures()
         alertHistoryByServerID.removeAll()
@@ -103,6 +102,8 @@ extension AppViewModel {
         if let bundleID = Bundle.main.bundleIdentifier {
             UserDefaults.standard.removePersistentDomain(forName: bundleID)
         }
+        // A permission answer that is still due must not write a server back.
+        BackgroundAlertStore.withdrawAllChoices()
         UserDefaults.standard.removeObject(forKey: userDefaultsServersKey)
         UserDefaults.standard.removeObject(forKey: userDefaultsAutoConnectKey)
         UserDefaults.standard.removeObject(forKey: userDefaultsFavoriteServersKey)
@@ -169,11 +170,12 @@ extension AppViewModel {
         )
         
         // Disks
+        let wide = UITestBootstrap.usesWideCapacities
         let root = DiskMount(
             id: "/", device: "/dev/sda1", mountPoint: "/", fsType: "ext4",
-            totalBytes: 256 * 1024 * 1024 * 1024,
-            usedBytes: 120 * 1024 * 1024 * 1024,
-            usagePercent: 47
+            totalBytes: (wide ? 1023 : 256) * 1024 * 1024 * 1024,
+            usedBytes: (wide ? 1023 : 120) * 1024 * 1024 * 1024,
+            usagePercent: wide ? 100 : 47
         )
         
         let snapshot = SystemSnapshot(

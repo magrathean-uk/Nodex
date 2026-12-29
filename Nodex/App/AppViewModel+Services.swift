@@ -157,9 +157,11 @@ extension AppViewModel {
         }
         // An earlier error stays until this attempt answers: old rows, or no rows, must not look checked meanwhile.
         let host = hostConfig
+        let request = servicesListingOrder.begin()
         do {
             let fetchedServices = try await monitoringService.fetchServices(host: host)
             guard mayApplyResult(for: host.id) else { return .skipped }
+            guard servicesListingOrder.accepts(request, isListing: true) else { return newerServicesAnswer }
             services = fetchedServices
             hasServiceListing = true
             updateServiceShortcutCatalog(for: host.id, services: services)
@@ -173,11 +175,19 @@ extension AppViewModel {
             // This poll also runs while the connection shows an error; a host-key failure stops it
             // with everything else instead of alerting again every interval.
             if stopForHostKeyFailure(error, serverID: host.id) { return .skipped }
+            guard servicesListingOrder.accepts(request, isListing: false) else { return newerServicesAnswer }
             servicesError = error.localizedDescription
             hasServiceListing = false
             lastServicesUpdated = Date()
             return .failure(error.localizedDescription, lastServicesUpdated ?? .now)
         }
+    }
+
+    /// What a request asked later has already shown, for the caller of one that it overtook: the list on screen is
+    /// then the newer one, or its error. Nothing was shown yet when the request belongs to a connection that ended.
+    private var newerServicesAnswer: FeaturePollCoordinator.PollResult {
+        if let servicesError { return .failure(servicesError, lastServicesUpdated ?? .now) }
+        return lastServicesListed.map { .success($0) } ?? .skipped
     }
 
     func refreshServicesForPolling() async -> FeaturePollCoordinator.PollResult {

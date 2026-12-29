@@ -9,8 +9,8 @@ struct AppLockWiringTests {
 
     private func body(of function: String, in code: String) throws -> String {
         let start = try #require(code.range(of: "func \(function)("))
-        let end = try #require(code.range(of: "\n    }\n", range: start.upperBound..<code.endIndex))
-        return String(code[start.lowerBound..<end.upperBound])
+        let braces = try #require(SourceScan.braces(in: code.unicodeScalars, from: start.upperBound))
+        return String(code[start.lowerBound...braces.upperBound])
     }
 
     @Test func aQueuedRouteStaysQueuedUnderTheCover() throws {
@@ -32,10 +32,9 @@ struct AppLockWiringTests {
         try #require(cancelled.upperBound < failed.lowerBound && failed.upperBound < others.lowerBound)
 
         let onCancel = unlock[cancelled.upperBound..<failed.lowerBound]
-        #expect(onCancel.contains("dropQueuedAction()"))
-        let drop = try body(of: "dropQueuedAction", in: gate)
-        #expect(drop.contains("if let route = NodexIntentRouteStore.consume(), route.alertFindingID != nil {"))
-        #expect(drop.components(separatedBy: "NodexIntentRouteStore.queue(route)").count == 2)
+        // What it drops and keeps: ShortcutRouteRuntimeTests.
+        #expect(onCancel.contains("NodexIntentRouteStore.dropAction()"))
+        #expect(!onCancel.contains("NodexIntentRouteStore.consume()"))
 
         let onFailure = unlock[failed.upperBound..<others.lowerBound]
         #expect(onFailure.contains("_ = NodexIntentRouteStore.consume()"))
@@ -45,7 +44,7 @@ struct AppLockWiringTests {
     /// Whoever queued a Shortcut and left the locked app never unlocked it, so the next unlock must not run it.
     @Test func leavingTheLockedAppDropsAQueuedAction() throws {
         let gate = try source("Nodex/UI/Navigation/ContentGate.swift")
-        let drop = try #require(gate.range(of: "if phase == .background, appLock.isLocked { dropQueuedAction() }"))
+        let drop = try #require(gate.range(of: "if phase == .background, appLock.isLocked { NodexIntentRouteStore.dropAction() }"))
         let leave = try #require(gate.range(of: "appLock.sceneDidLeaveActive("))
         #expect(drop.lowerBound < leave.lowerBound)
     }

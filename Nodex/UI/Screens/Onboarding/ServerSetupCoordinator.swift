@@ -32,7 +32,8 @@ enum ServerAddFlowPolicy {
 /// slot is not a connection change, so it neither reconnects nor clears a manual disconnect.
 enum ServerReconnectPolicy {
     static func requiresReconnect(from previous: HostConfig, to next: HostConfig) -> Bool {
-        previous.hostname != next.hostname || previous.port != next.port || previous.username != next.username
+        previous.hostname != next.hostname || previous.port != next.port
+            || !previous.username.utf8.elementsEqual(next.username.utf8)
             || authSource(previous.authMethod) != authSource(next.authMethod)
     }
 
@@ -85,9 +86,37 @@ extension ServerSetupCoordinator {
     }
 }
 
+/// What a passed connection test read ahead for the first screen. It belongs to the one server that was saved from
+/// that test: another profile with the same address, even one whose user name differs only by case, never gets it.
+/// A class, because the readings can arrive after the setup has closed and its view state is gone.
+@MainActor
+final class ServerSetupPrefetch<Readings> {
+    /// Nil until they arrive, which can be after the server was saved.
+    var readings: Readings?
+    private let tested: ServerSetupTestIdentity
+    private var saved: HostConfig?
+
+    init(testedFor tested: ServerSetupTestIdentity) {
+        self.tested = tested
+    }
+
+    /// Call once `server` is saved from `draft`.
+    func serverSaved(_ server: HostConfig, from draft: ServerDraft) {
+        saved = tested == ServerSetupTestIdentity(draft: draft) ? server : nil
+    }
+
+    /// The readings, when they are there and `selected` is the saved server with the connection it was saved with.
+    func readings(for selected: HostConfig?) -> Readings? {
+        guard let saved, let selected, selected.id == saved.id,
+            selected.hostname.utf8.elementsEqual(saved.hostname.utf8), selected.port == saved.port,
+            selected.username.utf8.elementsEqual(saved.username.utf8), selected.authMethod == saved.authMethod
+        else { return nil }
+        return readings
+    }
+}
+
 struct ServerSetupCredentialResult {
     let authMethod: AuthMethod
-    let authKeychainID: String?
     let sudoKeychainID: String?
 }
 
@@ -122,7 +151,7 @@ struct ServerSettingsSaveResult {
     var hasSavedPassword: Bool
     var hasSavedSudoPassword: Bool
     var shouldClearSavedSudoPassword: Bool
-    /// True when the auth decision was a commit that reached the Keychain.
+    /// True when the auth decision was a commit that reached the Keychain, or will once the row is saved.
     var committedAuth: Bool
     /// True when that commit holds another secret than the stored one, not the same one in the other slot.
     var secretChanged = false
@@ -137,6 +166,9 @@ struct ServerSettingsSaveResult {
     /// A replacement sudo password for the sudo item the saved row already reads: written over it only
     /// after `server` is saved (finishSettingsSave), so a refused row save leaves the old password.
     var sudoOverwrite: String?
+    /// A replacement passphrase for the key file the server uses. The saved row reads this item too, so it is
+    /// written in the same way.
+    var keyFilePassphraseOverwrite: String?
 }
 
 /// The auth credential as stored when the detail screen opened (or after its last save).
@@ -352,9 +384,11 @@ enum ServerDetailLeavePolicy {
         guard savedServers.contains(where: { $0.id == edited.id }), !(isDemoMode && edited.id == demoServerID) else {
             return false
         }
-        let editedTexts = [edited.displayName, edited.hostname, form.portText, edited.username]
-        let openedTexts = [opened.displayName, opened.hostname, "\(opened.port)", opened.username]
-        if editedTexts != openedTexts || normalizedTags(edited) != normalizedTags(opened) { return true }
+        let editedTexts = [edited.displayName, edited.hostname, form.portText]
+        let openedTexts = [opened.displayName, opened.hostname, "\(opened.port)"]
+        if editedTexts != openedTexts || !edited.username.utf8.elementsEqual(opened.username.utf8)
+            || normalizedTags(edited) != normalizedTags(opened)
+        { return true }
         let editedGroup = ServerMetadataPolicy.normalizeGroup(edited.groupName)
         if editedGroup != ServerMetadataPolicy.normalizeGroup(opened.groupName) { return true }
         if form.passwordlessSudo != opened.passwordlessSudo { return true }
@@ -532,7 +566,8 @@ struct ServerSetupCoordinator {
     ) throws -> ServerSetupResult {
         let draft = normalizedDraft(from: rawDraft)
         // A result tested against another host, port, user or credential says nothing about this server.
-        let testedCapabilities = testedIdentity == ServerSetupTestIdentity(draft: draft) ? rawCapabilities : nil
+        let isTested = testedIdentity == ServerSetupTestIdentity(draft: draft)
+        let testedCapabilities = isTested ? rawCapabilities : nil
 
         if let issue = validationIssue(for: draft, requireCredentials: false) {
             throw ServerSetupError.validation(issue)
@@ -570,12 +605,12 @@ struct ServerSetupCoordinator {
             passwordlessSudo: testedCapabilities?.passwordlessSudo ?? false,
             pollIntervalSeconds: 10,
             alertLookbackMinutes: 60,
-            distro: draft.distro,
+            distro: isTested ? draft.distro : ServerDraft.prefilled().distro,
             capabilities: testedCapabilities,
             tmuxEnabled: tmuxEnabled,
             tmuxSessionName: draft.tmuxEnabled ? TmuxWorkspacePolicy.defaultSessionName(for: serverID) : nil
         )
-        return ServerSetupResult(server: hostConfig, shouldConnect: draft.authChoice != .none && testPassed)
+        return ServerSetupResult(server: hostConfig, shouldConnect: draft.authChoice != .none && testPassed && isTested)
     }
 
     /// For a new server: either every credential is stored, or none is left behind.
@@ -598,7 +633,6 @@ struct ServerSetupCoordinator {
             let sudoID = try saveSudoPassword(sudoPassword, serverID: serverID)
             return ServerSetupCredentialResult(
                 authMethod: authMethod,
-                authKeychainID: authMethod.keychainSecretID,
                 sudoKeychainID: sudoID
             )
         } catch {
@@ -636,10 +670,6 @@ struct ServerSetupCoordinator {
         try credentials.saveSudoPassword(password, serverID: serverID)
     }
 
-    func saveString(_ value: String, id: String) throws {
-        try credentials.saveString(value, id: id)
-    }
-
     func deleteSecret(id: String?) {
         guard let id else { return }
         credentials.deleteSecret(id: id)
@@ -647,10 +677,6 @@ struct ServerSetupCoordinator {
 
     func clearAuthSecret(id: String?) {
         credentials.clearAuthSecret(id: id)
-    }
-
-    func migrateSecret(from oldID: String, to newID: String) throws -> String {
-        try credentials.migrateSecret(from: oldID, to: newID)
     }
 
     func savedCredentialState(for server: HostConfig) -> ServerSavedCredentialState {
@@ -767,10 +793,14 @@ struct ServerSetupCoordinator {
             updated.sudoKeychainID = nil
             hasSavedSudoPassword = false
             shouldClearSavedSudoPassword = false
-        } else if let storedSudoID, storedSudoID != stableSudoID {
-            let migrated = migrateSecretIfPossible(from: storedSudoID, to: stableSudoID)
-            updated.sudoKeychainID = migrated
-            hasSavedSudoPassword = credentials.hasSecret(id: migrated)
+        } else if let storedSudoID, storedSudoID != stableSudoID,
+            let stored = credentials.readData(id: storedSudoID),
+            (try? credentials.saveData(stored, id: stableSudoID)) != nil {
+            // Copied, not moved: the saved row reads the old item until the row is saved.
+            newItemIDs.append(stableSudoID)
+            retiredItemIDs.append(storedSudoID)
+            updated.sudoKeychainID = stableSudoID
+            hasSavedSudoPassword = true
         }
 
         updated.passwordlessSudo = edit.passwordlessSudo
@@ -789,15 +819,16 @@ struct ServerSetupCoordinator {
             problems: problems,
             retiredItemIDs: retiredItemIDs,
             newItemIDs: newItemIDs,
-            sudoOverwrite: sudoOverwrite
+            sudoOverwrite: sudoOverwrite,
+            keyFilePassphraseOverwrite: auth.keyFilePassphrase
         )
     }
 
     /// Call after saving a settings result's server. When the row could not be saved, deletes only the
     /// items written for it and returns nil: the old credentials stay exactly as the saved row records
     /// them and the draft stays for a retry. Otherwise deletes the items the saved row no longer
-    /// references, then writes a pending sudo replacement over the item the row reads, and returns the
-    /// result to show; a failed sudo write keeps the old password and the sudo draft.
+    /// references, then writes a pending sudo password and key-file passphrase over the items the row
+    /// reads, and returns the result to show; a write that fails keeps the old secret and its draft.
     @discardableResult
     func finishSettingsSave(_ result: ServerSettingsSaveResult, rowSaved: Bool) -> ServerSettingsSaveResult? {
         guard rowSaved else {
@@ -807,6 +838,15 @@ struct ServerSetupCoordinator {
         for id in result.retiredItemIDs { deleteSecret(id: id) }
         var finished = result
         finished.sudoOverwrite = nil
+        finished.keyFilePassphraseOverwrite = nil
+        if let passphrase = result.keyFilePassphraseOverwrite {
+            if (try? credentials.saveString(passphrase, id: KeychainID.authPassphrase(for: result.server.id))) == nil {
+                finished.committedAuth = false
+                finished.secretChanged = false
+                finished.problems.append(.credentialWriteFailed)
+            }
+            deleteSecret(id: trialPassphraseID(for: result.server.id))
+        }
         if let password = result.sudoOverwrite {
             if (try? saveSudoPassword(password, serverID: result.server.id)) != nil {
                 finished.hasSavedSudoPassword = true
@@ -834,11 +874,13 @@ struct ServerSetupCoordinator {
 
     /// One auth decision applied to the Keychain: the auth method to save, whether a commit reached
     /// the Keychain, the items it wrote and the old items to delete once the row stops referencing them.
+    /// A new key-file passphrase waits here: the saved row reads its one item (finishSettingsSave writes it).
     private struct AuthOutcome {
         var method: AuthMethod
         var committed = false
         var newItemIDs: [String] = []
         var retiredItemIDs: [String] = []
+        var keyFilePassphrase: String?
     }
 
     /// Applies one auth decision for `server`. A failed commit changes nothing; no item the saved
@@ -857,16 +899,17 @@ struct ServerSetupCoordinator {
                 .keyData(keychainID: $0)
             } ?? kept
         case .commit(.keyFilePassphrase(let path, let passphrase)):
-            // One item: a failed save leaves it as it was.
+            // One item, which the saved row reads: replaced or deleted only after the row is saved.
             guard allStatusesKnown([keyFilePassphraseID]) else { return kept }
-            if let passphrase {
-                guard (try? credentials.saveData(Data(passphrase.utf8), id: keyFilePassphraseID)) != nil else {
-                    return kept
-                }
-            } else {
-                deleteSecret(id: keyFilePassphraseID)
+            guard let passphrase else {
+                return AuthOutcome(method: .keyFile(path), committed: true, retiredItemIDs: [keyFilePassphraseID])
             }
-            return AuthOutcome(method: .keyFile(path), committed: true)
+            // Written to an unused item first. A Keychain that refuses it is known before the row is saved, so a new
+            // address does not connect by itself with the old passphrase (D147).
+            let trialID = trialPassphraseID(for: server.id)
+            guard (try? credentials.saveString(passphrase, id: trialID)) != nil else { return kept }
+            return AuthOutcome(
+                method: .keyFile(path), committed: true, newItemIDs: [trialID], keyFilePassphrase: passphrase)
         case .commit(.none):
             return AuthOutcome(method: .none, committed: true, retiredItemIDs: authItemIDs(of: server) + [keyFilePassphraseID])
         }
@@ -911,6 +954,11 @@ struct ServerSetupCoordinator {
         CredentialIdentifiers.alternateAuth(for: serverID)
     }
 
+    /// The passphrase of the slot that a server with a key file never uses.
+    private func trialPassphraseID(for serverID: UUID) -> String {
+        KeychainID.passphraseCompanion(for: Self.alternateAuthID(for: serverID))
+    }
+
     /// The Keychain items the server's current auth credential reads.
     private func authItemIDs(of server: HostConfig) -> [String] {
         switch server.authMethod {
@@ -939,14 +987,6 @@ struct ServerSetupCoordinator {
             return .keyData(keychainID: secretID)
         case .none:
             return .none
-        }
-    }
-
-    private func migrateSecretIfPossible(from oldID: String, to newID: String) -> String {
-        do {
-            return try migrateSecret(from: oldID, to: newID)
-        } catch {
-            return oldID
         }
     }
 }

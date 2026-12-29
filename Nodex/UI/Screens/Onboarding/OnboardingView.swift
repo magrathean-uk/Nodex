@@ -27,17 +27,17 @@ struct OnboardingFlow: View {
     @State private var authTestConfig: HostConfig?
     @State private var isDocumentPickerPresented = false
     @State private var keyImportError: String?
-    @State private var isCheckingKey = false
+    /// The key file that is being read or checked. Once it is another one or nil, that file changes nothing.
+    @State private var keyImportID: UUID?
     /// The imported key is encrypted, so its passphrase is still to be entered.
     @State private var keyNeedsPassphrase = false
     @State private var didCompleteOnboarding = false
-    @State private var onboardingPrefetch: AppViewModel.OnboardingPrefetch?
-    @State private var onboardingPrefetchKey: String?
+    @State private var onboardingPrefetch: ServerSetupPrefetch<AppViewModel.OnboardingPrefetch>?
     @State private var onboardingPrefetchTask: Task<Void, Never>?
     @State private var testedCapabilities: ServerCapabilities?
     @State private var testedIdentity: ServerSetupTestIdentity?
 
-    private enum Step: Int, CaseIterable {
+    private enum Step: Int {
         case welcome
         case connectionDetails
         case connectionAuth
@@ -80,6 +80,7 @@ struct OnboardingFlow: View {
             }
             .hostKeyPromptPresentation()
             .onDisappear {
+                keyImportID = nil
                 // The sheet can also be swiped away. A finished setup keeps its readings for the first screen.
                 if !didCompleteOnboarding { clearTest() }
             }
@@ -90,6 +91,7 @@ struct OnboardingFlow: View {
         if let onCancel {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Cancel") {
+                    keyImportID = nil
                     clearTest()
                     onCancel()
                 }
@@ -141,7 +143,6 @@ struct OnboardingFlow: View {
             )
         case .connectionDetails:
             ConnectionDetailsStep(
-                animationTrigger: step.rawValue,
                 draft: $draft,
                 portText: $portText,
                 onEdit: clearTest,
@@ -151,14 +152,14 @@ struct OnboardingFlow: View {
             )
         case .connectionAuth:
             ConnectionAuthStep(
-                animationTrigger: step.rawValue,
                 draft: $draft,
                 test: $test,
                 keyImportError: $keyImportError,
-                isCheckingKey: isCheckingKey,
+                isCheckingKey: keyImportID != nil,
                 keyNeedsPassphrase: $keyNeedsPassphrase,
                 onEdit: clearTest,
-                cancelledTestLog: { authTestConfig.map { SSHDiagnosticLog.shared.dump(for: $0) } ?? "" },
+                onKeyChoice: { keyImportID = nil },
+                cancelledTestLog: { authTestConfig.map { SSHDiagnosticLog.shared.dumpNewest(for: $0) } ?? "" },
                 onTest: startTest,
                 onImportKey: {
                     beginKeyImport()
@@ -208,10 +209,10 @@ struct OnboardingFlow: View {
         test = OnboardingTestResult()
         testedCapabilities = nil
         testedIdentity = nil
+        draft.distro = ServerDraft.prefilled().distro
         onboardingPrefetchTask?.cancel()
         onboardingPrefetchTask = nil
         onboardingPrefetch = nil
-        onboardingPrefetchKey = nil
     }
 
     /// Whether the test may still show and record a result: it is the running one, and the draft is still the
@@ -292,7 +293,7 @@ struct OnboardingFlow: View {
             guard isCurrent(testID, testIdentity) else { return }
             showTestFailure(
                 "Failed: \(authErrorMessage(from: error))",
-                log: SSHDiagnosticLog.shared.dump(for: config),
+                log: SSHDiagnosticLog.shared.dumpNewest(for: config),
                 haptic: .error
             )
         }
@@ -311,6 +312,7 @@ struct OnboardingFlow: View {
         let detected = osRelease.map { LinuxDistroDetection.detect(osRelease: $0) }
         let family = detected?.family.flatMap { DistroFamily(rawValue: $0.rawValue) }
         draft.distro = family ?? ServerDraft.prefilled().distro
+        testedIdentity = identity
         let distroName = family?.displayName ?? detected?.name
 
         test.status = OnboardingStatusPolicy.checkingToolsHeadline
@@ -318,7 +320,6 @@ struct OnboardingFlow: View {
         let caps = try await monitoring.fetchCapabilities(host: config)
         guard isCurrent(testID, identity) else { return }
         testedCapabilities = caps
-        testedIdentity = identity
         let report = OnboardingPreflightPolicy.report(
             capabilities: preflightCapabilities(from: caps),
             tmuxEnabled: draft.tmuxEnabled,
@@ -341,7 +342,9 @@ struct OnboardingFlow: View {
         test.passed = true
         keyImportError = nil
         isHandedOver = true
-        startPrefetch(for: config, on: session, using: monitoring, capabilities: caps)
+        let prefetch = ServerSetupPrefetch<AppViewModel.OnboardingPrefetch>(testedFor: identity)
+        onboardingPrefetch = prefetch
+        startPrefetch(prefetch, for: config, on: session, using: monitoring, capabilities: caps)
         viewModel.triggerHaptic(.success)
     }
 
@@ -406,76 +409,67 @@ struct OnboardingFlow: View {
         return error.localizedDescription
     }
 
-    private func prefetchKey(for config: HostConfig) -> String {
-        let host = ServerInputNormalizer.host(config.hostname).lowercased()
-        let user = ServerInputNormalizer.username(config.username).lowercased()
-        return "\(host)|\(ServerInputNormalizer.clampedPort(config.port))|\(user)"
-    }
-
     /// Reads the first screen's data while the user finishes, then closes the test's connection.
     private func startPrefetch(
+        _ prefetch: ServerSetupPrefetch<AppViewModel.OnboardingPrefetch>,
         for config: HostConfig,
         on session: PrivateSSHSession,
         using monitoring: MonitoringService,
         capabilities: ServerCapabilities
     ) {
-        let key = prefetchKey(for: config)
-        onboardingPrefetchKey = key
-        onboardingPrefetch = nil
         onboardingPrefetchTask = Task {
             defer { session.close() }
-            let prefetch = await viewModel.prefetchOnboardingData(
+            let readings = await viewModel.prefetchOnboardingData(
                 for: config, using: monitoring, capabilities: capabilities)
-            guard !Task.isCancelled, onboardingPrefetchKey == key else { return }
-            onboardingPrefetch = prefetch
-            // Continue came first: the server is already saved and selected.
-            if didCompleteOnboarding,
-                let prefetch,
-                let selectedID = viewModel.selectedServerID,
-                let selected = viewModel.servers.first(where: { $0.id == selectedID }),
-                prefetchKey(for: selected) == key
-            {
-                viewModel.applyOnboardingPrefetch(prefetch)
-            }
+            guard !Task.isCancelled else { return }
+            prefetch.readings = readings
+            // Continue may have come first: the server is then already saved.
+            apply(prefetch)
         }
+    }
+
+    private func apply(_ prefetch: ServerSetupPrefetch<AppViewModel.OnboardingPrefetch>) {
+        let selected = viewModel.servers.first { $0.id == viewModel.selectedServerID }
+        guard let readings = prefetch.readings(for: selected) else { return }
+        viewModel.applyOnboardingPrefetch(readings)
     }
 
     private func beginKeyImport() {
         if let fixture = UITestBootstrap.keyFixture {
-            Task { await importKeyData(Data(fixture.text.utf8), sourceName: fixture.name) }
+            startKeyImport(named: fixture.name) { Data(fixture.text.utf8) }
             return
         }
         isDocumentPickerPresented = true
     }
 
     private func importKey(from url: URL) {
+        startKeyImport(named: url.lastPathComponent) { try await SSHKeyFile.read(url) }
+    }
+
+    /// Owns the import from the start of the read, which can take long for a file in the cloud.
+    private func startKeyImport(named sourceName: String, read: @escaping @Sendable () async throws -> Data) {
+        let importID = UUID()
+        keyImportID = importID
         Task {
+            defer { if keyImportID == importID { keyImportID = nil } }
             do {
-                let data = try await Task.detached {
-                    let accessGranted = url.startAccessingSecurityScopedResource()
-                    defer {
-                        if accessGranted { url.stopAccessingSecurityScopedResource() }
-                    }
-                    return try PrivateKeyFileReader.read(from: url)
-                }.value
-                await importKeyData(data, sourceName: url.lastPathComponent)
+                let data = try await read()
+                guard keyImportID == importID else { return }
+                await importKeyData(data, sourceName: sourceName, importID: importID)
             } catch {
-                await MainActor.run {
-                    keyImportError = "Invalid private key: \(error.localizedDescription)"
-                }
+                guard keyImportID == importID else { return }
+                keyImportError = "Invalid private key: \(error.localizedDescription)"
             }
         }
     }
 
     /// Keeps the file as the key when it opens, or when only its passphrase is missing.
-    private func importKeyData(_ data: Data, sourceName: String?) async {
+    private func importKeyData(_ data: Data, sourceName: String, importID: UUID) async {
         let passphrase = normalizedSSHKeyPassphrase()
-        isCheckingKey = true
-        defer { isCheckingKey = false }
         let problem = await SSHKeyCheck.run(data, passphrase: passphrase).problem
+        guard keyImportID == importID else { return }
         if let problem, problem != .encryptedKeyUnsupported {
-            let prefix = sourceName.map { "\($0): " } ?? ""
-            keyImportError = "Invalid private key: \(prefix)\(problem.localizedDescription)"
+            keyImportError = "Invalid private key: \(sourceName): \(problem.localizedDescription)"
             return
         }
         draft.keyData = data
@@ -529,10 +523,9 @@ struct OnboardingFlow: View {
             didCompleteOnboarding = false
             return false
         }
-        if let prefetch = onboardingPrefetch,
-            onboardingPrefetchKey == prefetchKey(for: result.server)
-        {
-            viewModel.applyOnboardingPrefetch(prefetch)
+        if let onboardingPrefetch {
+            onboardingPrefetch.serverSaved(result.server, from: draft)
+            apply(onboardingPrefetch)
         }
         return true
     }

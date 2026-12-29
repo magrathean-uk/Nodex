@@ -41,6 +41,27 @@ struct ServerSetupSecretsTests {
                 print("setup:testKilled:during=\\(during),after=\\(env.secrets.items.keys.sorted()),noted=\\(noted.count)")
             }
 
+            // The clean-up itself is interrupted: a locked phone does not say whether the items are gone, so the next
+            // launch does it again. Another launch after that finds nothing to do and touches no other item.
+            do {
+                let container = try open("cleanup-twice")
+                let env = Env(context: container.mainContext)
+                let test = try env.coordinator.prepareAuthenticationTest(from: newKeyServer())!
+                let kept = ["auth-other": Data("kept".utf8), "passphrase-auth-other": Data("pp".utf8)]
+                env.secrets.items.merge(kept) { _, new in new }
+                func launch() -> String {
+                    let secrets = env.secrets
+                    ServerSetupCoordinator(credentials: env.vault, secretStatus: { secrets.status(id: $0) })
+                        .removeInterruptedTestCredentials()
+                    let noted = UserDefaults.standard.stringArray(forKey: "com.nodex.pendingTestSecretIDs") ?? []
+                    return "\\(noted == [test.temporarySecretID])|\\(noted.count)|\\(env.secrets.items == kept)"
+                }
+                env.secrets.locked = [test.temporarySecretID]
+                let locked = launch()
+                env.secrets.locked = []
+                print("setup:cleanup:locked=\\(locked),next=\\(launch()),again=\\(launch())")
+            }
+
             // A finished test cleans up after itself.
             do {
                 let container = try open("test-done")
@@ -64,17 +85,28 @@ struct ServerSetupSecretsTests {
                 let writable = try open("row")
                 let readOnly = try open("row", allowsSave: false)
                 let env = Env(context: writable.mainContext)
-                _ = try seed(env)
+                let seeded = try seed(env, sudo: true)
                 env.store.setModelContext(readOnly.mainContext)
-                let kept = env.secrets.items.count
-                let result = submit(env)!
-                let written = env.secrets.items.count - kept
-                let added = env.store.add(result.server)
-                env.coordinator.discardCredentials(of: result.server)
-                print("setup:row:added=\\(added),listed=\\(env.store.servers.count),written=\\(written),left=\\(env.secrets.items.count - kept)")
+                let kept = env.secrets.items
+                /// The items a new server must have, each with its exact secret.
+                func items(of server: HostConfig) -> [String: Data] {
+                    let auth = KeychainID.auth(for: server.id)
+                    return [
+                        auth: Data("ENC:pp".utf8), KeychainID.passphraseCompanion(for: auth): Data("pp".utf8),
+                        KeychainID.sudo(for: server.id): Data("sudo-pw".utf8),
+                    ]
+                }
+                let refused = submit(env)!.server
+                let written = env.secrets.items == kept.merging(items(of: refused)) { _, new in new }
+                let added = env.store.add(refused)
+                env.coordinator.discardCredentials(of: refused)
+                let durable = relaunch(writable, env).servers.map(\\.id)
+                print("setup:row:added=\\(added),listed=\\(env.store.servers.map(\\.id) == [seeded]),durable=\\(durable == [seeded]),written=\\(written),sameVault=\\(env.secrets.items == kept)")
                 env.store.setModelContext(writable.mainContext)
-                let retried = env.store.add(submit(env)!.server)
-                print("setup:rowRetry:added=\\(retried),durable=\\(relaunch(writable, env).servers.count)")
+                let server = submit(env)!.server
+                let retried = env.store.add(server)
+                let ids = Set(relaunch(writable, env).servers.map(\\.id))
+                print("setup:rowRetry:added=\\(retried),new=\\(server.id != refused.id),durable=\\(ids == [seeded, server.id]),vault=\\(env.secrets.items == kept.merging(items(of: server)) { _, new in new })")
             }
 
             // Addresses.
@@ -108,8 +140,9 @@ struct ServerSetupSecretsTests {
         "setup:testKilled:during=2,after=[\"auth-other\"],noted=0",
         "setup:testDone:items=0,noted=0",
         "setup:saveHalf:refused=true,items=0",
-        "setup:row:added=false,listed=1,written=3,left=0",
-        "setup:rowRetry:added=true,durable=2",
+        "setup:cleanup:locked=true|1|true,next=false|0|true,again=false|0|true",
+        "setup:row:added=false,listed=true,durable=true,written=true,sameVault=true",
+        "setup:rowRetry:added=true,new=true,durable=true,vault=true",
         "setup:typed:admin|example.com:2222",
         "setup:typed:root|example.com:2200",
         "setup:typed:root|[2001:db8::1]:2201",

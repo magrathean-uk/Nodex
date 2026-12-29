@@ -60,6 +60,8 @@ extension AppViewModel {
         case notScheduled
         case authorizationDenied
         case unsupportedServer
+        /// Turned off again, or the server deleted, before iOS answered. Nothing was saved.
+        case superseded
     }
 
     func isBackgroundAlertsEnabled(for serverID: UUID?) -> Bool {
@@ -71,17 +73,44 @@ extension AppViewModel {
     /// distinguishes a notification-permission denial from an unsupported
     /// server (demo / no selection) so the UI can explain the right reason
     /// instead of blaming permissions for everything.
+    ///
+    /// iOS can answer the permission question late. By then a later "off" or a deletion counts, not this request.
     @discardableResult
-    func setBackgroundAlerts(enabled: Bool, for serverID: UUID?) async -> BackgroundAlertsToggleResult {
+    func setBackgroundAlerts(
+        enabled: Bool, for serverID: UUID?, subject: HealthRuleSwitch? = nil
+    ) async -> BackgroundAlertsToggleResult {
         guard let serverID, serverID != Self.demoServerConfig.id else { return .unsupportedServer }
         if enabled {
-            guard await NotificationService.shared.requestAuthorization() else { return .authorizationDenied }
+            let request = BackgroundAlertStore.beginChoice(serverID: serverID, subject: subject)
+            defer { BackgroundAlertStore.endChoice(request) }
+            let isAllowed = await NotificationService.shared.requestAuthorization()
+            guard BackgroundAlertStore.choiceStands(request) else { return .superseded }
+            guard isAllowed else { return .authorizationDenied }
         }
         BackgroundAlertStore.setEnabled(enabled, serverID: serverID)
         if !enabled { await HealthWidgetCacheWriter.shared.removeRows(serverIDs: [serverID], at: Date()) }
         await syncWidgetExpectedCount()
         let scheduled = scheduleBackgroundHealthCheck()
         return enabled && !scheduled ? .notScheduled : .applied
+    }
+
+    /// Adds or removes the rule of one service or container, and turns on the server's alerts for it when they are
+    /// off. The rule is saved only while the request still stands.
+    func setAlertRule(
+        _ subject: HealthRuleSwitch, on: Bool, for serverID: UUID
+    ) async -> BackgroundAlertsToggleResult {
+        var result = BackgroundAlertsToggleResult.applied
+        if !on {
+            BackgroundAlertStore.withdrawChoices(for: subject, serverID: serverID)
+        } else if !isBackgroundAlertsEnabled(for: serverID) {
+            let request = BackgroundAlertStore.beginChoice(serverID: serverID, subject: subject)
+            defer { BackgroundAlertStore.endChoice(request) }
+            result = await setBackgroundAlerts(enabled: true, for: serverID, subject: subject)
+            guard BackgroundAlertStore.choiceStands(request) else { return .superseded }
+            guard isBackgroundAlertsEnabled(for: serverID) else { return result }
+        }
+        HealthRuleStorage.save(subject.setting(on, in: HealthRuleStorage.load(for: serverID)), for: serverID)
+        return result
     }
 
     /// After a server was deleted: its alerts, their state and its widget row go with it.
@@ -106,6 +135,13 @@ extension AppViewModel {
     func forgetRefusedSignIn(of serverID: UUID, addressChanged: Bool) {
         BackgroundAlertStore.signInChanged(serverID: serverID, addressChanged: addressChanged)
         fleetCheck.forget(serverID)
+    }
+
+    /// The user saved another address or account for the server: the alerts of the earlier one end without a note.
+    func forgetAlertsOfEarlierEndpoint(_ serverID: UUID) {
+        let findingIDs = BackgroundAlertStore.endpointChanged(serverID: serverID)
+        guard !findingIDs.isEmpty else { return }
+        NotificationService.shared.clearDelivered(serverID: serverID, findingIDs: findingIDs)
     }
 
     /// True when the server's address only works on its own network or VPN, so that its silence is not an outage.
@@ -276,7 +312,6 @@ extension AppViewModel {
             since: started)
 
         guard !Task.isCancelled else { return }
-        BackgroundAlertStore.update { $0.lastRunAt = Date() }
         logger.info("Background health check completed")
     }
 
@@ -301,7 +336,10 @@ extension AppViewModel {
                 }
                 while let serverID = queue.nextMeasurement(elapsed: elapsed) {
                     Self.saveTurns(queue.turns)
-                    guard let target = answered.removeValue(forKey: serverID) else {
+                    // The server waited for a slot. What the user changed meanwhile needs no sign-in any more.
+                    guard let target = answered.removeValue(forKey: serverID), isStillChecked(target.host),
+                        hasCurrentRules(target)
+                    else {
                         queue.finishedMeasurement()
                         continue
                     }
@@ -517,7 +555,8 @@ extension AppViewModel {
     /// Whether the server is still saved with the address and credential that a check used.
     func isUnchanged(_ host: HostConfig) -> Bool {
         guard let current = servers.first(where: { $0.id == host.id }) else { return false }
-        return current.hostname == host.hostname && current.port == host.port && current.username == host.username
+        return current.hostname == host.hostname && current.port == host.port
+            && current.username.utf8.elementsEqual(host.username.utf8)
             && current.authMethod == host.authMethod
     }
 
@@ -593,10 +632,13 @@ extension AppViewModel {
         // ever scheduled then, so nothing else would create the file the widget reads.
         Task { await syncWidgetExpectedCount() }
         let serverID = hostConfig.id
+        // One catch-up at a time: a return to the app replaces the one that an earlier return started.
+        alertCatchUpTask?.cancel()
+        alertCatchUpTask = nil
         guard !isDemoMode, BackgroundAlertStore.isEnabled(serverID: serverID) else { return }
-        Task { [weak self] in
+        alertCatchUpTask = Task { [weak self] in
             for _ in 0..<30 {
-                guard let self, self.isSceneActive else { return }
+                guard let self, self.isSceneActive, !Task.isCancelled else { return }
                 if self.connectionState == .connected {
                     await self.reconcileBackgroundAlerts(for: serverID)
                     return
@@ -608,11 +650,14 @@ extension AppViewModel {
 
     func reconcileBackgroundAlerts(for serverID: UUID) async {
         guard connectionState == .connected, hostConfig.id == serverID else { return }
+        let host = hostConfig
         let rules = HealthRuleStorage.load(for: serverID).filter(\.enabled)
         guard !rules.isEmpty else { return }
 
         guard let outcome = await evaluateHealthRulesOutcome(rules) else { return }
         guard !Task.isCancelled, connectionState == .connected, hostConfig.id == serverID else { return }
+        // Alerts switched off, another address or changed rules: the reading was made for settings that are gone.
+        guard isStillChecked(host), HealthRuleStorage.load(for: serverID).filter(\.enabled) == rules else { return }
         // The state can say connected before the server has answered (the first connect after setup assumes it), so a probe
         // that failed proves nothing: not even a stored "unreachable" alert may recover from it.
         guard !outcome.unevaluated.contains(where: { $0.reason == .probeFailed || $0.reason == .notConnected })

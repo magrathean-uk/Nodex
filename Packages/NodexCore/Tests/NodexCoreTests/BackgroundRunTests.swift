@@ -175,6 +175,37 @@ struct BackgroundRunQueueTests {
 struct BackgroundDialJudgementTests {
     private let failures: [BackgroundDialOutcome] = [.timedOut, .refused, .sshNotAnswering]
 
+    /// The dot of the DNS root changes nothing about where a name leads.
+    @Test(arguments: [
+        "nas.home.arpa", "NAS.Local", "db.internal", "localhost", "nas", "192.168.1.10", "100.100.1.1",
+        "example.com", "ops.example.org", "203.0.113.7",
+    ])
+    func aFinalDotDoesNotChangeTheKindOfAHost(_ host: String) {
+        let isPublic = ["example.com", "ops.example.org", "203.0.113.7"].contains(host)
+        for name in [host, host + "."] {
+            #expect(BackgroundProbePlanner.isPublicHost(name) == isPublic, "\(name)")
+            #expect(BackgroundProbePlanner.isExternallyProbeable(urlString: "https://\(name)/health") == isPublic, "\(name)")
+            #expect(BackgroundSignInRule.pausesAfterHostKeyChange(host: name) == isPublic, "\(name)")
+            #expect(BackgroundDialOutcome.timedOut.judgesServer(host: name, alertsWhenPrivateHostIsSilent: false) == isPublic)
+        }
+    }
+
+    /// The text beside the switch follows the policy for silence, and for a name or route that this device lacks.
+    @Test(arguments: ["nas.home.arpa.", "203.0.113.7"], [false, true])
+    func theReachabilityNoteAgreesWithThePolicy(host: String, alertsWhenSilent: Bool) {
+        let note = BackgroundReachabilityNote.text(
+            dependsOnNetwork: !BackgroundProbePlanner.isPublicHost(host), alertsWhenSilent: alertsWhenSilent)
+        let silenceCounts = BackgroundDialOutcome.timedOut.judgesServer(
+            host: host, alertsWhenPrivateHostIsSilent: alertsWhenSilent)
+        #expect(note.contains("does not answer counts as unreachable") == silenceCounts, "\(note)")
+        #expect(note.contains("no alert appears") == !silenceCounts, "\(note)")
+        for outcome in [BackgroundDialOutcome.nameNotResolved, .noRoute] {
+            #expect(!outcome.judgesServer(host: host, alertsWhenPrivateHostIsSilent: alertsWhenSilent))
+        }
+        #expect(note.contains("cannot look up the name or has no route to it, the server counts as not checked") == silenceCounts)
+        #expect(note.contains("only works on its own network or VPN") == !BackgroundProbePlanner.isPublicHost(host))
+    }
+
     /// Away from home or without the VPN these addresses lead nowhere, or to somebody else's device.
     @Test(arguments: ["192.168.1.10", "10.0.0.5", "100.64.0.7", "nas.local", "nas", "NAS.home.arpa", "fd12::1", "[fe80::1]"])
     func silenceAtAPrivateAddressIsNoOutageUnlessAskedFor(host: String) {
@@ -361,6 +392,37 @@ struct BackgroundSignInPolicyTests {
         #expect(row([], .accepted).notRechecked == nil)
     }
 
+    /// Without a sign-in, web and port rules can all pass, and that says nothing about a refused password. The row
+    /// may only read as all clear once a sign-in worked again.
+    @Test func anUnconfirmedSignInWarningIsNotAllClear() {
+        let firing = decide(.credentialRejected).newFiring
+        #expect(!firing.isEmpty)
+        func row(_ signIn: BackgroundSignInOutcome) -> HealthWidgetRow {
+            HealthWidgetRow.make(
+                serverID: UUID(), checkedAt: now, outcome: BackgroundProbeOutcome(sshReachable: true),
+                findings: [], skippedRuleIDs: [], firing: firing, signIn: signIn)
+        }
+        func summary(_ row: HealthWidgetRow) -> HealthWidgetSummary {
+            HealthWidgetSummary(
+                snapshot: HealthWidgetSnapshot(access: .unknown, rows: [row], expectedServerCount: 1), now: now)
+        }
+
+        let externalOnly = row(.notKnown)
+        #expect(externalOnly.status == .clear)
+        #expect(externalOnly.partial)
+        #expect(summary(externalOnly).display == .attention(.clear))
+        #expect(summary(externalOnly).worstUnconfirmedStatus == .warning)
+
+        // A row that an earlier version wrote carries the fault without the mark.
+        var stored = externalOnly
+        stored.partial = false
+        #expect(summary(stored).display == .attention(.clear))
+
+        let signedIn = row(.accepted)
+        #expect(!signedIn.partial)
+        #expect(summary(signedIn).display == .allClear)
+    }
+
     @Test func theNoteSaysWhatWasNotChecked() {
         let earlier = now.addingTimeInterval(-86_400)
         func note(_ rules: Date?, on: Bool = true, _ signIn: BackgroundSignInOutcome? = nil) -> String {
@@ -526,6 +588,33 @@ struct RulesInForceTests {
             from: [disk], to: [.threshold(id: disk.id, metric: .disk, warning: 70, critical: 95, enabled: true)]))
         #expect(!HealthRuleChange.needsCheck(from: [disk, port], to: [port]))
         #expect(!HealthRuleChange.needsCheck(from: [disk, port], to: [disk, port.settingEnabled(false)]))
+    }
+
+    /// Without a rule only the connection is checked, so the last full check no longer answers for the server.
+    @Test func losingTheLastEnabledRuleNeedsACheck() {
+        let disk = HealthRule.threshold(id: UUID(), metric: .disk, warning: 80, critical: 95, enabled: true)
+        let off = disk.settingEnabled(false)
+        let otherOff = HealthRule.portClosed(id: UUID(), port: 443, severity: .warning, enabled: false)
+        #expect(HealthRuleChange.needsCheck(from: [disk], to: []))
+        #expect(HealthRuleChange.needsCheck(from: [disk], to: [off]))
+        #expect(HealthRuleChange.needsCheck(from: [disk, otherOff], to: [otherOff]))
+        #expect(!HealthRuleChange.needsCheck(from: [], to: []))
+        #expect(!HealthRuleChange.needsCheck(from: [off], to: []))
+        #expect(!HealthRuleChange.needsCheck(from: [off, otherOff], to: [otherOff]))
+    }
+
+    /// The fault of a removed rule leaves quietly: nobody looked, so nothing may call it resolved.
+    @Test func losingTheLastEnabledRuleInventsNoRecovery() {
+        let disk = HealthRule.threshold(id: UUID(), metric: .disk, warning: 80, critical: 95, enabled: true)
+        let firing = ["disk": FiringAlert(ruleID: disk.id, title: "Disk", severity: .warning)]
+        for left in [[], [disk.settingEnabled(false)]] {
+            let outdated = HealthRuleChange.outdatedFindingIDs(firing: firing, from: [disk], to: left)
+            #expect(outdated == ["disk"])
+            let decision = AlertDeliveryPolicy.decide(
+                findings: [], previouslyFiring: firing.filter { !outdated.contains($0.key) }, overrides: [:],
+                configuredRuleIDs: AlertDeliveryPolicy.ruleIDsInForce(left.filter(\.enabled)))
+            #expect(decision.recovered.isEmpty)
+        }
     }
 }
 

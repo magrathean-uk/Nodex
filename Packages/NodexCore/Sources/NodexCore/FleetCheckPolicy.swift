@@ -59,6 +59,8 @@ public struct FleetCheckTracker: Equatable, Sendable {
     private struct Failure: Equatable, Sendable {
         var reason: FleetCheckFailure
         var at: Date
+        /// The date of the newest reading when the attempt failed. That reading is older, whatever the dates say.
+        var sampleBefore: Date?
     }
 
     public private(set) var isRunning = false
@@ -80,13 +82,16 @@ public struct FleetCheckTracker: Equatable, Sendable {
     }
 
     /// Queues the servers that are due. True when the caller has to start a run for them; false when none is due or
-    /// the run that goes on takes them along.
-    public mutating func request(_ serverIDs: [UUID], at now: Date, userAsked: Bool) -> Bool {
+    /// the run that goes on takes them along. `isReadable` is asked only about a server that would join the queue,
+    /// because its answer may need a look into the Keychain.
+    public mutating func request(
+        _ serverIDs: [UUID], at now: Date, userAsked: Bool, isReadable: (UUID) -> Bool = { _ in true }
+    ) -> Bool {
         if !isRunning { askedInThisRun = [] }
         for id in serverIDs where turns[id] == nil {
             if let index = queue.firstIndex(where: { $0.serverID == id }) {
                 queue[index].userAsked = queue[index].userAsked || userAsked
-            } else if isDue(id, at: now, userAsked: userAsked) {
+            } else if isDue(id, at: now, userAsked: userAsked), isReadable(id) {
                 queue.append(Request(serverID: id, userAsked: userAsked))
             }
         }
@@ -145,20 +150,26 @@ public struct FleetCheckTracker: Equatable, Sendable {
         failures[serverID] = nil
     }
 
-    public mutating func recordFailure(_ reason: FleetCheckFailure, from serverID: UUID, at date: Date) {
-        failures[serverID] = Failure(reason: reason, at: date)
+    /// `lastSampleAt` is the date of the newest reading that the app has of the server by then.
+    public mutating func recordFailure(
+        _ reason: FleetCheckFailure, from serverID: UUID, at date: Date, lastSampleAt: Date?
+    ) {
+        failures[serverID] = Failure(reason: reason, at: date, sampleBefore: lastSampleAt)
     }
 
     /// Why the newest attempt brought nothing; nil when a reading arrived since, from this check or another way.
-    public func failure(of serverID: UUID, lastSampleAt: Date?) -> FleetCheckFailure? {
+    /// After the clock was set back, a date ahead of it proves nothing: neither that a reading is newer than the
+    /// failure, nor that the failure is newer than a reading.
+    public func failure(of serverID: UUID, lastSampleAt: Date?, now: Date) -> FleetCheckFailure? {
         guard let failure = failures[serverID] else { return nil }
-        if let lastSampleAt, lastSampleAt >= failure.at { return nil }
-        return failure.reason
+        guard let lastSampleAt, lastSampleAt != failure.sampleBefore else { return failure.reason }
+        let arrivedSince = lastSampleAt == failure.at || ClockPolicy.replaces(lastSampleAt, failure.at, now: now)
+        return arrivedSince ? nil : failure.reason
     }
 
     /// The servers whose newest attempt brought nothing come first, so that a short list does not leave them out.
-    public func failuresFirst(_ servers: [FleetUnpolledServer]) -> [FleetUnpolledServer] {
-        let failed = servers.filter { failure(of: $0.id, lastSampleAt: $0.lastSampleAt) != nil }
+    public func failuresFirst(_ servers: [FleetUnpolledServer], now: Date) -> [FleetUnpolledServer] {
+        let failed = servers.filter { failure(of: $0.id, lastSampleAt: $0.lastSampleAt, now: now) != nil }
         guard !failed.isEmpty else { return servers }
         let ids = Set(failed.map(\.id))
         return failed + servers.filter { !ids.contains($0.id) }

@@ -35,8 +35,10 @@ final class AppViewModel {
     var hasAnyServers: Bool { !servers.isEmpty }
     var selectedServerID: UUID? {
         // Selection reaches shortcuts whoever sets it; the gate drops a repeat (issue #63).
-        didSet { if selectedServerID != oldValue { updateSystemSurfaceCatalog() } }
+        didSet { if selectedServerID != oldValue { serverSelections += 1; updateSystemSurfaceCatalog() } }
     }
+    /// Counts the changes of the selection: a screen that was hidden cannot tell A, B, A from no change.
+    @ObservationIgnored private(set) var serverSelections = 0
     var overview: OverviewMetrics
     var network: [NetworkInterfaceSample] = []
     var services: [ServiceInfo] = []
@@ -92,7 +94,9 @@ final class AppViewModel {
 
     var dockerContainers: [DockerContainer] = []
     var dockerStats: [String: DockerContainerStats] = [:]
-    var dockerTabActive: Bool = false
+    /// The screens, one per window, that hold the containers poll and its statistics.
+    var dockerPollOwners = PollOwnerSet()
+    var dockerTabActive: Bool { !dockerPollOwners.isEmpty }
     var isRefreshingDocker: Bool = false
     var dockerRefreshToken = UUID()
     var dockerError: String? = nil
@@ -124,7 +128,7 @@ final class AppViewModel {
     var lastNetworkFrameAt: Date?
     /// When the live stream was switched on, so a start that brings nothing is told from a slow one.
     var networkStreamRequestedAt: Date?
-    /// The screens that show the live stream: the Network list and an interface's detail.
+    /// The screens that show the live stream: the Network list and an interface's detail, in each window.
     @ObservationIgnored var networkStreamScreens = PollOwnerSet()
     /// The last public address lookups: the cached address, its age, and whether the newest attempt failed.
     var publicIPRecord = PublicIPRecord()
@@ -210,6 +214,8 @@ final class AppViewModel {
     var tmuxInsertedServerIDs: Set<UUID> = []
     var servicesSeedTask: Task<Void, Never>?
     var servicesSeedTaskToken = UUID()
+    /// The start-up listing and every refresh of the services take their turn here.
+    @ObservationIgnored var servicesListingOrder = ListingOrder()
     var publicIPTask: Task<Void, Never>?
     var publicIPTaskToken = UUID()
     var networkStreamTask: Task<Void, Never>?
@@ -217,11 +223,21 @@ final class AppViewModel {
     var pendingDisconnectTeardownTask: Task<Void, Never>?
     var pendingDisconnectTeardownToken = UUID()
     var backgroundDisconnectTask: Task<Void, Never>?
+    /// The one catch-up of the background alerts that a return to the app started.
+    @ObservationIgnored var alertCatchUpTask: Task<Void, Never>?
     var isSceneActive = true
+    /// Going to the background ended a poll loop that went on after a failed reading.
+    @ObservationIgnored var resumesPollingOnReturn = false
+    /// The poll loop that a return started again (`pollTaskToken`), until the app is left.
+    @ObservationIgnored var resumedPollLoop: UUID?
 
     var consecutiveFailures = 0
+    /// The failed poll that `consecutiveFailures` counted last (`inFlightPollOnceToken`).
+    @ObservationIgnored var countedFailedPoll: UUID?
     let maxConsecutiveFailures = 5
     let maxActionTranscriptEntries = 100
+    /// The support bundles asked for since launch, which deletes the earlier ones.
+    @ObservationIgnored var supportBundleRequests = 0
     let alertRetentionSeconds: TimeInterval = 72 * 60 * 60
     let userDefaultsServersKey = "com.nodex.servers"
     let userDefaultsAutoConnectKey = "com.nodex.autoconnect"
@@ -244,7 +260,6 @@ final class AppViewModel {
     var lastFastPollDate: Date?
     var lastMetricPersistedAt: Date?
     var lastMetricPersistenceSnapshot: MetricPersistenceSnapshot?
-    var lastPollInterval: TimeInterval = 2.0
     let minimumPollInterval: TimeInterval = 2.0
     var alertHistoryByServerID: [UUID: [String: AlertItem]] = [:]
     var alertOverridesByServerID: [UUID: [String: AlertLocalState]] = [:]
@@ -290,10 +305,6 @@ final class AppViewModel {
     func triggerHaptic(_ event: HapticEvent) {
         hapticEvent = event
         hapticTrigger += 1
-    }
-
-    func loadData() {
-        // Called on view appear if needed
     }
 
     /// The selected server as saved now. Read-only: a change is saved by naming its fields

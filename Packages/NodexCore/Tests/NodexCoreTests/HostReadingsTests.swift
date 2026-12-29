@@ -60,4 +60,52 @@ struct HostReadingsTests {
         #expect(report.findings.filter { $0.title == "Low disk space" }.map(\.message)
             == ["/ is 95% full.", "/mnt/My Backup is 95% full."])
     }
+
+    // MARK: Volumes without a percentage (issue #277)
+
+    private func storage(_ volumes: [String], inodes: [String] = ["/dev/sda1 ext4 1000 10 990 1% /"]) -> [LinuxMonitorFinding] {
+        let raw = (["[DF]", "Filesystem Type 1B-blocks Used Available Use% Mounted on"] + volumes
+            + ["[INODES]", "Filesystem Type Inodes IUsed IFree IUse% Mounted on"] + inodes).joined(separator: "\n")
+        return StorageHealthPolicy.parse(raw).findings.filter {
+            ["Disk space not checked", "Inodes not checked", "Low disk space", "Low inode headroom"].contains($0.title)
+        }
+    }
+
+    @Test func aVolumeWithoutAPercentageIsReportedAsNotChecked() {
+        let root = "/dev/sda1 ext4 1000 180 820 18% /"
+        #expect(storage([root]).isEmpty)
+        #expect(storage([root, "/dev/sdb1 ext4 1000 0 1000 0% /empty"]).isEmpty, "a measured zero is quiet")
+
+        let one = storage([root, "/dev/sdb1 ext4 - - - - /mnt/My Backup"])
+        #expect(one.map(\.title) == ["Disk space not checked"])
+        #expect(one.first?.message == "df gave no percentage for /mnt/My Backup.")
+        #expect(one.first?.severity == .info)
+        #expect(storage(["/dev/sda1 ext4 0 0 0 - /"]).map(\.title) == ["Disk space not checked"])
+
+        let many = storage((1...5).map { "/dev/sd\($0) ext4 - - - - /m\($0)" })
+        #expect(many.map(\.message) == ["df gave no percentage for /m1, /m2, /m3 and 2 more."])
+    }
+
+    @Test func aFullVolumeStillCountsNextToAnUnreadableOne() {
+        let findings = storage(["/dev/sda1 ext4 1000 980 20 98% /", "/dev/sdb1 ext4 - - - - /data"])
+        #expect(findings.map(\.title) == ["Low disk space", "Disk space not checked"])
+        #expect(findings.first?.severity == .critical)
+    }
+
+    @Test func excludedFileSystemsStayExcludedWithoutAPercentage() {
+        #expect(storage(["/dev/sda1 ext4 1000 180 820 18% /", "tmpfs tmpfs - - - - /run", "overlay overlay - - - - /var/x"]).isEmpty)
+        #expect(storage(["overlay overlay - - - - /"]).map(\.title) == ["Disk space not checked"])
+    }
+
+    /// df prints "0 0 0 -" for a file system that makes inodes as it needs them, like the FAT boot volume of most
+    /// servers. There is nothing to run out of; only an unknown total is a gap.
+    @Test func onlyAnUnknownInodeCountIsAGap() {
+        let volumes = ["/dev/sda1 ext4 1000 180 820 18% /"]
+        #expect(storage(volumes, inodes: [
+            "/dev/sda1 ext4 1000 10 990 1% /", "/dev/sda2 vfat 0 0 0 - /boot/efi", "/dev/sdb btrfs 0 0 0 - /data",
+        ]).isEmpty)
+        #expect(storage(volumes, inodes: ["/dev/sda1 ext4 - - - - /"]).map(\.message)
+            == ["df gave no percentage for /."])
+        #expect(storage(volumes, inodes: ["/dev/sda1 ext4 1000 0 1000 0% /"]).isEmpty)
+    }
 }

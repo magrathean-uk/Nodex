@@ -4,20 +4,27 @@ import os.log
 
 private let sshLog = Logger.ssh
 
-/// One connect attempt's diagnostic lines: they go to its server's log only (D74, issue #26 item 5).
+/// One connect attempt's diagnostic lines: they go to its own log only (D74, issue #26 item 5).
 struct SSHDiagnosticAttempt: Sendable {
     /// nil: the system log only, no server's lines.
-    let key: String?
+    fileprivate let server: String?
+    fileprivate let id = UUID()
 
-    static let unscoped = SSHDiagnosticAttempt(key: nil)
+    static let unscoped = SSHDiagnosticAttempt(server: nil)
 
     func log(_ msg: String) {
-        SSHDiagnosticLog.shared.log(msg, key: key)
+        SSHDiagnosticLog.shared.log(msg, attempt: self)
+    }
+
+    /// The connect is over, whatever its result. Its lines stay until the next connect to this server begins.
+    func finish() {
+        SSHDiagnosticLog.shared.finish(self)
     }
 }
 
-/// Thread-safe collector for SSH diagnostic messages during connection attempts, kept per server
-/// (user@host:port) so one server's connect neither wipes nor mixes into another's (D74).
+/// Thread-safe collector for SSH diagnostic messages, kept per connect attempt so that none wipes another's or mixes
+/// into it (D74): not the connect of another server, and not a second one to the same server, which the connection
+/// test of a saved server and its live session can be. The attempts are found by server (user@host:port).
 /// Captured messages are included in error output so the user can see exactly where auth failed.
 final class SSHDiagnosticLog: @unchecked Sendable {
     static let shared = SSHDiagnosticLog()
@@ -26,7 +33,14 @@ final class SSHDiagnosticLog: @unchecked Sendable {
     /// The attempt that code without one of its own (the host-key trust adapter) logs to.
     @TaskLocal static var current: SSHDiagnosticAttempt?
 
-    private var messages: [String: [String]] = [:]
+    private struct AttemptLines {
+        let id: UUID
+        var lines: [String] = []
+        var isFinished = false
+    }
+
+    /// The attempts of each server, oldest first: those under way, and the finished ones until the next begins.
+    private var attempts: [String: [AttemptLines]] = [:]
     private let lock = NSLock()
 
     static func key(host: String, port: Int, username: String) -> String {
@@ -37,42 +51,62 @@ final class SSHDiagnosticLog: @unchecked Sendable {
         key(host: server.hostname, port: server.port, username: server.username)
     }
 
-    /// A new connect to `server`: clears that server's lines only.
+    /// A new connect to `server`: clears the lines of that server's finished attempts only.
     func begin(for server: HostConfig) -> SSHDiagnosticAttempt {
         let key = Self.key(for: server)
+        let attempt = SSHDiagnosticAttempt(server: key)
         lock.lock()
-        messages[key] = []
+        attempts[key, default: []].removeAll(where: \.isFinished)
+        attempts[key, default: []].append(AttemptLines(id: attempt.id))
         lock.unlock()
-        return SSHDiagnosticAttempt(key: key)
+        return attempt
     }
 
     func log(_ msg: String) {
-        log(msg, key: Self.current?.key)
+        log(msg, attempt: Self.current)
     }
 
-    func log(_ msg: String, key: String?) {
+    fileprivate func log(_ msg: String, attempt: SSHDiagnosticAttempt?) {
         let redacted = redactedSSHLogMessage(msg)
-        if let key {
-            lock.lock()
-            messages[key, default: []].append(redacted)
-            if let count = messages[key]?.count, count > Self.maxMessages {
-                messages[key]?.removeFirst(count - Self.maxMessages)
+        if let attempt {
+            update(attempt) {
+                $0.lines.append(redacted)
+                if $0.lines.count > Self.maxMessages { $0.lines.removeFirst($0.lines.count - Self.maxMessages) }
             }
-            lock.unlock()
         }
         // The lines name the server, and a paired Mac or a log archive can read the system log.
         sshLog.info("\(redacted, privacy: .private)")
     }
 
-    func dump(for server: HostConfig) -> String {
-        dump(key: Self.key(for: server))
+    fileprivate func finish(_ attempt: SSHDiagnosticAttempt) {
+        update(attempt) { $0.isFinished = true }
     }
 
-    private func dump(key: String) -> String {
+    /// Nothing for an attempt whose lines are already cleared: a late line must not bring them back.
+    private func update(_ attempt: SSHDiagnosticAttempt, _ change: (inout AttemptLines) -> Void) {
+        guard let server = attempt.server else { return }
         lock.lock()
-        let result = (messages[key] ?? []).joined(separator: "\n")
+        defer { lock.unlock() }
+        guard let index = attempts[server]?.firstIndex(where: { $0.id == attempt.id }) else { return }
+        change(&attempts[server, default: []][index])
+    }
+
+    /// The lines of the newest connect to `server` alone, for a screen that has just started one.
+    func dumpNewest(for server: HostConfig) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return attempts[Self.key(for: server)]?.last?.lines.joined(separator: "\n") ?? ""
+    }
+
+    /// The lines of the last connect to `server`. Of connects that overlapped, each keeps a part of its own.
+    func dump(for server: HostConfig) -> String {
+        lock.lock()
+        let logs = (attempts[Self.key(for: server)] ?? []).map { $0.lines.joined(separator: "\n") }
         lock.unlock()
-        return result
+        guard logs.count > 1 else { return logs.first ?? "" }
+        return logs.enumerated()
+            .map { "Connection attempt \($0.offset + 1) of \(logs.count):\n\($0.element)" }
+            .joined(separator: "\n\n")
     }
 }
 

@@ -1,24 +1,16 @@
 import Foundation
 
+/// What decides whether a poll stores a history row. Network totals play no part in it, so they are not here:
+/// the caller adds them up only for a row that is stored.
 public struct MetricPersistenceSnapshot: Equatable, Sendable {
     public var cpuUsage: Double
     public var memoryUsage: Double
     public var diskUsage: Double
-    public var networkRxBytes: Int64
-    public var networkTxBytes: Int64
 
-    public init(
-        cpuUsage: Double,
-        memoryUsage: Double,
-        diskUsage: Double,
-        networkRxBytes: Int64,
-        networkTxBytes: Int64
-    ) {
+    public init(cpuUsage: Double, memoryUsage: Double, diskUsage: Double) {
         self.cpuUsage = cpuUsage
         self.memoryUsage = memoryUsage
         self.diskUsage = diskUsage
-        self.networkRxBytes = networkRxBytes
-        self.networkTxBytes = networkTxBytes
     }
 }
 
@@ -35,7 +27,8 @@ public enum MetricPersistencePolicy {
         guard current.cpuUsage.isFinite, current.memoryUsage.isFinite, current.diskUsage.isFinite else {
             return false
         }
-        guard let lastPersistedAt else { return true }
+        // After the clock was set back, a last row dated ahead of it would hold every new one off until then.
+        guard let lastPersistedAt, !ClockPolicy.isAhead(lastPersistedAt, of: now) else { return true }
         let age = now.timeIntervalSince(lastPersistedAt)
         guard age >= minimumInterval else { return false }
         guard let previous else { return true }

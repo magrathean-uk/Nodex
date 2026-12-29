@@ -151,11 +151,16 @@ struct KeyLibraryPickerSheet: View {
 #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(role: .cancel) { dismiss() }
+                    Button(role: .cancel) {
+                        importer.retire()
+                        dismiss()
+                    }
                 }
             }
             .sshKeyImportPrompts(importer) { choose($0) }
         }
+        // The sheet can also be swiped away.
+        .onDisappear { importer.retire() }
         .presentationDetents([.medium, .large])
     }
 
@@ -191,6 +196,7 @@ struct KeyLibraryPickerSheet: View {
             importer.report(SSHKeyStoreError.unreadable)
             return
         }
+        importer.retire()
         onSelect(data, keyStore.passphrase(for: record) ?? "")
     }
 }

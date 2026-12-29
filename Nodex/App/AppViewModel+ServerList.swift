@@ -79,13 +79,13 @@ extension AppViewModel {
     }
 
     /// The server detail screen's save: the one caller that may change the row's connection
-    /// settings and credential references (ServerPersistenceStore.commitCredentials). `secretChanged`: the
-    /// credential is another one than before, not the same one in its other slot. `sudoChanged`: the sudo password
-    /// was cleared or replaced. `signInIncomplete`: the new password or key could not be saved, so the row still names
-    /// the earlier one. False as for updateServerFields.
+    /// settings and credential references (ServerPersistenceStore.commitCredentials). `afterSaving` finishes
+    /// the Keychain writes after the row is saved. Its final outcome decides which holds can be released and
+    /// whether the new address may be contacted. False when the row could not be saved.
     @discardableResult
     func commitServerCredentials(
-        _ server: HostConfig, secretChanged: Bool = false, sudoChanged: Bool = false, signInIncomplete: Bool = false
+        _ server: HostConfig,
+        afterSaving: () -> (secretChanged: Bool, sudoChanged: Bool, signInIncomplete: Bool)
     ) -> Bool {
         guard let idx = servers.firstIndex(where: { $0.id == server.id }) else { return false }
         let previous = servers[idx]
@@ -96,26 +96,28 @@ extension AppViewModel {
             servers = serverStore.servers
             guard saved else { return false }
         }
+        let (secretChanged, sudoChanged, signInIncomplete) = afterSaving()
         var forgetsSudoPassword = sudoChanged
         if let saved = servers.first(where: { $0.id == server.id }) {
             resetCapabilitiesIfTargetChanged(from: previous, to: saved)
             // Nobody has asked the new address yet, so what the old one met does not hold it.
             let addressChanged = saved.hostname != previous.hostname || saved.port != previous.port
+            let usernameChanged = !saved.username.utf8.elementsEqual(previous.username.utf8)
             if addressChanged {
                 releaseHostKeyHolds(ofDeleted: previous)
             }
             // A saved credential change ends a rejected credential's hold (D40).
-            let credentialChanged =
-                secretChanged || saved.authMethod != previous.authMethod || saved.username != previous.username
+            let credentialChanged = secretChanged || saved.authMethod != previous.authMethod || usernameChanged
             if credentialChanged {
                 sshClient.releaseCredentialHold(saved.id)
             }
             if addressChanged || credentialChanged {
                 forgetRefusedSignIn(of: saved.id, addressChanged: addressChanged)
             }
-            if addressChanged || saved.username != previous.username {
+            if addressChanged || usernameChanged {
                 // What sudo said belongs to the account it was asked for.
                 forgetsSudoPassword = true
+                forgetAlertsOfEarlierEndpoint(saved.id)
                 // Nor may a check of this server take the earlier credential to the new account by itself.
                 if signInIncomplete {
                     sshClient.hold(saved.id, after: .authenticationFailed("The new password or key is not saved yet."))
@@ -137,7 +139,7 @@ extension AppViewModel {
         updateSystemSurfaceCatalog()
         // A widget row belongs to the endpoint it was checked against (host, port, user).
         if let saved = servers.first(where: { $0.id == previous.id }),
-            saved.hostname != previous.hostname || saved.port != previous.port || saved.username != previous.username
+            SSHServerID(saved) != SSHServerID(previous)
         {
             let id = previous.id
             Task { await HealthWidgetCacheWriter.shared.removeRows(serverIDs: [id]) }
@@ -215,13 +217,13 @@ extension AppViewModel {
         updateSystemSurfaceCatalog()
     }
 
+    /// Publishes nothing: the selection is not restored yet (`setModelContext`).
     func loadServers() {
         serverStore.load()
         serversLoadFailed = serverStore.loadFailed
         guard !serversLoadFailed else { return }
         servers = serverStore.servers
         favoriteServerIDs = serverStore.favoriteServerIDs
-        updateSystemSurfaceCatalog()
     }
 
     /// Retry on the screen that says the saved servers could not be read.
@@ -234,27 +236,29 @@ extension AppViewModel {
     func setModelContext(_ context: ModelContext) {
         self.modelContext = context
         serverStore.setModelContext(context)
-        // The stored selection is read first, because loading publishes the catalogue without one.
-        let lastSelectedID = NodexShortcutServerCatalogStore.selectedServerID()
         loadServers()
         guard !serversLoadFailed else { return }
         // Demo mode continues only while the saved demo row is exactly the fixture.
         if isDemoMode && serverStore.server(for: Self.demoServerConfig.id) != Self.demoServerConfig {
             isDemoMode = false
         }
+        var selection = selectedServerID
         // Older builds left the demo server saved after Exit; drop it while it is untouched.
         if !isDemoMode,
             serverStore.removeUntouchedFixture(Self.demoServerConfig, metricsStore: metricsStore)
         {
             servers = serverStore.servers
             favoriteServerIDs = serverStore.favoriteServerIDs
-            if selectedServerID == Self.demoServerConfig.id {
-                selectedServerID = nil
+            if selection == Self.demoServerConfig.id {
+                selection = nil
             }
         }
-        if selectedServerID == nil {
-            selectedServerID = (servers.first(where: { $0.id == lastSelectedID }) ?? servers.first)?.id
+        if selection == nil {
+            let lastSelectedID = NodexShortcutServerCatalogStore.selectedServerID()
+            selection = (servers.first(where: { $0.id == lastSelectedID }) ?? servers.first)?.id
         }
+        // The first publication of this launch, with the servers and the selection as they stay.
+        selectedServerID = selection
         updateSystemSurfaceCatalog()
     }
 

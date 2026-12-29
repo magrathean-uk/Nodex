@@ -112,23 +112,128 @@ struct MetricsStorePersistenceTests {
         #expect(output == ["failures=0 queued=1", "history=[9.0, 10.0, 11.0]", "stored=[9.0, 10.0, 11.0]"])
     }
 
+    /// #142: History and its export must tell a store that does not answer from a period without readings.
+    @Test(.timeLimit(.minutes(5)))
+    func aFailedReadIsNotAnEmptyPeriod() throws {
+        let output = try Self.run("""
+                let serverID = UUID(), quiet = UUID()
+                let now = Date()
+                let seed = ModelContext(container)
+                seed.insert(MetricRecordData(
+                    serverId: serverID, timestamp: now.addingTimeInterval(-120), cpuUsage: 9, memoryUsage: 19, diskUsage: 29))
+                try seed.save()
+
+                var isFailing = true
+                store.fetchRows = { context, descriptor in
+                    if isFailing { throw Boom() }
+                    return try context.fetch(descriptor)
+                }
+                @MainActor func read(_ id: UUID) -> String {
+                    store.historyObservations(for: id, since: .distantPast).map { "\\($0.compactMap(\\.cpu))" } ?? "unread"
+                }
+                print("cold=\\(read(serverID)) again=\\(read(serverID)) quiet=\\(read(quiet))")
+                store.addRecord(serverId: serverID, cpu: 10, memory: 20, disk: 30, timestamp: now)
+                print("with-a-queued-sample=\\(read(serverID)) queued=\\(store.pendingRecordCount)")
+                isFailing = false
+                print("recovered=\\(read(serverID)) quiet=\\(read(quiet))")
+                store.flush()
+                let rows = try ModelContext(container).fetch(FetchDescriptor<MetricRecordData>())
+                print("stored=\\(rows.map(\\.cpuUsage).sorted()) queued=\\(store.pendingRecordCount)")
+        """)
+        #expect(output == [
+            "cold=unread again=unread quiet=unread", "with-a-queued-sample=unread queued=1",
+            "recovered=[9.0, 10.0] quiet=[]", "stored=[9.0, 10.0] queued=0",
+        ])
+        // The screen cannot be built here: both readers of the history have to handle the failed read.
+        let view = try SourceHarness.text("Nodex/UI/Screens/History/HistoryView.swift")
+        #expect(view.contains("if unreadable == currentRequest {"))
+        #expect(view.contains("for: request.serverID, since: since) else {\n            exportState = .failed("))
+    }
+
     @Test(.timeLimit(.minutes(5)))
     func aFailedClearSaysSoAndDropsNothing() throws {
         let output = try Self.run("""
-                let serverID = UUID()
-                store.addRecord(serverId: serverID, cpu: 10, memory: 20, disk: 30)
-                @MainActor func state() -> String {
-                    let shown = store.records(for: serverID, since: .distantPast).count
-                    return "shown=\\(shown) queued=\\(store.pendingRecordCount) latest=\\(store.latestReadings[serverID] != nil)"
+                let serverID = UUID(), otherID = UUID()
+                let now = Date()
+                var names: [UUID: String] = [:]
+                let seed = ModelContext(container)
+                for (name, server, cpu) in [("own", serverID, 9.0), ("other", otherID, 19.0)] {
+                    let row = MetricRecordData(
+                        serverId: server, timestamp: now.addingTimeInterval(-120), cpuUsage: cpu, memoryUsage: 29, diskUsage: 39)
+                    names[row.id] = name
+                    seed.insert(row)
+                }
+                try seed.save()
+                store.addRecord(serverId: serverID, cpu: 10, memory: 20, disk: 30, timestamp: now)
+
+                // `saved` is read by a context of its own, so rows that only the cache still shows do not count.
+                @MainActor func state() throws -> String {
+                    let shown = store.records(for: serverID, since: .distantPast).compactMap(\\.cpuUsage)
+                    let saved = try ModelContext(container).fetch(FetchDescriptor<MetricRecordData>())
+                        .map { "\\(names[$0.id] ?? "unknown") \\($0.cpuUsage)" }.sorted()
+                    return "shown=\\(shown) queued=\\(store.pendingRecordCount) "
+                        + "latest=\\(store.latestReadings[serverID] != nil) saved=\\(saved)"
                 }
                 let failed = store.clearRecords(for: serverID, save: { _ in throw Boom() })
-                print("cleared=\\(failed) \\(state())")
+                print("cleared=\\(failed) \\(try state())")
                 let cleared = store.clearRecords(for: serverID)
-                print("cleared=\\(cleared) \\(state())")
+                print("cleared=\\(cleared) \\(try state())")
         """)
         #expect(output == [
-            "cleared=false shown=1 queued=1 latest=true",
-            "cleared=true shown=0 queued=0 latest=false",
+            #"cleared=false shown=[9.0, 10.0] queued=1 latest=true saved=["other 19.0", "own 9.0"]"#,
+            #"cleared=true shown=[] queued=0 latest=false saved=["other 19.0"]"#,
+        ])
+    }
+
+    /// Without a database the history lives in the defaults. A clear takes out one server and keeps the rest; what
+    /// cannot be decoded stays as it is, and an empty list goes with its key.
+    @Test(.timeLimit(.minutes(5)))
+    func aClearOfTheFallbackKeepsTheOtherServers() throws {
+        let output = try SourceHarness.run(
+            sourceFiles: [
+                "Nodex/Models/Stores/MetricsStore.swift",
+                "Nodex/Models/Data/MetricRecordData.swift",
+                "Nodex/Core/Utils/Logging.swift",
+            ],
+            program: """
+            import Foundation
+            import NodexCore
+
+            Task { @MainActor in
+                let key = "com.nodex.metrics.history", defaults = UserDefaults.standard
+                let a = UUID(), b = UUID()
+                func row(_ id: UUID, _ cpu: Double) -> MetricRecord {
+                    MetricRecord(serverId: id, cpuUsage: cpu, memoryUsage: nil, diskUsage: nil)
+                }
+                func shown() -> String {
+                    guard let data = defaults.data(forKey: key) else { return "no key" }
+                    guard let rows = try? JSONDecoder().decode([MetricRecord].self, from: data) else {
+                        return String(decoding: data, as: UTF8.self)
+                    }
+                    return rows.map { "\\($0.serverId == a ? "a" : "b")\\($0.cpuUsage ?? -1)" }.joined(separator: ",")
+                }
+                @MainActor func clear(_ label: String, _ data: Data?) {
+                    if let data { defaults.set(data, forKey: key) } else { defaults.removeObject(forKey: key) }
+                    print("\\(label)=\\(MetricsStore.shared.clearRecords(for: a)) \\(shown())")
+                }
+                let encode = JSONEncoder().encode as ([MetricRecord]) throws -> Data
+                clear("missing", nil)
+                clear("undecodable", Data("no json".utf8))
+                clear("empty", try? encode([]))
+                clear("only-this", try? encode([row(a, 1), row(a, 2)]))
+                clear("only-other", try? encode([row(b, 3)]))
+                clear("both", try? encode([row(a, 1), row(b, 3), row(a, 2), row(b, 4)]))
+                defaults.set(Data("no json".utf8), forKey: key)
+                MetricsStore.shared.resetAll()
+                print("reset=\\(shown())")
+                exit(0)
+            }
+            dispatchMain()
+            """,
+            linkNodexCore: true)
+        #expect(output.split(whereSeparator: \.isNewline).map(String.init) == [
+            "missing=true no key", "undecodable=true no json", "empty=true no key", "only-this=true no key",
+            "only-other=true b3.0", "both=true b3.0,b4.0", "reset=no key",
         ])
     }
 

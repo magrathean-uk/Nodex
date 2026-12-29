@@ -15,10 +15,19 @@ struct OnboardingTestResult {
     var log: String?
 }
 
+/// A text compared as the bytes that SSH sends. Two spellings of "é" are equal as text, but another user name or
+/// password for the server, so an edit from one to the other ends the test as well.
+struct SentText: Equatable {
+    private let bytes: Data
+
+    init(_ text: String) {
+        bytes = Data(text.utf8)
+    }
+}
+
 // MARK: - Connection Auth Step
 
 struct ConnectionAuthStep: View {
-    let animationTrigger: Int
     @Binding var draft: ServerDraft
     @Binding var test: OnboardingTestResult
     @Binding var keyImportError: String?
@@ -26,6 +35,8 @@ struct ConnectionAuthStep: View {
     @Binding var keyNeedsPassphrase: Bool
     /// Stops the running test and clears the last result.
     let onEdit: () -> Void
+    /// The key was removed or chosen elsewhere, or another method was: a file that is still being read is not wanted.
+    let onKeyChoice: () -> Void
     /// The diagnostic log of the server the running test captured, not the edited draft's (D75).
     let cancelledTestLog: () -> String
 
@@ -62,11 +73,9 @@ struct ConnectionAuthStep: View {
                         .accessibilityIdentifier("onboarding.username")
 #endif
                     }
-                    .onChange(of: draft.username) { oldValue, newValue in
-                        // Saving trims the name; that is not another user.
-                        if ServerInputNormalizer.username(oldValue) != ServerInputNormalizer.username(newValue) {
-                            onEdit()
-                        }
+                    // Saving trims the name; that is not another user.
+                    .onChange(of: SentText(ServerInputNormalizer.username(draft.username))) {
+                        onEdit()
                     }
 
                     AppSegmentedControl(
@@ -80,6 +89,7 @@ struct ConnectionAuthStep: View {
                         }
                     }
                     .onChange(of: draft.authChoice) {
+                        onKeyChoice()
                         onEdit()
                     }
 
@@ -247,13 +257,14 @@ struct ConnectionAuthStep: View {
                 NoAutofillSecureField(text: $draft.password, placeholder: "Password")
                     .accessibilityIdentifier("onboarding.password")
             }
-            .onChange(of: draft.password) {
+            .onChange(of: SentText(draft.password)) {
                 onEdit()
             }
         case .sshKey:
             if let data = draft.keyData {
                 LabeledContent {
                     Button("Remove", role: .destructive) {
+                        onKeyChoice()
                         draft.keyData = nil
                         draft.sshKeyPassphrase = ""
                         keyImportError = nil
@@ -280,7 +291,7 @@ struct ConnectionAuthStep: View {
                 )
                 .accessibilityIdentifier("onboarding.keyPassphrase")
             }
-            .onChange(of: draft.sshKeyPassphrase) {
+            .onChange(of: SentText(draft.sshKeyPassphrase)) {
                 keyImportError = nil
                 onEdit()
             }
@@ -301,6 +312,7 @@ struct ConnectionAuthStep: View {
             .accessibilityIdentifier("onboarding.chooseKeyLibrary")
             .sheet(isPresented: $showKeyLibraryPicker) {
                 KeyLibraryPickerSheet { data, passphrase in
+                    onKeyChoice()
                     draft.keyData = data
                     draft.sshKeyPassphrase = passphrase
                     keyImportError = nil

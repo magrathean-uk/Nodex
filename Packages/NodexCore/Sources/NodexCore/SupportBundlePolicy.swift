@@ -6,12 +6,14 @@ public enum SupportBundleCommandBuilder {
     public static func archiveCommand(includeDocker: Bool) -> String {
         let dockerBlock = includeDocker
             ? """
-              if command -v docker >/dev/null 2>&1; then
-                docker ps -a > "$d/data/docker-ps.txt" 2>&1 || true
-                docker stats --no-stream > "$d/data/docker-stats.txt" 2>&1 || true
-              elif command -v podman >/dev/null 2>&1; then
-                podman ps -a > "$d/data/podman-ps.txt" 2>&1 || true
-                podman stats --no-stream > "$d/data/podman-stats.txt" 2>&1 || true
+              \(DockerCommandPolicy.probePath)
+              rt=
+              if command -v docker >/dev/null 2>&1; then rt=docker
+              elif command -v podman >/dev/null 2>&1; then rt=podman
+              elif [ -x /usr/local/bin/docker ]; then rt=/usr/local/bin/docker; fi
+              if [ -n "$rt" ]; then
+                "$rt" ps -a > "$d/data/${rt##*/}-ps.txt" 2>&1 || true
+                "$rt" stats --no-stream > "$d/data/${rt##*/}-stats.txt" 2>&1 || true
               fi
               """
             : "true"

@@ -10,7 +10,10 @@ extension AppViewModel {
         )
     }
 
-    func setTmuxWorkspaceEnabled(_ enabled: Bool) async -> QuickActionResult {
+    func setTmuxWorkspaceEnabled(_ enabled: Bool, expectedServerID: UUID) async -> QuickActionResult {
+        guard PowerExecutionGuard.allows(expected: expectedServerID, active: hostConfig.id) else {
+            return .failure(PowerExecutionGuard.refusal)
+        }
         // Taken for the remote checks only: every save names its own fields, by ID, onto the row as
         // saved when it lands (the user may change the host or password during the awaits).
         let server = hostConfig
@@ -22,12 +25,28 @@ extension AppViewModel {
             return .failure("Connect to the server before enabling tmux.")
         }
         if enabled {
+            // Renewed by every disconnect(), so by a switch and an edit of the sign-in too. The token of the connect
+            // attempt also changes when the app goes to the background with its session kept open.
+            let session = pendingDisconnectTeardownToken
             do {
                 let caps = try await monitoringService.fetchCapabilities(host: server)
-                capabilities = caps
+                // The shared facts describe the session on screen, so an answer of an earlier one stays out of them.
+                // The save below goes to the row of the server that was asked, whichever is selected.
+                let isCurrent = pendingDisconnectTeardownToken == session && mayApplyResult(for: server.id)
+                if isCurrent {
+                    switch connectionState {
+                    case .connected, .error: capabilities = caps
+                    case .disconnected, .connecting: break
+                    }
+                }
                 guard caps.tmuxWorks else {
                     updateServerFields(server.id, [.capabilities(caps), .tmuxEnabled(false)])
                     return .failure("tmux is not available. Install tmux, then try again.")
+                }
+                // After a disconnect, a switch or an edit of the sign-in, a command would open a connection to the
+                // server the user has left.
+                guard isCurrent, connectionState == .connected else {
+                    return .failure("The connection changed. The tmux workspace was not enabled.")
                 }
                 let session = tmuxSessionName(for: server)
                 _ = try await sshClient.execute(

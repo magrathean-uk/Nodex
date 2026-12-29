@@ -46,7 +46,8 @@ struct ActionOutcomeRuntimeTests {
         /// command with the runner's own begin and end markers.
         actor FakeShell {
             private(set) var received: [String] = []
-            private var session: PTYShellSession?
+            /// Weak, because the session holds the shell. The runner owns the session while it is open.
+            private weak var session: PTYShellSession?
             private var lostWrite: String?
             let script: @Sendable (String) -> Reply
             init(script: @escaping @Sendable (String) -> Reply) { self.script = script }
@@ -262,6 +263,42 @@ struct ActionOutcomeRuntimeTests {
         #expect(output == ["fixture=true", "fixture=true"])
     }
 
+    static let sessionReleaseScenarios = #"""
+        let shell = FakeShell { _ in .exit(0, "alpha") }
+        nonisolated(unsafe) weak var opened: PTYShellSession?
+        let runner = PTYCommandRunner {
+            let session = PTYShellSession(shell: shell)
+            opened = session
+            return session
+        }
+        /// The runner's output task lets go of a closed session a moment later.
+        func isReleased() async -> Bool {
+            var tries = 0
+            while opened != nil, tries < 200 {
+                tries += 1
+                try? await Task.sleep(nanoseconds: 10_000_000)
+            }
+            return opened == nil
+        }
+        _ = try await runner.run(command: "hostname", timeout: 5)
+        print("open=\(opened != nil)")
+        await runner.close()
+        print("closed released=\(await isReleased())")
+        _ = try await runner.run(command: "hostname", timeout: 5)
+        print("reopened=\(opened != nil)")
+        await shell.dropConnection()
+        print("dropped released=\(await isReleased())")
+        """#
+
+    /// The fake shell does not keep a session alive, or each one would stay until the test program ends. While the
+    /// session is open the shell still reaches it, so a dropped connection ends it.
+    @Test(.timeLimit(.minutes(5)))
+    func theFakeShellReleasesAClosedSession() throws {
+        Self.expect(try Self.run(scenarios: Self.sessionReleaseScenarios), [
+            "open=true", "closed released=true", "reopened=true", "dropped released=true",
+        ])
+    }
+
     /// One command is in flight on the shell (written, no answer yet) and a second waits in the runner's queue
     /// behind it when the shell closes.
     static let queueScenarios = #"""
@@ -336,7 +373,7 @@ struct ActionOutcomeRuntimeTests {
         try ConnectionLifecycleRuntimeTests.declaration(
             "enum QuickActionResult: Sendable {", in: "Nodex/Models/Models.swift") + "\n\n"
             + ConnectionLifecycleRuntimeTests.declaration(
-                "extension QuickActionResult {", in: "Nodex/App/AppViewModel+Services.swift") + "\n\n"
+                "extension QuickActionResult {", in: "Nodex/App/AppViewModel+ServiceActions.swift") + "\n\n"
     }
 
     static let viewModel = #"""
@@ -350,7 +387,6 @@ struct ActionOutcomeRuntimeTests {
             var transcript: [ActionTranscriptEntry] = []
             var runningActions = RunningActions()
             var disconnects = 0
-            func refreshServices() async {}
             func applySimulatedServiceState<A>(_ serviceName: String, action: A) {}
             init(sshClient: SSHClient) { self.sshClient = sshClient }
             func triggerHaptic(_ event: HapticEvent) {}
@@ -428,7 +464,7 @@ struct ActionOutcomeRuntimeTests {
         let models = try ConnectionLifecycleRuntimeTests.declaration(
             "enum ServerPowerAction: String, CaseIterable, Equatable, Sendable {", in: "Nodex/Models/Models.swift")
         let handler = try ConnectionLifecycleRuntimeTests.declaration(
-            "func serverPowerAction(", in: "Nodex/App/AppViewModel+Services.swift")
+            "func serverPowerAction(", in: "Nodex/App/AppViewModel+ServiceActions.swift")
         let extra = try Self.quickActionResult() + Self.viewModel + models
             + "\n\nextension AppViewModel {\n" + handler + "\n}\n"
         Self.expect(try Self.run(extra: extra, scenarios: Self.powerScenarios), [
@@ -522,7 +558,7 @@ struct ActionOutcomeRuntimeTests {
         let models = try ConnectionLifecycleRuntimeTests.declaration(
             "enum ServiceAction: String, CaseIterable, Equatable, Sendable {", in: "Nodex/Models/Models.swift")
         let manage = try ConnectionLifecycleRuntimeTests.declaration(
-            "func manageService(", in: "Nodex/App/AppViewModel+Services.swift")
+            "func manageService(", in: "Nodex/App/AppViewModel+ServiceActions.swift")
         let extra = try Self.quickActionResult() + Self.viewModel + models
             + "\n\nextension AppViewModel {\n" + manage + "\n}\n"
         let refusal = "fail:The active server changed. Nothing was sent."
@@ -570,6 +606,7 @@ struct ActionOutcomeRuntimeTests {
             var haptics: [HapticEvent] = []
             init(monitoring: DockerMonitoring) { monitoringService = monitoring }
             func triggerHaptic(_ event: HapticEvent) { haptics.append(event) }
+            func mayApplyResult(for serverID: UUID) -> Bool { hostConfig.id == serverID }
             func appendActionTranscript(_ entry: ActionTranscriptEntry) { transcript.append(entry) }
             var refreshes = 0
             var notedDuringRefresh = false
@@ -596,15 +633,12 @@ struct ActionOutcomeRuntimeTests {
         ) async -> String {
             let monitoring = DockerMonitoring(outcome: outcome)
             let vm = await AppViewModel(monitoring: monitoring)
+            let before = await vm.hostConfig.id
+            let reboot = RunningAction(serverID: before, action: "reboot", target: "", title: "Reboot")
             await MainActor.run {
                 vm.switchesServerDuringLookup = switchesDuringLookup
-                let id = vm.hostConfig.id
-                if busy {
-                    _ = vm.runningActions.begin(
-                        RunningAction(serverID: id, action: "reboot", target: "", title: "Reboot"))
-                }
+                if busy { _ = vm.runningActions.begin(reboot) }
             }
-            let before = await vm.hostConfig.id
             let expected = otherServer ? UUID() : await vm.hostConfig.id
             let result = await vm.performDockerAction(.remove, containerID: "web1", expectedServerID: expected)
             let shown: String
@@ -617,10 +651,10 @@ struct ActionOutcomeRuntimeTests {
             let sent = await monitoring.sent.count
             let transcript = await vm.transcript.last.map { "\($0.outcome)" } ?? "none"
             let haptic = await vm.haptics.last.map { "\($0)" } ?? "none"
-            let isNoted = await vm.runningActions.action(on: before) != nil
-            print("\(label) noted=\(isNoted) during-refresh=\(await vm.notedDuringRefresh)")
+            let owner = await vm.runningActions.action(on: before).map { $0.id == reboot.id ? "reboot" : "other" } ?? "none"
             // After a failure the list is read in a task of its own.
             try? await Task.sleep(nanoseconds: 200_000_000)
+            print("\(label) owner=\(owner) during-refresh=\(await vm.notedDuringRefresh)")
             let refreshes = await vm.refreshes
             return "\(label) sent=\(sent) shown=\(shown) transcript=\(transcript) haptic=\(haptic) refreshes=\(refreshes)"
         }
@@ -655,11 +689,156 @@ struct ActionOutcomeRuntimeTests {
             "docker-switched-during-lookup sent=0 shown=failure:The active server changed. Nothing was sent. transcript=none haptic=warning refreshes=0",
             "docker-lost sent=1 shown=unknown transcript=unknown haptic=warning refreshes=1",
             "docker-sudo-refused sent=1 shown=sudo:wrongPassword transcript=failure haptic=error refreshes=0",
-            // The action is over once its outcome is known, not after the list was read again.
-            "docker-ok noted=false during-refresh=false",
-            "docker-failed noted=false during-refresh=false",
-            "docker-switched-during-lookup noted=false during-refresh=false",
+            // The action is over once its outcome is known, not after the list was read again. A refused one leaves
+            // the server to the action that runs there.
+            "docker-ok owner=none during-refresh=false",
+            "docker-failed owner=none during-refresh=false",
+            "docker-other-server owner=none during-refresh=false",
+            "docker-switched-during-lookup owner=none during-refresh=false",
+            "docker-lost owner=none during-refresh=false",
+            "docker-sudo-refused owner=none during-refresh=false",
+            "docker-busy owner=reboot during-refresh=false",
             "docker-busy sent=0 shown=failure:Nothing was sent: Reboot is still running on this server. Try again when it has ended. transcript=none haptic=warning refreshes=0",
+        ])
+    }
+
+    /// The clock of the transcript test: each reading is one second later than the one before.
+    static let steppingClock = #"""
+        @MainActor enum Clock {
+            static var reads = 0
+            static func now() -> Date { reads += 1; return Date(timeIntervalSince1970: TimeInterval(reads)) }
+        }
+        @MainActor func transcript(_ label: String, _ entry: ActionTranscriptEntry?, server: UUID) {
+            guard let entry else { return print(label, "none") }
+            print(
+                label, entry.serverID == server ? "own" : "foreign", entry.feature, entry.target, entry.command,
+                entry.privilege, entry.summary, entry.evidence, entry.outcome,
+                "\(entry.timestamp.timeIntervalSince1970)+\(entry.duration)", separator: "|")
+        }
+
+        """#
+
+    static let serverTranscriptScenarios = #"""
+        @MainActor func act(
+            _ label: String, demo: Bool = false, reply: Reply = .exit(0, ""),
+            _ run: (AppViewModel, UUID) async -> QuickActionResult
+        ) async {
+            let shell = FakeShell { line in
+                if line.contains("systemctl") || line.contains("shutdown") { return reply }
+                return .exit(0, "")
+            }
+            let vm = AppViewModel(sshClient: SSHClient(shell: shell))
+            vm.isDemoMode = demo
+            let server = vm.hostConfig.id
+            Clock.reads = 0
+            _ = await run(vm, server)
+            transcript(label, vm.transcript.last, server: server)
+        }
+        func restart(_ vm: AppViewModel, _ id: UUID) async -> QuickActionResult {
+            await vm.manageService("nginx.service", action: .restart, expectedServerID: id, sudoPassword: "pw")
+        }
+        func status(_ vm: AppViewModel, _ id: UUID) async -> QuickActionResult {
+            await vm.manageService("nginx.service", action: .status, expectedServerID: id, sudoPassword: nil)
+        }
+        func reboot(_ vm: AppViewModel, _ id: UUID) async -> QuickActionResult {
+            await vm.serverPowerAction(.reboot, expectedServerID: id, sudoPassword: "pw")
+        }
+        func elsewhere(_ vm: AppViewModel, _ id: UUID) async -> QuickActionResult {
+            await vm.serverPowerAction(.reboot, expectedServerID: UUID(), sudoPassword: "pw")
+        }
+        await act("service-demo", demo: true, restart)
+        await act("service-demo-status", demo: true, status)
+        await act("service-done", restart)
+        await act("service-status", reply: .exit(0, "active"), status)
+        await act("service-failed", reply: .exit(1, "Unit is masked. password=hunter2"), restart)
+        await act("service-lost", reply: .drop, restart)
+        await act("power-demo", demo: true, reboot)
+        await act("power-returned", reboot)
+        await act("power-dropped", reply: .drop, reboot)
+        await act("power-failed", reply: .exit(1, "Access denied"), reboot)
+        await act("power-refused", elsewhere)
+        """#
+
+    static let dockerTranscriptScenarios = #"""
+        @MainActor func act(
+            _ label: String, demo: Bool = false, outcome: Result<String, Error> = .success(""), switches: Bool = false
+        ) async {
+            let vm = AppViewModel(monitoring: DockerMonitoring(outcome: outcome))
+            vm.isDemoMode = demo
+            vm.switchesServerDuringLookup = switches
+            let server = vm.hostConfig.id
+            Clock.reads = 0
+            _ = await vm.performDockerAction(.restart, containerID: "web1", expectedServerID: server)
+            transcript(label, vm.transcript.last, server: server)
+        }
+        await act("docker-demo", demo: true)
+        await act("docker-silent")
+        await act("docker-answer", outcome: .success("web1\n"))
+        await act("docker-failed", outcome: .failure(ServerSaid()))
+        await act("docker-lost", outcome: .failure(
+            RemoteCommandOutcomeUnknown(lostBecause: "SSH command timed out", connectionDropped: false)))
+        await act("docker-switched", switches: true)
+        """#
+
+    /// Every field that the ten outcomes record, with a clock that steps at each reading: a simulated service or
+    /// power action is stamped at its end, a simulated container action at its start, and a real container action
+    /// only after its access is known.
+    @Test(.timeLimit(.minutes(5)))
+    func everyOutcomeRecordsItsOwnFields() throws {
+        func handler(_ start: String, in path: String) throws -> String {
+            try ConnectionLifecycleRuntimeTests.declaration(start, in: path)
+                .replacingOccurrences(of: "Date()", with: "Clock.now()")
+        }
+        let services = "Nodex/App/AppViewModel+ServiceActions.swift"
+        let models = try ["enum ServiceAction: String, ", "enum ServerPowerAction: String, "].map {
+            try ConnectionLifecycleRuntimeTests.declaration($0, in: "Nodex/Models/Models.swift")
+        }
+        let server = try Self.steppingClock + Self.quickActionResult() + Self.viewModel
+            + models.joined(separator: "\n\n") + "\n\nextension AppViewModel {\n"
+            + handler("func manageService(", in: services) + "\n\n" + handler("func serverPowerAction(", in: services)
+            + "\n}\n"
+        let restart = "own|service.restart|nginx.service|systemctl restart 'nginx.service'"
+        let status = "own|service.status|nginx.service|systemctl is-active 'nginx.service' || true"
+        let reboot = "own|server.reboot|test-host|shutdown -r now"
+        func lost(_ reason: String) -> String {
+            "Outcome unknown: the command may have run, but its result was lost (\(reason)). Nodex did not send it"
+                + " again; check the server before you retry."
+        }
+        let closed = lost("SSH connection failed: Shell session closed")
+        let masked = "SSH command failed: Exit 1: Unit is masked. password=[REDACTED]"
+        let denied = "SSH command failed: Exit 1: Access denied"
+        Self.expect(try Self.run(extra: server, scenarios: Self.serverTranscriptScenarios), [
+            "service-demo|\(restart)|sudo|Simulated success|demo mode|success|1.0+0.5",
+            "service-demo-status|\(status)|user|Simulated success|demo mode|success|1.0+0.5",
+            "service-done|\(restart)|sudo|Done||success|1.0+1.0",
+            "service-status|\(status)|user|active|active|success|1.0+1.0",
+            "service-failed|\(restart)|sudo|\(masked)|\(masked)|failure|1.0+1.0",
+            "service-lost|\(restart)|sudo|\(closed)|\(closed)|unknown|1.0+1.0",
+            "power-demo|\(reboot)|sudo|Simulated Reboot|demo mode|success|1.0+0.5",
+            "power-returned|\(reboot)|sudo|Reboot initiated|remote command accepted|success|1.0+1.0",
+            "power-dropped|\(reboot)|sudo|Reboot initiated (disconnect expected)|\(closed)|success|1.0+1.0",
+            "power-failed|\(reboot)|sudo|\(denied)|\(denied)|failure|1.0+1.0",
+            "power-refused none",
+        ])
+
+        let connection = try ConnectionLifecycleRuntimeTests.declaration(
+            "enum ConnectionState: Equatable, Sendable {", in: "Nodex/Models/Models.swift")
+        // The access lookup reads the clock once, so an action stamped before it would start at 1.
+        let docker = try Self.steppingClock + connection + "\n\n" + Self.quickActionResult() + "\n\n"
+            + Self.dockerViewModel.replacingOccurrences(
+                of: "if switchesServerDuringLookup", with: "_ = Clock.now(); if switchesServerDuringLookup")
+            + "extension AppViewModel {\n"
+            + handler("func performDockerAction(", in: "Nodex/App/AppViewModel+Docker.swift") + "\n}\n"
+        let web = "own|docker.restart|web1|docker restart web1"
+        let refusal = "Error response from daemon: No such container"
+        let timedOut = lost("SSH command timed out")
+        Self.expect(try Self.run(extra: docker, scenarios: Self.dockerTranscriptScenarios), [
+            "docker-demo|\(web)|user|Simulated restart|demo mode|success|1.0+1.0",
+            "docker-silent|\(web)|sudo|Done|remote command accepted|success|2.0+1.0",
+            "docker-answer|\(web)|sudo|web1|web1|success|2.0+1.0",
+            "docker-failed|\(web)|sudo|\(refusal)|\(refusal)|failure|2.0+1.0",
+            "docker-lost|\(web)|sudo|\(timedOut)|\(timedOut)|unknown|2.0+1.0",
+            "docker-switched none",
         ])
     }
 
@@ -1114,7 +1293,7 @@ struct ActionOutcomeRuntimeTests {
     /// behind it, because it would then run minutes after the user confirmed it. A status check is no action.
     @Test(.timeLimit(.minutes(5)))
     func aSecondActionIsRefusedWhileOneRuns() throws {
-        let services = "Nodex/App/AppViewModel+Services.swift"
+        let services = "Nodex/App/AppViewModel+ServiceActions.swift"
         let models = try ["enum ServiceAction: String", "enum ServerPowerAction: String"].map {
             try ConnectionLifecycleRuntimeTests.declaration($0, in: "Nodex/Models/Models.swift")
         }.joined(separator: "\n\n")

@@ -45,6 +45,14 @@ public enum DockerCommandPolicy {
         }
     }
 
+    /// Comes before every container command. The probe also looks in these folders, but the app keeps only which
+    /// runtime it found, so each command has to find the runtime by its name again. `/usr/local/bin` comes last:
+    /// a runtime that was found before stays the one that runs. Where PATH is readonly, the attempt to change it
+    /// would end the shell, so it stays as it is there.
+    static let runtimePath = "\(probePath):/usr/local/bin"
+    static let probePath =
+        "(PATH=$PATH) 2>&- && export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin:/snap/bin:/usr/bin:/bin"
+
     /// The part of the capability probe that finds the container runtime. Sudo is reported as needed only when
     /// the socket refuses the account or when sudo is what makes the runtime answer: a stopped daemon fails for
     /// everybody and says nothing about permissions.

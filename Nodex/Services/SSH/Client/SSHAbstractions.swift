@@ -37,24 +37,12 @@ enum SSHError: Error, LocalizedError, Sendable {
     }
 }
 
+/// What `MonitoringService` needs: every one of its commands is a plan.
 protocol RemoteCommandExecutor: Sendable {
     func execute(
         on server: HostConfig,
         plan: RemoteCommandPlan,
         sudoPassword: String?
-    ) async throws -> String
-
-    func execute(
-        on server: HostConfig,
-        rawCommand: String,
-        timeout: TimeInterval,
-        channel: SSHClient.CommandChannel
-    ) async throws -> String
-
-    func executeDirect(
-        on server: HostConfig,
-        command: SSHCommand,
-        timeout: TimeInterval
     ) async throws -> String
 }
 

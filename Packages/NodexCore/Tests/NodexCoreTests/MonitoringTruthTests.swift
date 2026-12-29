@@ -3,6 +3,7 @@ import Testing
 @testable import NodexCore
 
 /// A fault that is known, or a server nobody asked, must not be shown as something else.
+@Suite(.shellRunDiagnostics)
 struct MonitoringTruthTests {
     private let t0 = Date(timeIntervalSinceReferenceDate: 800_000_000)
     private let server = UUID()
@@ -143,26 +144,11 @@ struct MonitoringTruthTests {
     /// Runs the real probe with a stub HTTP client, with stderr merged into stdout as a PTY does. PATH holds
     /// only the stub, so the test machine's own curl cannot answer in place of a stub `wget`.
     private func runProbe(url: String, tool: String, stub body: String) throws -> [String: Bool] {
-        let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nodex-http-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let stub = dir.appendingPathComponent(tool)
-        try "#!/bin/sh\n\(body)\n".write(to: stub, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stub.path)
-
+        let fixture = try ShellFixture("http", standIns: [tool: body])
+        defer { fixture.remove() }
         let rule = HealthRule.httpCheck(id: UUID(), name: "site", url: url, severity: .critical, enabled: true)
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = ["-c", try #require(try BackgroundHostFactsPolicy.command(for: [rule]))]
-        process.environment = ["PATH": dir.path]
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = pipe
-        try process.run()
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        return BackgroundHostFactsPolicy.parse(String(decoding: data, as: UTF8.self)).facts.httpResults
+        let command = try #require(try BackgroundHostFactsPolicy.command(for: [rule]))
+        return BackgroundHostFactsPolicy.parse(try fixture.run(command, mergingErrors: true).output).facts.httpResults
     }
 
     @Test func failingCurlThatPrintsAnErrorIsAFailedCheck() throws {
@@ -211,9 +197,18 @@ struct MonitoringTruthTests {
         #expect(checked.notConnected.first?.worst == FleetWorstReading(kind: .disk, value: 30))
         index.setReadings(readings(age: 7200), for: other.id)
 
-        // After a switch the cached summary must not keep the earlier answer.
-        let switched = index.board(filter: .all, now: t0, pollInterval: 10, polledServerIDs: [other.id]).total
-        #expect(switched.exceptions.map(\.serverID) == [other.id])
-        #expect(switched.coverage.isMissingPolledReading)
+        // After a switch the cached summary must not keep the earlier answer. The restored reading emptied the
+        // cache, so the board is read once more: the switch is then the only change.
+        #expect(index.board(filter: .all, now: t0, pollInterval: 10, polledServerIDs: [open.id]).total == board)
+        let computed = index.groupComputeCount
+        _ = index.board(filter: .all, now: t0, pollInterval: 10, polledServerIDs: [open.id])
+        #expect(index.groupComputeCount == computed, "the summary comes from the cache")
+        let switched = index.board(filter: .all, now: t0, pollInterval: 10, polledServerIDs: [other.id])
+        let rebuilt = FleetSummaryIndex(members: [open, other])
+        rebuilt.setReadings(readings(age: 2), for: open.id)
+        rebuilt.setReadings(readings(age: 7200), for: other.id)
+        #expect(switched == rebuilt.board(filter: .all, now: t0, pollInterval: 10, polledServerIDs: [other.id]))
+        #expect(switched.total.exceptions.map(\.serverID) == [other.id])
+        #expect(switched.total.coverage.isMissingPolledReading)
     }
 }

@@ -368,8 +368,10 @@ final class MetricsStore {
     }
     
     /// Every qualifying observation as plain values, so a caller can format or reduce them off the main actor.
-    func historyObservations(for serverId: UUID, since date: Date) -> [HistoryObservation] {
-        records(for: serverId, since: date).map(\.observation)
+    /// Nil when the stored history could not be read, which says nothing about readings; the next call tries again.
+    func historyObservations(for serverId: UUID, since date: Date) -> [HistoryObservation]? {
+        let found = records(for: serverId, since: date)
+        return loadedServers.contains(serverId) ? found.map(\.observation) : nil
     }
     
     // MARK: - Cleanup
@@ -530,19 +532,13 @@ final class MetricsStore {
         pendingRecords = kept
     }
     
-    private func rewriteFallbackStore(excludingServerID serverId: UUID?) {
+    private func rewriteFallbackStore(excludingServerID serverId: UUID) {
         guard let data = UserDefaults.standard.data(forKey: storageKey),
               let decoded = try? JSONDecoder().decode([MetricRecord].self, from: data) else {
-            if serverId == nil {
-                UserDefaults.standard.removeObject(forKey: storageKey)
-            }
             return
         }
 
-        let filtered = decoded.filter { record in
-            guard let serverId else { return false }
-            return record.serverId != serverId
-        }
+        let filtered = decoded.filter { $0.serverId != serverId }
 
         if filtered.isEmpty {
             UserDefaults.standard.removeObject(forKey: storageKey)

@@ -46,9 +46,15 @@ struct ShellSetupRuntimeTests {
         print("probe lines=\(lines) redirected=\(probe.contains("sudo -n true </dev/null;")) end=\(probe.contains("__NODEX_END__"))")
         """#
 
+    /// What a new shell is sent, for the two tests that type it into real shells.
+    static let typedLines: Result<[String], any Error> = Result {
+        try ActionOutcomeRuntimeTests.run(scenarios: typedScenarios)
+    }
+
     /// `loginShell` is what the account's $SHELL names; `input` is what is typed into the shell.
     static func runShell(
-        _ path: String, _ arguments: [String], loginShell: String? = nil, input: String? = nil
+        _ path: String, _ arguments: [String], loginShell: String? = nil, input: String? = nil,
+        limit: TimeInterval = 60
     ) throws -> (output: String, errors: String) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: path)
@@ -57,19 +63,26 @@ struct ShellSetupRuntimeTests {
             "PATH": "/usr/bin:/bin", "HOME": "/nonexistent", "HISTFILE": "/nonexistent/history",
             "SHELL": loginShell ?? path,
         ]
-        let output = Pipe()
-        let errors = Pipe()
         let typed = FileManager.default.temporaryDirectory.appendingPathComponent("nodex-typed-\(UUID().uuidString)")
         try Data((input ?? "").utf8).write(to: typed)
         defer { try? FileManager.default.removeItem(at: typed) }
         process.standardInput = try FileHandle(forReadingFrom: typed)
-        process.standardOutput = output
-        process.standardError = errors
-        try process.run()
-        let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        let errorText = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        process.waitUntilExit()
-        return (text, errorText)
+        let result = try SourceHarness.outputs(of: process, within: limit)
+        return (result.output, result.errors)
+    }
+
+    /// A shell that writes more errors than a pipe holds before its output ends, and one that never ends.
+    @Test(.timeLimit(.minutes(5)))
+    func aVerboseShellEndsAndAStalledOneIsStopped() throws {
+        let verbose = try Self.runShell(
+            "/bin/sh", ["-c", "echo first; head -c 300000 /dev/zero | tr '\\0' e >&2; echo last"])
+        #expect(verbose.output == "first\nlast\n")
+        #expect(verbose.errors == String(repeating: "e", count: 300_000))
+
+        let error = #expect(throws: SourceHarnessError.self) {
+            try Self.runShell("/bin/sh", ["-c", "echo out; echo error >&2; sleep 300; echo late"], limit: 2)
+        }
+        #expect(error?.description.hasSuffix("stopped after 2 seconds without an end\nout\nerror\n") == true)
     }
 
     static func withoutIDs(_ output: String) -> String {
@@ -88,7 +101,7 @@ struct ShellSetupRuntimeTests {
     /// next one. Checked with the real shells where they are installed, and with sh started for a fish account.
     @Test(.timeLimit(.minutes(5)))
     func otherLoginShellsHandOverToSh() throws {
-        let handOver = try #require(try ActionOutcomeRuntimeTests.run(scenarios: Self.typedScenarios).first)
+        let handOver = try #require(try Self.typedLines.get().first)
         let shells: [(String, [String], String)] = [
             ("/bin/sh", ["-c"], "/usr/bin/fish"), ("/bin/tcsh", ["-f", "-c"], "/bin/tcsh"),
             ("/bin/csh", ["-f", "-c"], "/bin/csh"), ("/usr/bin/tcsh", ["-f", "-c"], "/usr/bin/tcsh"),
@@ -190,8 +203,7 @@ struct ShellSetupRuntimeTests {
     /// account may not change PATH.
     @Test(.timeLimit(.minutes(5)))
     func capabilityProbeRunsToItsEndWithAReadonlyPath() throws {
-        let script = try CommandFallbackRuntimeTests.run("print(SSHCommand.capabilities.raw)", withCallers: true)
-            .joined(separator: "\n")
+        let script = try CommandFallbackRuntimeTests.script("capabilities")
         try #require(script.contains("sudo -n true"))
         let quoted = "'" + script.replacingOccurrences(of: "'", with: "'\"'\"'") + "'"
         // Stand-ins, so that the probe starts nothing on this Mac.
@@ -211,7 +223,7 @@ struct ShellSetupRuntimeTests {
     /// probe takes no terminal input and is one line with its end marker.
     @Test(.timeLimit(.minutes(5)))
     func firstLineTurnsHistoryOffAndTheSudoProbeIsOneLine() throws {
-        let lines = try ActionOutcomeRuntimeTests.run(scenarios: Self.typedScenarios)
+        let lines = try Self.typedLines.get()
         ActionOutcomeRuntimeTests.expect(lines, ["probe lines=1 redirected=true end=true"])
         try #require(lines.count == 3)
         let handOver = lines[0]

@@ -67,6 +67,55 @@ struct ActivityWindowPolicyTests {
         #expect(first.map(\.id) == second.map(\.id))
     }
 
+    @Test(arguments: [
+        (["x", "x", "x#2"], ["x", "x#3", "x#2"]),
+        (["x#2", "x", "x"], ["x#2", "x", "x#3"]),
+        (["x", "x#2", "x", "x#3", "x"], ["x", "x#2", "x#4", "x#3", "x#5"]),
+        (["x#2", "x#2", "x", "x"], ["x#2", "x#2#2", "x", "x#3"]),
+        (["x", "x", "x#2", "x#2", "x#2#2"], ["x", "x#3", "x#2", "x#2#3", "x#2#2"]),
+        (["x", "x", "x"], ["x", "x#2", "x#3"]),
+        (["a", "b#2", "c"], ["a", "b#2", "c"]),
+    ])
+    func aSuffixInTheSourceIsNeverGivenToARepeat(ids: [String], expected: [String]) {
+        let result = ActivityIdentity.disambiguate(ids)
+        #expect(result == expected)
+        #expect(Set(result).count == ids.count)
+    }
+
+    @Test(arguments: [["x", "x", "x#2"], ["x#2", "x", "x"], ["x", "x#2", "x"]])
+    func theLimitHoldsWhenAMessageEndsInAnOrdinal(messages: [String]) {
+        let lines = messages.map { "2026-11-29T04:41:54Z \($0)" }.joined(separator: "\n")
+        let restart = action("service.restart", at: Date(timeIntervalSince1970: 1_795_927_314))
+        for limit in 1...4 {
+            let service = ServiceIncidentTimelinePolicy.merge(
+                journalLines: lines, actionTranscripts: [restart], maxEntries: limit)
+            #expect(service.entries.count == limit)
+            #expect(Set(service.entries.map(\.id)).count == limit)
+            #expect(service.isCut == (limit < 4))
+            #expect(service.entries.contains { $0.kind == .action })
+            #expect(service == ServiceIncidentTimelinePolicy.merge(
+                journalLines: lines, actionTranscripts: [restart], maxEntries: limit))
+        }
+    }
+
+    @Test
+    func eventsKeepTheirPlacesWhenANameEndsInAnOrdinal() {
+        let at = Date(timeIntervalSince1970: 1_795_927_314)
+        let events = ["demo", "demo", "demo#2"].map {
+            ContainerIncidentEvent(timestamp: at, action: "die", actorName: $0, detail: "")
+        }
+        let log = "2026-11-29T04:41:54Z x\n2026-11-29T04:41:54Z x\n2026-11-29T04:41:54Z x#2"
+        let restart = action("docker.restart", at: at)
+        for limit in 1...7 {
+            let merged = ContainerIncidentTimelinePolicy.merge(
+                events: events, logText: log, actionTranscripts: [restart], maxEntries: limit).entries
+            #expect(merged.count == limit)
+            #expect(Set(merged.map(\.id)).count == limit)
+            #expect(merged.filter { $0.kind == .action }.count == 1)
+            #expect(merged.filter { $0.kind == .event }.count == min(limit - 1, 3))
+        }
+    }
+
     @Test
     func containerEventsOutsideTheWindowAreDropped() {
         let window = ActivitySelection(minutes: 30).window(now: now)

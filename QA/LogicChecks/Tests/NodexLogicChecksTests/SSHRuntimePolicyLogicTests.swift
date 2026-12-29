@@ -111,23 +111,9 @@ struct SSHRuntimePolicyLogicTests {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/bin/sh")
             process.arguments = ["-c", stripped]
-            let stdout = Pipe()
-            let stderr = Pipe()
-            process.standardOutput = stdout
-            process.standardError = stderr
+            let (status, out, err) = try SourceHarness.outputs(of: process)
 
-            try process.run()
-            process.waitUntilExit()
-
-            let outData = stdout.fileHandleForReading.readDataToEndOfFile()
-            let errData = stderr.fileHandleForReading.readDataToEndOfFile()
-            let out = String(data: outData, encoding: .utf8) ?? ""
-            let err = String(data: errData, encoding: .utf8) ?? ""
-
-            #expect(
-                process.terminationStatus == 0,
-                "input=\(c.input) exit=\(process.terminationStatus) stderr=\(err)"
-            )
+            #expect(status == 0, "input=\(c.input) exit=\(status) stderr=\(err)")
             #expect(out == c.expected, "input=\(c.input) got=\(out) want=\(c.expected)")
         }
     }
@@ -324,17 +310,13 @@ struct SSHRuntimePolicyLogicTests {
         process.arguments = ["-c", prefix + SSHRuntimePolicyLogic.sudoPrimeCommand + "; echo status=$?"]
         process.environment = ["PATH": dir.path + ":/usr/bin:/bin"]
         let stdin = Pipe()
-        let stdout = Pipe()
         process.standardInput = stdin
-        process.standardOutput = stdout
-        process.standardError = FileHandle.nullDevice
-        try process.run()
-        Thread.sleep(forTimeInterval: 0.4)  // sudo has long exited when the line arrives
-        stdin.fileHandleForWriting.write(Data("dummy\n".utf8))
-        try? stdin.fileHandleForWriting.close()
-        process.waitUntilExit()
-        return String(decoding: stdout.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let result = try SourceHarness.outputs(of: process) {
+            Thread.sleep(forTimeInterval: 0.4)  // sudo has long exited when the line arrives
+            stdin.fileHandleForWriting.write(Data("dummy\n".utf8))
+            try? stdin.fileHandleForWriting.close()
+        }
+        return result.output.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     @Test(arguments: ["/bin/bash", "/bin/zsh"])

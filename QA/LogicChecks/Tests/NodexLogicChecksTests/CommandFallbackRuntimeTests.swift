@@ -14,41 +14,7 @@ struct CommandFallbackRuntimeTests {
 
     /// Every declaration in `path` that starts with `start`, each through its matching closing brace.
     static func declarations(_ start: String, in path: String) throws -> [String] {
-        let text = try SourceHarness.text(path)
-        var found: [String] = []
-        var searchFrom = text.startIndex
-        while let range = text.range(of: start, range: searchFrom..<text.endIndex) {
-            let chars = Array(text[range.lowerBound...])
-            var depth = 0
-            var index = 0
-            var inString = false
-            var inLineComment = false
-            var end: Int?
-            while index < chars.count, end == nil {
-                let char = chars[index]
-                let next: Character? = index + 1 < chars.count ? chars[index + 1] : nil
-                if inLineComment {
-                    if char == "\n" { inLineComment = false }
-                } else if inString {
-                    if char == "\\" { index += 1 } else if char == "\"" { inString = false }
-                } else if char == "/" && next == "/" {
-                    inLineComment = true
-                } else if char == "\"" {
-                    inString = true
-                } else if char == "{" {
-                    depth += 1
-                } else if char == "}" {
-                    depth -= 1
-                    if depth == 0 { end = index }
-                }
-                index += 1
-            }
-            guard let end else { throw SourceHarnessError.compileFailed("unbalanced \(start) in \(path)") }
-            found.append(String(chars[0...end]))
-            searchFrom = range.upperBound
-        }
-        if found.isEmpty { throw SourceHarnessError.compileFailed("missing \(start) in \(path)") }
-        return found
+        try SourceHarness.declarations(start, in: path)
     }
 
     static func run(_ scenarios: String, withCallers: Bool = false) throws -> [String] {
@@ -80,6 +46,16 @@ struct CommandFallbackRuntimeTests {
             linkNodexCore: true
         )
         return output.split(whereSeparator: \.isNewline).map(String.init)
+    }
+
+    private static let scripts = OncePerKey<String>()
+
+    /// The text of one of the app's commands, such as `services`, as SSHCommands.swift writes it. The program that
+    /// prints it is built once per command.
+    static func script(_ command: String) throws -> String {
+        try scripts.value(for: command) {
+            try run("print(SSHCommand.\(command).raw)", withCallers: true).joined(separator: "\n")
+        }
     }
 
     /// The app's MonitoringService reads (cut by name from Stores.swift) over the same SSHClient, so the plan
@@ -157,6 +133,7 @@ struct CommandFallbackRuntimeTests {
             host: host, request: LogExplorerRequest(minutesBack: 30, lines: 100), useRoot: true, sudoPassword: "hunter2")
         let primed = await client.primed
         print("primed=\(primed.joined(separator: " "))")
+        print("read=\(await client.shellChannels.joined(separator: " "))")
         let sent = await client.shellSends
         let wrapped = sent.filter { $0.hasPrefix("sudo -n sh -c ") }.count
         let leaked = sent.contains { $0.contains("hunter2") }
@@ -168,6 +145,7 @@ struct CommandFallbackRuntimeTests {
     func rootJournalReadsUnlockSudoOnTheirOwnShell() throws {
         Self.expect(try Self.run(Self.journalPasswordScenarios, withCallers: true), [
             "primed=ops:hunter2 ops:hunter2 logs:hunter2",
+            "read=ops ops logs",
             "sent=3 wrapped=3 leaked=false",
         ])
     }
@@ -203,8 +181,9 @@ struct CommandFallbackRuntimeTests {
         /// The shell runner SSHClient keeps per channel: it hands each command to the client's fake shell.
         struct FakeRunner {
             let client: SSHClient
+            let channel: SSHClient.CommandChannel
             func run(command: String, timeout: TimeInterval) async throws -> String {
-                try await client.shellRun(command)
+                try await client.shellRun(command, on: channel)
             }
         }
 
@@ -213,6 +192,8 @@ struct CommandFallbackRuntimeTests {
         actor SSHClient {
             enum CommandChannel { case fast, ops, logs }
             private(set) var shellSends: [String] = []
+            /// The channel of each entry in `shellSends`.
+            private(set) var shellChannels: [String] = []
             private(set) var directSends: [String] = []
             let sudoSessions = SudoSessionCache()
             /// While set, sudo has no ticket and takes any password; each one taken is recorded with its channel.
@@ -223,15 +204,17 @@ struct CommandFallbackRuntimeTests {
             func script(_ failure: Error?) {
                 shellFailure = failure
                 shellSends = []
+                shellChannels = []
                 directSends = []
             }
-            func shellRun(_ command: String) throws -> String {
+            func shellRun(_ command: String, on channel: CommandChannel) throws -> String {
                 shellSends.append(command)
+                shellChannels.append("\(channel)")
                 if let shellFailure { throw shellFailure }
                 return "shell-ok"
             }
             func runner(for server: HostConfig, channel: CommandChannel) async throws -> FakeRunner {
-                FakeRunner(client: self)
+                FakeRunner(client: self, channel: channel)
             }
             func authFailureError(for server: HostConfig) -> SSHError? { nil }
             func resetRunner(_ failed: FakeRunner, for server: HostConfig, channel: CommandChannel) async {}

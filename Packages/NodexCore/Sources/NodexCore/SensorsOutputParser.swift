@@ -95,10 +95,13 @@ public enum SensorsOutputParser {
 
         let lines = raw.split(separator: "\n", omittingEmptySubsequences: false)
 
-        // Parse patterns like "+45.0°C" or "45.0°C" or "(high = +85.0°C, crit = +100.0°C)". A match never
-        // starts inside a number, so a long run of digits is read once, not once from every digit.
-        let tempPattern = #"(?<![\d.])([+-]?\d+(?:\.\d+)?)\s*°?C"#
-        guard let regex = try? NSRegularExpression(pattern: tempPattern) else { return [] }
+        // "+45.0°C  (high = +85.0°C, crit = +100.0°C)": the reading comes first and the limits carry their names, in
+        // any order. A sensor without a reading prints "N/A" or "FAULT" and still its limits.
+        let temperature = #"([+-]?\d+(?:\.\d+)?)\s*°?C"#
+        guard let readingPattern = try? NSRegularExpression(pattern: #"^\s*"# + temperature),
+            let limitPattern = try? NSRegularExpression(
+                pattern: #"[(,]\s*(high|crit)\s*=\s*"# + temperature, options: .caseInsensitive)
+        else { return [] }
 
         for line in lines {
             guard line.utf8.count <= maxLineBytes else { continue }
@@ -124,36 +127,29 @@ public enum SensorsOutputParser {
             let label = String(parts[0]).trimmingCharacters(in: .whitespaces)
             let valuePart = String(parts[1])
 
-            // Extract temperature value
-            var current: Double?
-            var high: Double?
-            var critical: Double?
-
             let nsRange = NSRange(valuePart.startIndex..., in: valuePart)
-            let matches = regex.matches(in: valuePart, range: nsRange)
-
-            for (index, match) in matches.enumerated() {
-                if let range = Range(match.range(at: 1), in: valuePart) {
-                    // A few hundred digits read as infinity, which is no temperature; the JSON path skips it too.
-                    let tempValue = Double(valuePart[range]).flatMap { $0.isFinite ? $0 : nil }
-                    if index == 0 {
-                        current = tempValue
-                    } else if valuePart.lowercased().contains("high") && index == 1 {
-                        high = tempValue
-                    } else if valuePart.lowercased().contains("crit") {
-                        critical = tempValue
-                    }
+            guard let reading = readingPattern.firstMatch(in: valuePart, range: nsRange),
+                let current = number(in: valuePart, reading.range(at: 1))
+            else { continue }
+            let limits = limitPattern.matches(in: valuePart, range: nsRange)
+            func limit(_ name: String) -> Double? {
+                limits.first { match in
+                    Range(match.range(at: 1), in: valuePart).map { valuePart[$0].lowercased() == name } ?? false
                 }
+                .flatMap { number(in: valuePart, $0.range(at: 2)) }
             }
-
-            guard let currentTemp = current else { continue }
 
             readings.append(
                 SensorReading(
-                    sensorName: currentSensor, label: label, currentCelsius: currentTemp,
-                    highCelsius: high, criticalCelsius: critical))
+                    sensorName: currentSensor, label: label, currentCelsius: current,
+                    highCelsius: limit("high"), criticalCelsius: limit("crit")))
         }
 
         return readings
+    }
+
+    /// A few hundred digits read as infinity, which is no temperature; the JSON path skips it too.
+    private static func number(in text: String, _ range: NSRange) -> Double? {
+        Range(range, in: text).flatMap { Double(text[$0]) }.flatMap { $0.isFinite ? $0 : nil }
     }
 }

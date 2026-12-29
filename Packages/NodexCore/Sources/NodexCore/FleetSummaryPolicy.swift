@@ -205,17 +205,38 @@ public enum FleetFilter: Hashable, Sendable {
 public enum FleetGroupID: Hashable, Sendable {
     case named(String)
     case none
+
+    public init(groupName: String?) {
+        self = groupName.map(FleetGroupID.named) ?? FleetGroupID.none
+    }
+
+    /// Display order: names alphabetically, the missing-group bucket last. Names that differ only in case keep
+    /// one fixed order, because the callers sort the keys of a dictionary.
+    public static func precedes(_ lhs: FleetGroupID, _ rhs: FleetGroupID) -> Bool {
+        switch (lhs, rhs) {
+        case (.none, _): return false
+        case (_, .none): return true
+        case (.named(let a), .named(let b)):
+            let order = a.localizedCaseInsensitiveCompare(b)
+            return order == .orderedSame ? a < b : order == .orderedAscending
+        }
+    }
+
+    /// A real group with the name of the missing-group bucket is quoted, so that two headings never read the same.
+    public var title: String {
+        let missing = "No group"
+        switch self {
+        case .named(let name):
+            return name.caseInsensitiveCompare(missing) == .orderedSame ? "Group “\(name)”" : name
+        case .none: return missing
+        }
+    }
 }
 
 public struct FleetGroupSummary: Equatable, Identifiable, Sendable {
     public var id: FleetGroupID
     public var summary: FleetSummary
-    public var title: String {
-        switch id {
-        case .named(let name): return name
-        case .none: return "No group"
-        }
-    }
+    public var title: String { id.title }
 }
 
 public struct FleetBoard: Equatable, Sendable {
@@ -255,6 +276,41 @@ public enum FleetSummaryPolicy {
 
     private static func isCurrent(_ date: Date, now: Date, window: TimeInterval) -> Bool {
         now.timeIntervalSince(date) <= window && !ClockPolicy.isAhead(date, of: now)
+    }
+
+    /// The times around `now` for which `summarise` gives the same answer, when no reading changes. The answer
+    /// depends on the time only where a reading passes a limit of `freshnessState` or the confirmed window, or where
+    /// the clock reaches one that is dated ahead of it.
+    static func unchangedTimes(
+        _ members: [FleetMember], readings: [UUID: FleetLatestReadings], now: Date, pollInterval: TimeInterval
+    ) -> ClosedRange<Date> {
+        let limits = PollingLifecyclePolicy.freshnessLimits(expectedInterval: pollInterval)
+        let window = confirmedWindow(pollInterval: pollInterval)
+        var start = Date.distantPast
+        var end = Date.distantFuture
+        func note(_ date: Date?, limits: [TimeInterval]) {
+            guard let date else { return }
+            // The first moment at which the date counts, and the last ones before each limit.
+            let counts = date.addingTimeInterval(-ClockPolicy.tolerance)
+            guard !ClockPolicy.isAhead(date, of: now) else {
+                end = min(end, counts.nudged(\.nextDown))
+                return
+            }
+            start = max(start, counts)
+            for limit in limits {
+                let last = date.addingTimeInterval(limit)
+                if now.timeIntervalSince(date) <= limit {
+                    end = min(end, last)
+                } else {
+                    start = max(start, last.nudged(\.nextUp))
+                }
+            }
+        }
+        for latest in members.compactMap({ readings[$0.id] }) {
+            note(latest.lastSampleAt, limits: [limits.live, limits.delayed])
+            for reading in [latest.cpu, latest.memory, latest.disk] { note(reading?.observedAt, limits: [window]) }
+        }
+        return min(start, now)...max(end, now)
     }
 
     /// `polledServerIDs` are the servers the app is trying to poll; `nil` means all of them. Only
@@ -336,7 +392,8 @@ public enum FleetSummaryPolicy {
 }
 
 /// Fleet membership and cached group summaries. Membership (grouping and ordering) is derived only when
-/// metadata changes; a reading change drops only the cached groups that contain that server.
+/// metadata changes; a reading change drops only the cached groups that contain that server, and a cached group
+/// ends when one of its readings passes a freshness limit.
 public final class FleetSummaryIndex {
     private struct CacheKey: Hashable {
         var filter: FleetFilter
@@ -345,13 +402,18 @@ public final class FleetSummaryIndex {
     private struct CacheEntry {
         var summary: FleetGroupSummary
         var memberIDs: Set<UUID>
-        var bucket: Int
+        /// The times for which the summary holds.
+        var validity: ClosedRange<Date>
     }
 
     public private(set) var members: [FleetMember] = []
     public private(set) var membershipBuildCount = 0
     public private(set) var groupComputeCount = 0
+    /// How often a whole board was put together. A group card must not add to it.
+    public private(set) var boardBuildCount = 0
     private var groupOrder: [FleetGroupID] = []
+    /// The place of each server in `members`.
+    private var memberOrder: [UUID: Int] = [:]
     private var groupMembers: [FleetGroupID: [FleetMember]] = [:]
     private var readings: [UUID: FleetLatestReadings] = [:]
     private var cache: [CacheKey: CacheEntry] = [:]
@@ -367,17 +429,12 @@ public final class FleetSummaryIndex {
         guard new != members || membershipBuildCount == 0 else { return }
         members = new
         membershipBuildCount += 1
-        groupMembers = Dictionary(grouping: new) { $0.groupName.map(FleetGroupID.named) ?? .none }
-        groupOrder = groupMembers.keys.sorted { lhs, rhs in
-            switch (lhs, rhs) {
-            case (.none, _): return false
-            case (_, .none): return true
-            case (.named(let a), .named(let b)): return a.localizedCaseInsensitiveCompare(b) == .orderedAscending
-            }
-        }
+        groupMembers = Dictionary(grouping: new) { FleetGroupID(groupName: $0.groupName) }
+        groupOrder = groupMembers.keys.sorted(by: FleetGroupID.precedes)
         let known = Set(new.map(\.id))
         readings = readings.filter { known.contains($0.key) }
         cache.removeAll()
+        memberOrder = Dictionary(new.enumerated().map { ($0.element.id, $0.offset) }) { first, _ in first }
     }
 
     /// Sets or clears one server's readings. Unchanged readings invalidate nothing.
@@ -387,33 +444,32 @@ public final class FleetSummaryIndex {
         cache = cache.filter { !$0.value.memberIDs.contains(id) }
     }
 
+    /// The groups with a server that the filter keeps, in board order. Membership alone decides this.
+    public func groupIDs(filter: FleetFilter) -> [FleetGroupID] {
+        groupOrder.filter { id in
+            groupMembers[id]?.contains { FleetSummaryPolicy.contains(filter, $0) } ?? false
+        }
+    }
+
+    /// One group as `board` would show it, without the totals and the other groups. Nil when the filter
+    /// keeps none of its servers.
+    public func group(
+        _ id: FleetGroupID, filter: FleetFilter, now: Date, pollInterval: TimeInterval,
+        polledServerIDs: Set<UUID>? = nil
+    ) -> FleetGroupSummary? {
+        dropCacheUnlessBuilt(for: pollInterval, polledServerIDs)
+        return cachedGroup(id, filter: filter, now: now)
+    }
+
     public func board(
         filter: FleetFilter, now: Date, pollInterval: TimeInterval, polledServerIDs: Set<UUID>? = nil
     ) -> FleetBoard {
-        if pollInterval != cachedPollInterval || polledServerIDs != cachedPolledServerIDs {
-            cachedPollInterval = pollInterval
-            cachedPolledServerIDs = polledServerIDs
-            cache.removeAll()
-        }
-        let bucket = Int(now.timeIntervalSinceReferenceDate / 15)
+        dropCacheUnlessBuilt(for: pollInterval, polledServerIDs)
+        boardBuildCount += 1
         var total = FleetSummary()
         var groups: [FleetGroupSummary] = []
         for id in groupOrder {
-            let scoped = (groupMembers[id] ?? []).filter { FleetSummaryPolicy.contains(filter, $0) }
-            guard !scoped.isEmpty else { continue }
-            let key = CacheKey(filter: filter, group: id)
-            let group: FleetGroupSummary
-            if let hit = cache[key], hit.bucket == bucket {
-                group = hit.summary
-            } else {
-                groupComputeCount += 1
-                group = FleetGroupSummary(
-                    id: id,
-                    summary: FleetSummaryPolicy.summarise(
-                        scoped, readings: readings, now: now, pollInterval: pollInterval,
-                        polledServerIDs: polledServerIDs))
-                cache[key] = CacheEntry(summary: group, memberIDs: Set(scoped.map(\.id)), bucket: bucket)
-            }
+            guard let group = cachedGroup(id, filter: filter, now: now) else { continue }
             groups.append(group)
             total.serverCount += group.summary.serverCount
             total.coverage.merge(group.summary.coverage)
@@ -424,6 +480,41 @@ public final class FleetSummaryIndex {
             total.notConnected += group.summary.notConnected
         }
         total.exceptions.sort(by: FleetSummaryPolicy.ranked)
+        // The card shows only the first few, so a favourite in the last group must not end up behind every other.
+        total.notConnected.sort { memberOrder[$0.id, default: 0] < memberOrder[$1.id, default: 0] }
         return FleetBoard(total: total, groups: groups)
+    }
+
+    private func dropCacheUnlessBuilt(for pollInterval: TimeInterval, _ polledServerIDs: Set<UUID>?) {
+        guard pollInterval != cachedPollInterval || polledServerIDs != cachedPolledServerIDs else { return }
+        cachedPollInterval = pollInterval
+        cachedPolledServerIDs = polledServerIDs
+        cache.removeAll()
+    }
+
+    private func cachedGroup(_ id: FleetGroupID, filter: FleetFilter, now: Date) -> FleetGroupSummary? {
+        let key = CacheKey(filter: filter, group: id)
+        // Every change of membership empties the cache, so a hit needs no second look at the members.
+        if let hit = cache[key], hit.validity.contains(now) { return hit.summary }
+        let scoped = (groupMembers[id] ?? []).filter { FleetSummaryPolicy.contains(filter, $0) }
+        guard !scoped.isEmpty else { return nil }
+        groupComputeCount += 1
+        let group = FleetGroupSummary(
+            id: id,
+            summary: FleetSummaryPolicy.summarise(
+                scoped, readings: readings, now: now, pollInterval: cachedPollInterval,
+                polledServerIDs: cachedPolledServerIDs))
+        cache[key] = CacheEntry(
+            summary: group, memberIDs: Set(scoped.map(\.id)),
+            validity: FleetSummaryPolicy.unchangedTimes(
+                scoped, readings: readings, now: now, pollInterval: cachedPollInterval))
+        return group
+    }
+}
+
+private extension Date {
+    /// The moment next to this one, in the direction of `step`.
+    func nudged(_ step: (TimeInterval) -> TimeInterval) -> Date {
+        Date(timeIntervalSinceReferenceDate: step(timeIntervalSinceReferenceDate))
     }
 }

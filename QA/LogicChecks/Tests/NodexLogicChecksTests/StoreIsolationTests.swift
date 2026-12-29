@@ -6,7 +6,7 @@ import Testing
 /// Issue #26 items 15, 16, 31, 34, round 2 (lane I8, D66, D68): time-weighted averages, store writes on
 /// short-lived contexts, one-save host-key removal, persisted thinning, bounded retry queue. Real store code.
 struct StoreIsolationTests {
-    private static let modelSources = [
+    static let modelSources = [
         "Nodex/Models/Models.swift",
         "Nodex/Models/Data/PersistentModels.swift",
         "Nodex/Models/Data/MetricRecordData.swift",
@@ -59,11 +59,11 @@ struct StoreIsolationTests {
             let cpu = summary(odd, .cpu), memory = summary(odd, .memory), temperature = summary(odd, .temperature)
             print(String(format: "odd cpu=%.1f/%.1f mem=%.1f/%.1f temp=%.1f", cpu.average, cpu.peak, memory.average, memory.peak, temperature.average))
 
-            // A polling gap does not stretch one sample over hours: 10 min cap per side.
-            let gap = [
-                MetricRecord(serverId: serverID, timestamp: t0, cpuUsage: 0, memoryUsage: 0, diskUsage: 0),
-                MetricRecord(serverId: serverID, timestamp: t0.addingTimeInterval(3 * 3600), cpuUsage: 100, memoryUsage: 0, diskUsage: 0),
-            ]
+            // A polling gap does not stretch one sample over hours: 10 min cap per side. The gaps are 3 h and
+            // 10 min, so the samples count for 10, 15 and 5 min; without the cap the average is 47.4.
+            let gap = [(240.0, 100.0), (60, 0), (50, 0)].map { minutesAgo, cpu in
+                MetricRecord(serverId: serverID, timestamp: now.addingTimeInterval(-minutesAgo * 60), cpuUsage: cpu, memoryUsage: 0, diskUsage: 0)
+            }
             print(String(format: "gap avg=%.1f", summary(gap, .cpu).average))
             """,
             linkNodexCore: true
@@ -73,7 +73,7 @@ struct StoreIsolationTests {
         #expect(lines.count == 3)
         #expect(lines.first == "week avg=14.3 max=100")
         #expect(lines.dropFirst().first == "odd cpu=20.0/30.0 mem=40.0/40.0 temp=60.0")
-        #expect(lines.last == "gap avg=50.0")
+        #expect(lines.last == "gap avg=33.3")
     }
 
     // MARK: - High 2, items 4 and 5: metric writes on a short-lived context
@@ -104,24 +104,57 @@ struct StoreIsolationTests {
                         ServerConfigRecord(from: HostConfig(id: UUID(), displayName: "staged", hostname: "h", port: 22, username: "u", pollIntervalSeconds: 30, alertLookbackMinutes: 5))
                     }
 
-                    // Item 4: three days of 30 s rows on disk; one save thins what retention would thin.
                     let now = Date()
+                    /// What must be on disk of rows with equal readings: every row of the last day and the first row of
+                    /// each older 5 minute window. The store's clock runs on after `now`, so the oldest hour of the last
+                    /// day may be thinned already.
+                    func retained(_ given: [UUID: Date]) -> (must: Set<UUID>, may: Set<UUID>) {
+                        var must: Set<UUID> = [], may: Set<UUID> = [], windows: Set<Double> = []
+                        for (id, date) in given.sorted(by: { $0.value < $1.value }) {
+                            let age = now.timeIntervalSince(date)
+                            if age > 7 * 86_400 { continue }
+                            let isFirst = windows.insert((date.timeIntervalSince1970 / 300).rounded(.down)).inserted
+                            if age <= 23 * 3600 || (isFirst && age > 86_400) { must.insert(id) }
+                            else if age <= 86_400 { may.insert(id) }
+                        }
+                        return (must, may)
+                    }
+                    /// Compares the rows that a new context reads with those that must be there, one by one.
+                    func onDisk(_ server: UUID, _ given: [UUID: Date]) throws -> String {
+                        let ids = try ModelContext(container).fetch(FetchDescriptor<MetricRecordData>())
+                            .filter { $0.serverId == server }.map(\\.id)
+                        let saved = Set(ids), (must, may) = retained(given)
+                        let expired = saved.filter { given[$0].map { now.timeIntervalSince($0) > 7 * 86_400 } ?? false }
+                        return "lost=\\(must.subtracting(saved).count) extra=\\(saved.subtracting(must).subtracting(may).count) "
+                            + "repeated=\\(ids.count - saved.count) expired=\\(expired.count)"
+                    }
+                    func copies(of id: UUID) throws -> Int {
+                        try ModelContext(container).fetch(FetchDescriptor<MetricRecordData>(predicate: #Predicate { $0.id == id })).count
+                    }
+
+                    // Item 4: three days of 30 s rows on disk and three expired ones; one save thins what retention
+                    // would thin.
                     let server = UUID()
-                    for i in 0..<(3 * 2880) {
-                        shared.insert(MetricRecordData(serverId: server, timestamp: now.addingTimeInterval(-Double(3 * 2880 - 1 - i) * 30), cpuUsage: 1, memoryUsage: 0, diskUsage: 0))
+                    var given: [UUID: Date] = [:]
+                    let ages = (0..<(3 * 2880)).map { Double($0) * 30 } + (0..<3).map { 8 * 86_400 + Double($0) }
+                    for age in ages {
+                        let row = MetricRecordData(serverId: server, timestamp: now.addingTimeInterval(-age), cpuUsage: 1, memoryUsage: 0, diskUsage: 0)
+                        given[row.id] = row.timestamp
+                        shared.insert(row)
                     }
                     try shared.save()
                     store.setModelContext(shared)
-                    store.addRecord(serverId: server, cpu: 5, memory: 0, disk: 0)
+                    let sample = MetricRecord(serverId: server, timestamp: now, cpuUsage: 5, memoryUsage: 0, diskUsage: 0)
+                    given[sample.id] = sample.timestamp
+                    store.addRecord(sample)
 
                     // High 2: an unrelated staged insert survives a failed metric save, and the samples stay queued.
                     shared.insert(unrelated())
                     store.flush(save: { _ in throw Boom() })
-                    lines.append("failed staged=\\(shared.insertedModelsArray.count) pending=\\(store.pendingRecordCount)")
+                    lines.append("failed staged=\\(shared.insertedModelsArray.count) pending=\\(store.pendingRecordCount) copies=\\(try copies(of: sample.id))")
 
                     store.flush()
-                    let rows = try ModelContext(container).fetch(FetchDescriptor<MetricRecordData>()).filter { $0.serverId == server }.count
-                    lines.append("saved staged=\\(shared.insertedModelsArray.count) pending=\\(store.pendingRecordCount) thinned=\\(rows >= 3400 && rows <= 3500) rows=\\(rows > 3500 ? "many" : "ok")")
+                    lines.append("saved staged=\\(shared.insertedModelsArray.count) pending=\\(store.pendingRecordCount) copies=\\(try copies(of: sample.id)) \\(try onDisk(server, given))")
 
                     // The cached read path re-thins as samples age past 24 h (clock passed in).
                     let aged = UUID()
@@ -132,21 +165,26 @@ struct StoreIsolationTests {
                     let later = store.records(for: aged, since: .distantPast, now: now.addingTimeInterval(20 * 60)).count
                     lines.append("cache fresh=\\(fresh) aged=\\(later)")
 
-                    // Item 5: a failing disk never lets the queue grow past what retention keeps.
+                    // Item 5: a failing disk never lets the queue grow past what retention keeps, and once the disk
+                    // works again exactly that is saved.
                     store.setModelContext(shared)
                     store.resetAll()
                     let queued = UUID()
                     let total = 4 * 2880
-                    for i in 0..<total {
-                        store.addRecord(MetricRecord(serverId: queued, timestamp: now.addingTimeInterval(-Double(total - 1 - i) * 30), cpuUsage: 1, memoryUsage: 0, diskUsage: 0))
-                    }
-                    for d in 0..<3 {
-                        store.addRecord(MetricRecord(serverId: queued, timestamp: now.addingTimeInterval(-8 * 86_400 - Double(d)), cpuUsage: 1, memoryUsage: 0, diskUsage: 0))
+                    var waiting: [UUID: Date] = [:]
+                    for age in (0..<total).map({ Double(total - 1 - $0) * 30 }) + (0..<3).map({ 8 * 86_400 + Double($0) }) {
+                        let record = MetricRecord(serverId: queued, timestamp: now.addingTimeInterval(-age), cpuUsage: 1, memoryUsage: 0, diskUsage: 0)
+                        waiting[record.id] = record.timestamp
+                        store.addRecord(record)
                     }
                     let before = store.pendingRecordCount
                     store.flush(save: { _ in throw Boom() })
                     let after = store.pendingRecordCount
-                    lines.append("queue before=\\(before) bounded=\\(after >= 3600 && after <= 3800) after=\\(after > 3800 ? "many" : "ok")")
+                    let (must, may) = retained(waiting)
+                    let isBounded = after >= must.count && after <= must.count + may.count
+                    lines.append("queue before=\\(before) after=\\(isBounded ? "bounded" : "\\(after)")")
+                    store.flush()
+                    lines.append("recovered pending=\\(store.pendingRecordCount) \\(try onDisk(queued, waiting))")
 
                     print(lines.joined(separator: "\\n"))
                     exit(0)
@@ -161,10 +199,11 @@ struct StoreIsolationTests {
         )
 
         let expected = [
-            "failed staged=1 pending=1",
-            "saved staged=1 pending=0 thinned=true rows=ok",
+            "failed staged=1 pending=1 copies=0",
+            "saved staged=1 pending=0 copies=1 lost=0 extra=0 repeated=0 expired=0",
             "cache fresh=2 aged=1",
-            "queue before=11523 bounded=true after=ok",
+            "queue before=11523 after=bounded",
+            "recovered pending=0 lost=0 extra=0 repeated=0 expired=0",
         ].joined(separator: "\n")
         #expect(output.trimmingCharacters(in: .whitespacesAndNewlines) == expected)
     }
@@ -338,25 +377,14 @@ struct StoreIsolationTests {
         ].joined(separator: "\n"))
     }
 
-    @Test(.timeLimit(.minutes(5)))
-    func weightedMeanDoesNotDependOnTheOrderOfSamplesWithEqualTimestamps() throws {
-        let output = try SourceHarness.run(
-            sourceFiles: Self.modelSources,
-            program: """
-            import Foundation
-            import NodexCore
-
-            let t0 = Date()
-            let t1 = t0.addingTimeInterval(60)
-            let a = ChartSample(date: t0, value: 0), b = ChartSample(date: t0, value: 100), c = ChartSample(date: t1, value: 0)
-            let one = HistoryAveraging.timeWeightedMean([a, b, c])!
-            let two = HistoryAveraging.timeWeightedMean([b, a, c])!
-            let three = HistoryAveraging.timeWeightedMean([c, b, a])!
-            print(String(format: "%.2f %.2f %.2f", one, two, three))
-            """,
-            linkNodexCore: true
-        )
-        #expect(output.trimmingCharacters(in: .whitespacesAndNewlines) == "50.00 50.00 50.00")
+    @Test
+    func weightedMeanDoesNotDependOnTheOrderOfSamplesWithEqualTimestamps() {
+        let start = Date(timeIntervalSinceReferenceDate: 0)
+        let a = ChartSample(date: start, value: 0), b = ChartSample(date: start, value: 100)
+        let c = ChartSample(date: start.addingTimeInterval(60), value: 0)
+        for samples in [[a, b, c], [b, a, c], [c, b, a]] {
+            #expect(HistoryAveraging.timeWeightedMean(samples) == 50, "\(samples.map(\.value))")
+        }
     }
 
     // MARK: - No rollback on the shared context (comments and strings stripped)

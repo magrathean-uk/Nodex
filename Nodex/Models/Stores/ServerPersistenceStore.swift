@@ -20,8 +20,10 @@ final class ServerPersistenceStore {
     private(set) var servers: [HostConfig] = []
     private(set) var favoriteServerIDs: Set<UUID> = []
     /// The last load could not read the saved rows, so an empty `servers` does not mean there are none.
-    /// Nothing is saved or pruned until a load succeeds, because a save replaces every row.
+    /// Nothing is saved or pruned until a load succeeds, because a save deletes every row that is not in `servers`.
     private(set) var loadFailed = false
+    /// What only the row knew of a server whose deletion is not saved yet, for `restage`.
+    private var fieldsOfDeletedRows: [UUID: RowOnlyFields] = [:]
 
     private var modelContext: ModelContext?
     private let credentialVault: any CredentialVault
@@ -81,7 +83,7 @@ final class ServerPersistenceStore {
     /// also holds other stores' pending changes (a Key Library deletion, metrics). update and
     /// commitCredentials put their row back instead (replace).
     @discardableResult
-    func save() -> Bool {
+    func save(commit: (ModelContext) throws -> Void = { try $0.save() }) -> Bool {
         guard let context = modelContext else {
             // Fallback to UserDefaults if context not available
             if let data = try? JSONEncoder().encode(servers) {
@@ -92,7 +94,8 @@ final class ServerPersistenceStore {
 
         do {
             try stage(servers, in: context)
-            try context.save()
+            try commit(context)
+            fieldsOfDeletedRows = [:]
             return true
         } catch {
             logger.error("Server save failed: \(error.localizedDescription)")
@@ -100,14 +103,31 @@ final class ServerPersistenceStore {
         }
     }
 
-    /// Replaces the context's server rows with `servers`; written by the next successful save.
+    /// Brings the context's server rows in line with `servers`; written by the next successful save. A row that says
+    /// the same already is left alone, and a changed one keeps what a `HostConfig` does not hold.
     private func stage(_ servers: [HostConfig], in context: ModelContext) throws {
         guard !loadFailed else { throw ServerPersistenceStoreError.notLoaded }
-        for record in try context.fetch(FetchDescriptor<ServerConfigRecord>()) {
-            context.delete(record)
-        }
+        var rows: [UUID: ServerConfigRecord] = [:]
+        for record in try context.fetch(FetchDescriptor<ServerConfigRecord>()) { rows[record.id] = record }
         for server in servers {
-            context.insert(ServerConfigRecord(from: server))
+            if let record = rows.removeValue(forKey: server.id) {
+                let saved = record.toHostConfig()
+                // The second look: a row cannot tell some sets of capabilities from none, and reads them as none.
+                // SSH sends the username's bytes, which can differ even when Swift's strings compare equal.
+                if !saved.username.utf8.elementsEqual(server.username.utf8)
+                    || (saved != server && saved != ServerConfigRecord(from: server).toHostConfig())
+                {
+                    record.apply(server)
+                }
+            } else {
+                let record = ServerConfigRecord(from: server)
+                fieldsOfDeletedRows[server.id]?.restore(to: record)
+                context.insert(record)
+            }
+        }
+        for (id, record) in rows {
+            fieldsOfDeletedRows[id] = RowOnlyFields(of: record)
+            context.delete(record)
         }
     }
 
@@ -134,6 +154,7 @@ final class ServerPersistenceStore {
         }
         servers = []
         favoriteServerIDs = []
+        fieldsOfDeletedRows = [:]
         loadFailed = false
         return true
     }
@@ -219,6 +240,7 @@ final class ServerPersistenceStore {
         if let context = modelContext {
             do {
                 try stage(servers, in: context)
+                fieldsOfDeletedRows = [:]
             } catch {
                 logger.error("Server revert failed: \(error.localizedDescription)")
             }
@@ -340,19 +362,9 @@ final class ServerPersistenceStore {
     }
 
     var serverSectionsForSwitcher: [ServerGroupSection] {
-        var grouped: [String: [HostConfig]] = [:]
-        for server in serversSortedForSwitcher {
-            let title = server.groupName ?? "Ungrouped"
-            grouped[title, default: []].append(server)
-        }
-
-        return grouped.keys.sorted { lhs, rhs in
-            if lhs == "Ungrouped" { return false }
-            if rhs == "Ungrouped" { return true }
-            return lhs.localizedCaseInsensitiveCompare(rhs) == .orderedAscending
-        }
-        .map { title in
-            ServerGroupSection(title: title, servers: grouped[title] ?? [])
+        let grouped = Dictionary(grouping: serversSortedForSwitcher) { FleetGroupID(groupName: $0.groupName) }
+        return grouped.keys.sorted(by: FleetGroupID.precedes).map { id in
+            ServerGroupSection(id: id, servers: grouped[id] ?? [])
         }
     }
 
@@ -387,7 +399,8 @@ final class ServerPersistenceStore {
     private func normalizeKeychainIDsIfNeeded() {
         guard !servers.isEmpty else { return }
         var updatedServers: [HostConfig] = []
-        var didChange = false
+        /// Copied, not moved: the saved rows read the old items until the new references are saved.
+        var copies: [(oldID: String, newID: String)] = []
 
         for server in servers {
             var updated = server
@@ -397,14 +410,14 @@ final class ServerPersistenceStore {
             let canonicalAuthIDs = [targetAuthID, CredentialIdentifiers.alternateAuth(for: server.id)]
             switch server.authMethod {
             case .password(let id) where !canonicalAuthIDs.contains(id):
-                if migrateKeychainData(from: id, to: targetAuthID) {
+                if copyKeychainData(from: id, to: targetAuthID) {
                     updated.authMethod = .password(keychainID: targetAuthID)
-                    didChange = true
+                    copies.append((id, targetAuthID))
                 }
             case .keyData(let id) where !canonicalAuthIDs.contains(id):
-                if migrateKeychainData(from: id, to: targetAuthID) {
+                if copyKeychainData(from: id, to: targetAuthID) {
                     updated.authMethod = .keyData(keychainID: targetAuthID)
-                    didChange = true
+                    copies.append((id, targetAuthID))
                 }
             default:
                 break
@@ -412,28 +425,56 @@ final class ServerPersistenceStore {
 
             if let sudoID = server.sudoKeychainID {
                 let targetSudoID = KeychainID.sudo(for: server.id)
-                if migrateKeychainData(from: sudoID, to: targetSudoID) {
+                if copyKeychainData(from: sudoID, to: targetSudoID) {
                     updated.sudoKeychainID = targetSudoID
-                    didChange = true
+                    copies.append((sudoID, targetSudoID))
                 }
             }
 
             updatedServers.append(updated)
         }
 
-        if didChange {
-            servers = updatedServers
-            save()
+        guard !copies.isEmpty else { return }
+        let before = servers
+        servers = updatedServers
+        if save() {
+            for copy in copies { credentialVault.clearAuthSecret(id: copy.oldID) }
+        } else {
+            // The rows still name the old items, which are all there. The next launch tries again.
+            restage(previous: before)
+            for copy in copies { credentialVault.clearAuthSecret(id: copy.newID) }
         }
     }
 
-    private func migrateKeychainData(from oldID: String, to newID: String) -> Bool {
+    private func copyKeychainData(from oldID: String, to newID: String) -> Bool {
         guard oldID != newID else { return false }
         do {
-            return try credentialVault.migrateSecret(from: oldID, to: newID) == newID
+            return try credentialVault.copySecret(from: oldID, to: newID) == newID
         } catch {
             return false
         }
+    }
+}
+
+/// The fields of a server row that a `HostConfig` does not hold. The creation date gives the list its order.
+private struct RowOnlyFields {
+    let createdAt: Date
+    let lastConnectedAt: Date?
+    let hasLsblkJSON: Bool
+    let hasIPJSON: Bool
+
+    init(of record: ServerConfigRecord) {
+        createdAt = record.createdAt
+        lastConnectedAt = record.lastConnectedAt
+        hasLsblkJSON = record.hasLsblkJSON
+        hasIPJSON = record.hasIPJSON
+    }
+
+    func restore(to record: ServerConfigRecord) {
+        record.createdAt = createdAt
+        record.lastConnectedAt = lastConnectedAt
+        record.hasLsblkJSON = hasLsblkJSON
+        record.hasIPJSON = hasIPJSON
     }
 }
 

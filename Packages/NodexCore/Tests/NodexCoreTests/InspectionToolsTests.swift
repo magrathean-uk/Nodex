@@ -5,9 +5,10 @@ import Testing
 
 /// Security & Updates, Discovery, Integrations and Anomalies: what they count, and that they say what they
 /// could not read. The commands run under /bin/sh with stubs (see MonitorToolsPolicyTests.run).
+@Suite(.shellRunDiagnostics)
 struct InspectionToolsTests {
-    private func run(_ command: String, stubs: [String: String]) throws -> String {
-        try MonitorToolsPolicyTests().run(command, stubs: stubs)
+    private func run(_ command: String, stubs: [String: String], files: [String: String] = [:]) throws -> String {
+        try MonitorToolsPolicyTests().run(command, stubs: stubs, files: files)
     }
 
     // MARK: - Security & Updates
@@ -121,12 +122,51 @@ struct InspectionToolsTests {
         #expect(report.notChecked.map(\.title) == ["Services not checked", "Containers not checked"])
         #expect(report.notChecked.last?.message.contains("sudo") == true)
 
-        let noRuntime = try run(AutoDiscoveryPolicy.containersCommand, stubs: [:])
+        // The test machine may have a Docker at the fixed path, which no stub can hide.
+        let command = AutoDiscoveryPolicy.containersCommand
+            .replacingOccurrences(of: "/usr/local/bin/docker", with: "/nonexistent/docker")
+        let noRuntime = try run(command, stubs: [:])
         let quiet = AutoDiscoveryPolicy.discover(from: host + "\n" + noRuntime)
         #expect(quiet.notChecked.map(\.title) == ["Services not checked"])
 
         let refused = AutoDiscoveryPolicy.discover(from: AutoDiscoveryPolicy.containersRefused)
         #expect(refused.notChecked.last == report.notChecked.last)
+    }
+
+    /// The runtime is not on the PATH of the login, but in a directory that the command adds.
+    @Test
+    func discoveryFindsARuntimeInASystemDirectory() throws {
+        let docker = """
+        #!/bin/sh
+        echo '{"ID":"0123456789ab","Names":"web","Image":"nginx:latest","Labels":""}'
+        """
+        let report = AutoDiscoveryPolicy.discover(
+            from: try run(AutoDiscoveryPolicy.containersCommand, stubs: [:], files: ["/snap/bin/docker": docker]))
+        #expect(report.workloads.map(\.id).sorted() == ["container|web", "web|nginx"])
+        #expect(!report.notChecked.contains { $0.title == "Containers not checked" })
+    }
+
+    @Test
+    func unrelatedToolsChangeNoFinding() throws {
+        let loud = "#!/bin/sh\necho nginx\necho required\n"
+        let unrelated = Dictionary(uniqueKeysWithValues: [
+            "/usr/local/sbin/helm", "/usr/sbin/nerdctl", "/sbin/lxc", "/snap/bin/kubectl"
+        ].map { ($0, loud) })
+        for command in [AutoDiscoveryPolicy.hostCommand, AutoDiscoveryPolicy.containersCommand] {
+            let without = AutoDiscoveryPolicy.discover(from: try run(command, stubs: ["ps": "echo redis-server"]))
+            let with = AutoDiscoveryPolicy.discover(
+                from: try run(command, stubs: ["ps": "echo redis-server"], files: unrelated))
+            #expect(with == without)
+        }
+        let without = SecurityUpdatePolicy.parse(try run(SecurityUpdatePolicy.command, stubs: [:]))
+        #expect(SecurityUpdatePolicy.parse(try run(SecurityUpdatePolicy.command, stubs: [:], files: unrelated)) == without)
+        #expect(Set(without.notChecked.keys) == Set(SecurityUpdateProbe.allCases))
+
+        // A file of the server does count.
+        let reboot = SecurityUpdatePolicy.parse(
+            try run(SecurityUpdatePolicy.command, stubs: [:], files: ["/run/reboot-needed": ""]))
+        #expect(reboot.rebootRequired)
+        #expect(reboot.notChecked[.reboot] == nil)
     }
 
     // MARK: - Integrations

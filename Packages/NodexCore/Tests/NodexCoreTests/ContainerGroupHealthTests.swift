@@ -24,6 +24,22 @@ struct ContainerGroupHealthTests {
         #expect(site.isFiltered)
     }
 
+    /// The label that the list and the detail show agrees with the heading that the same label gives a group.
+    @Test(arguments: [
+        (nil, nil), ("", nil), (" \t ", nil), ("\n", nil), ("\r\n", nil), ("\u{00A0}", nil), ("web", "web"),
+        ("  web\n", "web"), ("my app", "my app"), (" Bücher-サービス ", "Bücher-サービス"),
+    ] as [(String?, String?)])
+    func aLabelIsShownTrimmedOrNotAtAll(raw: String?, shown: String?) {
+        #expect(ContainerLabelPolicy.shown(raw) == shown)
+        let compose = ContainerGroupMember(id: "a", name: "a", image: "i", composeProject: raw, isRunning: true)
+        let pod = ContainerGroupMember(id: "b", name: "b", image: "i", podName: raw, isRunning: true)
+        for (member, kind) in [(compose, ContainerGroupKind.compose), (pod, .pod)] {
+            let group = ContainerGroupingPolicy.summarize([member]).first
+            #expect((group?.kind == kind) == (shown != nil))
+            if let shown { #expect(group?.title.contains(shown) == true) }
+        }
+    }
+
     @Test
     func groupsWithNoVisibleMembersAreHidden() {
         let groups = ContainerGroupingPolicy.summarize(members(), visibleIDs: [])
@@ -49,6 +65,26 @@ struct ContainerGroupHealthTests {
         #expect(try text(0) == nil)
         #expect(try text(1) == "1 needs attention")
         #expect(try text(2) == "2 need attention")
+    }
+
+    @Test
+    func everyGroupKeepsRunningMembersFirstAndPreservesTies() {
+        let rows = ["compose", "pod", "other"].flatMap { kind in
+            ["web", "Web", "api", "worker"].enumerated().map { index, name in
+                ContainerGroupMember(
+                    id: "\(kind)-\(index)", name: name, image: "image",
+                    composeProject: kind == "compose" ? "project" : nil,
+                    podName: kind == "pod" ? "pod" : nil, isRunning: index != 2)
+            }
+        }
+        let visible = Set(rows.filter { $0.name != "web" }.map(\.id))
+        let groups = ContainerGroupingPolicy.summarize(rows, visibleIDs: visible)
+        #expect(groups.map(\.kind) == [.compose, .pod, .standalone])
+        for (group, kind) in zip(groups, ["compose", "pod", "other"]) {
+            #expect(group.memberIDs == [0, 1, 3, 2].map { "\(kind)-\($0)" })
+            #expect(group.visibleMemberIDs == [1, 3, 2].map { "\(kind)-\($0)" })
+            #expect(group.health == .partial)
+        }
     }
 
     private func state(

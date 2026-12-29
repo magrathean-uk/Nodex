@@ -95,6 +95,7 @@ extension AppViewModel {
     /// Runs only on the server the confirmation named. The active server is read once, checked against
     /// `expectedServerID` and then used for the send, so a switch at any later moment cannot redirect the command.
     /// `passwordIsTyped`: the user has just entered the password. Any other is not sent once sudo has rejected it.
+    /// The caller reads the service list again; doing it here as well would ask the server twice.
     func manageService(
         _ serviceName: String, action: ServiceAction, expectedServerID: UUID, sudoPassword: String?,
         passwordIsTyped: Bool = false
@@ -115,13 +116,11 @@ extension AppViewModel {
             try? await Task.sleep(nanoseconds: 500_000_000)
             triggerHaptic(.success)
             applySimulatedServiceState(serviceName, action: action)
+            let subject = ActionTranscriptSubject(
+                serverID: expectedServerID, feature: "service.\(action.rawValue)", target: serviceName, command: command,
+                privilege: action.requiresSudo ? "sudo" : "user")
             appendActionTranscript(
-                ActionTranscriptEntry(
-                    serverID: expectedServerID,
-                    feature: "service.\(action.rawValue)",
-                    target: serviceName,
-                    command: command,
-                    privilege: action.requiresSudo ? "sudo" : "user",
+                subject.entry(
                     summary: "Simulated success",
                     evidence: "demo mode",
                     outcome: .success,
@@ -143,6 +142,9 @@ extension AppViewModel {
         defer { runningActions.end(running) }
         let shouldUseSudo = action.requiresSudo && SudoPasswordPolicy.canRunPrivileged(
             username: host.username, passwordlessSudo: host.passwordlessSudo, password: sudoPassword)
+        let subject = ActionTranscriptSubject(
+            serverID: expectedServerID, feature: "service.\(action.rawValue)", target: serviceName, command: command,
+            privilege: shouldUseSudo ? "sudo" : "user")
         do {
             let res = try await sshClient.execute(
                 on: host,
@@ -159,17 +161,9 @@ extension AppViewModel {
             if action == .status, !SystemdServiceStatePolicy.isActiveStateWord(trimmed) {
                 throw SSHError.commandFailed(trimmed.isEmpty ? "systemctl named no state." : trimmed)
             }
-            if action.refreshesServices {
-                Task { await refreshServices() }
-            }
             triggerHaptic(.success)
             appendActionTranscript(
-                ActionTranscriptEntry(
-                    serverID: expectedServerID,
-                    feature: "service.\(action.rawValue)",
-                    target: serviceName,
-                    command: command,
-                    privilege: shouldUseSudo ? "sudo" : "user",
+                subject.entry(
                     summary: trimmed.isEmpty ? "Done" : ActionTranscriptFormatter.sanitize(trimmed, maxLength: 180),
                     evidence: ActionTranscriptFormatter.sanitize(trimmed),
                     outcome: .success,
@@ -182,12 +176,7 @@ extension AppViewModel {
             let result = QuickActionResult(after: error)
             triggerHaptic(result.transcriptOutcome == .unknown ? .warning : .error)
             appendActionTranscript(
-                ActionTranscriptEntry(
-                    serverID: expectedServerID,
-                    feature: "service.\(action.rawValue)",
-                    target: serviceName,
-                    command: command,
-                    privilege: shouldUseSudo ? "sudo" : "user",
+                subject.entry(
                     summary: ActionTranscriptFormatter.sanitize(error.localizedDescription, maxLength: 180),
                     evidence: ActionTranscriptFormatter.sanitize(error.localizedDescription),
                     outcome: result.transcriptOutcome,
@@ -208,16 +197,14 @@ extension AppViewModel {
             triggerHaptic(.warning)
             return .failure(PowerExecutionGuard.refusal)
         }
+        let subject = ActionTranscriptSubject(
+            serverID: expectedServerID, feature: "server.\(action.rawValue)", target: host.displayName,
+            command: action.command, privilege: "sudo")
         if isDemoMode {
             try? await Task.sleep(nanoseconds: 500_000_000)
             triggerHaptic(.success)
             appendActionTranscript(
-                ActionTranscriptEntry(
-                    serverID: expectedServerID,
-                    feature: "server.\(action.rawValue)",
-                    target: host.displayName,
-                    command: action.command,
-                    privilege: "sudo",
+                subject.entry(
                     summary: "Simulated \(action.displayName)",
                     evidence: "demo mode",
                     outcome: .success,
@@ -245,12 +232,7 @@ extension AppViewModel {
             )
             triggerHaptic(.success)
             appendActionTranscript(
-                ActionTranscriptEntry(
-                    serverID: expectedServerID,
-                    feature: "server.\(action.rawValue)",
-                    target: host.displayName,
-                    command: action.command,
-                    privilege: "sudo",
+                subject.entry(
                     summary: "\(action.displayName) initiated",
                     evidence: "remote command accepted",
                     outcome: .success,
@@ -265,12 +247,7 @@ extension AppViewModel {
             // Sent, then the connection dropped: how a power action that took effect ends (D46). A rejected sudo
             // password, a command never sent, or a timed-out answer (outcome unknown) is an error below.
             appendActionTranscript(
-                ActionTranscriptEntry(
-                    serverID: expectedServerID,
-                    feature: "server.\(action.rawValue)",
-                    target: host.displayName,
-                    command: action.command,
-                    privilege: "sudo",
+                subject.entry(
                     summary: "\(action.displayName) initiated (disconnect expected)",
                     evidence: ActionTranscriptFormatter.sanitize(lost.localizedDescription),
                     outcome: .success,
@@ -284,12 +261,7 @@ extension AppViewModel {
             let result = QuickActionResult(after: error)
             triggerHaptic(result.transcriptOutcome == .unknown ? .warning : .error)
             appendActionTranscript(
-                ActionTranscriptEntry(
-                    serverID: expectedServerID,
-                    feature: "server.\(action.rawValue)",
-                    target: host.displayName,
-                    command: action.command,
-                    privilege: "sudo",
+                subject.entry(
                     summary: ActionTranscriptFormatter.sanitize(error.localizedDescription, maxLength: 180),
                     evidence: ActionTranscriptFormatter.sanitize(error.localizedDescription),
                     outcome: result.transcriptOutcome,

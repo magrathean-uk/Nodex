@@ -18,7 +18,7 @@ public struct ActionConfirmation: Equatable, Sendable {
 /// action stays one tap. Actions are passed by their raw value (the app's own enums); an action
 /// this policy does not know confirms, never runs silently.
 public enum ActionConfirmationPolicy {
-    private static func serverName(_ server: String) -> String {
+    static func serverName(_ server: String) -> String {
         let trimmed = server.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? "this server" : trimmed
     }
@@ -222,11 +222,13 @@ extension ActionConfirmationPolicy {
 public struct PendingSnippetRun: Equatable, Sendable {
     public let snippet: QuickCommandSnippet
     public let serverID: UUID
+    public let serverName: String
     public let confirmation: ActionConfirmation
 
     public init(snippet: QuickCommandSnippet, serverID: UUID, serverName: String) {
         self.snippet = snippet
         self.serverID = serverID
+        self.serverName = serverName
         self.confirmation = ActionConfirmationPolicy.snippet(command: snippet.command, server: serverName)
     }
 

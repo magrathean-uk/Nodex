@@ -12,8 +12,14 @@ struct TelemetryValuesRuntimeTests {
         }
         #expect(Set(calls) == ["\"cpu\"", "\"memory\"", "\"disk\"", "\"history\""])
 
-        let output = try run(metricViews: calls)
-        let sent = Set(output.split(separator: "\n").map(String.init))
+        // Every view appears twice, as when the user returns to a screen, and counts once per launch.
+        let output = try run(metricViews: calls + calls)
+        let lines = output.split(separator: "\n").map(String.init)
+        #expect(lines.filter { $0.hasPrefix("metric_view ") }.sorted() == [
+            "metric_view name=cpu", "metric_view name=disk", "metric_view name=history", "metric_view name=memory",
+        ])
+        // The other calls repeat values on purpose, so only the set of what they send is compared.
+        let sent = Set(lines)
         #expect(!output.contains("DROPPED"), "\(output)")
         #expect(sent == [
             "app nodex", "active",

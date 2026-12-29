@@ -19,6 +19,11 @@ struct SnippetConfirmationSourceTests {
         #expect(arms.count == 2)
         #expect(arms[0].contains("settings.runSnippet("))
         #expect(!arms[0].contains("confirmedFor"))
+        // The insert-only arm takes its server before the task, which can start after a switch.
+        let captured = try #require(arms[0].range(of: "let serverID = settings.snippetTargetID"))
+        let task = try #require(arms[0].range(of: "Task {"))
+        #expect(captured.upperBound < task.lowerBound)
+        #expect(arms[0][task.upperBound...].contains("tappedOn: serverID"))
         #expect(arms[1].contains("pendingSnippet = PendingSnippetRun("))
         #expect(!arms[1].contains("runSnippet("))
         let confirm = body(code, "confirm")
@@ -31,12 +36,16 @@ struct SnippetConfirmationSourceTests {
         // Two callers only: the insert-only tap and the confirm button.
         #expect(code.components(separatedBy: "settings.runSnippet(").count == 3)
         #expect(arms[0].components(separatedBy: "settings.runSnippet(").count == 2)
-        // The one confirm call sits in the Send button's own closure, not Cancel's.
-        let send = closure(code, after: "Button(pending.confirmation.confirmLabel)")
-        #expect(send.contains("confirm(pending)"), "\(send)")
-        let cancel = closure(code, after: "role: .cancel)")
-        #expect(!cancel.contains("confirm("), "\(cancel)")
-        #expect(!cancel.contains("runSnippet("), "\(cancel)")
+        // Within this dialog alone, because other tools have a Cancel button too: the Send button makes the one
+        // confirm call and Cancel does nothing. Without white space, so that no spelling of a call is missed.
+        let dialog = try ConnectionLifecycleRuntimeTests.declaration(
+            "presenting: pendingSnippet", in: "Nodex/UI/Screens/Settings/Tools/SnippetsToolView.swift")
+        let buttons = DestructiveActionConfirmationSourceTests.stripCommentsAndStrings(dialog)
+            .filter { !$0.isWhitespace }
+        #expect(buttons.contains("Button(pending.confirmation.confirmLabel){confirm(pending)}"), "\(buttons)")
+        #expect(buttons.contains(#"Button("",role:.cancel){}"#), "\(buttons)")
+        #expect(buttons.components(separatedBy: "confirm(").count == 2, "\(buttons)")
+        #expect(!buttons.contains("runSnippet("), "\(buttons)")
     }
 
     @Test
@@ -44,24 +53,8 @@ struct SnippetConfirmationSourceTests {
         let path = "Nodex/UI/Screens/Settings/SettingsToolsSection.swift"
         let text = try SourceHarness.text(path)
         let code = DestructiveActionConfirmationSourceTests.stripCommentsAndStrings(text)
-        let change = closure(code, after: ".onChange(of: settings.snippetTargetID)")
+        let change = SourceScan.block(after: ".onChange(of: settings.snippetTargetID)", in: code)
         #expect(change.contains("isCurrent(shownServerID: activeID)"), "\(change)")
         #expect(change.contains("pendingSnippet = nil"), "\(change)")
-    }
-
-    /// The braces after the first occurrence of `marker`: a trailing closure's body, empty when absent.
-    private func closure(_ code: String, after marker: String) -> String {
-        guard let start = code.range(of: marker), let open = code[start.upperBound...].firstIndex(of: "{") else { return "" }
-        var depth = 0
-        var index = open
-        while index < code.endIndex {
-            if code[index] == "{" { depth += 1 }
-            if code[index] == "}" {
-                depth -= 1
-                if depth == 0 { return String(code[code.index(after: open)..<index]) }
-            }
-            index = code.index(after: index)
-        }
-        return ""
     }
 }

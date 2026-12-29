@@ -33,8 +33,46 @@ struct MetricPresentationPolicyTests {
         #expect(MetricFormatPolicy.rate(bytesPerSecond: 0) == "0 B/s")
     }
 
+    @Test func transferTotalsUseCapacityUnitsInBothDirections() {
+        let kib: Int64 = 1024, mib = kib * 1024, gib = mib * 1024, tib = gib * 1024
+        let totals: [(Int64, String)] = [
+            (0, "0 B"), (kib - 1, "1023 B"), (kib, "1.0 KiB"), (1536, "1.5 KiB"),
+            (mib - 1, "1.0 MiB"), (mib, "1.0 MiB"), (gib - 1, "1.0 GiB"), (gib, "1.0 GiB"),
+            (tib - 1, "1.0 TiB"), (tib, "1.0 TiB"),
+        ]
+        for (bytes, shown) in totals {
+            #expect(MetricFormatPolicy.transferTotals(received: bytes, sent: 5) == "\(shown) / 5 B")
+            #expect(MetricFormatPolicy.transferTotals(received: 5, sent: bytes) == "5 B / \(shown)")
+        }
+        // A total is no rate.
+        #expect(MetricFormatPolicy.transferTotals(received: 1536, sent: 1536)?.contains("/s") == false)
+    }
+
+    @Test func aTransferTotalThatWasNotReadIsNotZero() {
+        #expect(MetricFormatPolicy.transferTotals(received: nil, sent: nil) == nil)
+        #expect(MetricFormatPolicy.transferTotals(received: nil, sent: 0) == "Unavailable / 0 B")
+        #expect(MetricFormatPolicy.transferTotals(received: 1536, sent: nil) == "1.5 KiB / Unavailable")
+    }
+
     @Test func compactPercentIsAWholeNumber() {
         #expect(MetricFormatPolicy.compactPercent(46.9) == "47%")
+    }
+
+    @Test func linkSpeedKeepsEveryDigit() {
+        let speeds = [
+            ("100", "100 Mbps"), ("999", "999 Mbps"), ("1000", "1 Gbps"), ("2500", "2.5 Gbps"), ("5000", "5 Gbps"),
+            ("10000", "10 Gbps"), ("12500", "12.5 Gbps"), ("1050", "1.05 Gbps"), ("1001", "1.001 Gbps"),
+        ]
+        for (reported, shown) in speeds {
+            #expect(MetricFormatPolicy.linkSpeed(megabits: reported) == shown)
+        }
+        #expect(MetricFormatPolicy.linkSpeed(megabits: "\(Int.max)") != nil)
+    }
+
+    @Test func linkSpeedWithoutAUsableReadingIsNil() {
+        for reported in [nil, "", "0", "-1", "-2500", "fast", "2.5", "2500 Mb/s", "99999999999999999999"] {
+            #expect(MetricFormatPolicy.linkSpeed(megabits: reported) == nil)
+        }
     }
 
     @Test func uptimeNamesItsTwoLargestUnits() {

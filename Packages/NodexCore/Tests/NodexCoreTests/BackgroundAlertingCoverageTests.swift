@@ -4,6 +4,7 @@ import Testing
 
 /// F1b (D105, the #11 class): an on-host rule whose reading is absent must be
 /// reported in skippedRuleIDs, never counted as evaluated with no finding.
+@Suite(.shellRunDiagnostics)
 struct BackgroundAlertingCoverageTests {
     private let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
 
@@ -98,26 +99,10 @@ struct BackgroundAlertingCoverageTests {
 
     /// Runs the real composite probe under /bin/sh with a stub `systemctl` first on PATH.
     private func runProbe(for rules: [HealthRule], systemctlStub: String) throws -> String {
-        let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nodex-f1c-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let stub = dir.appendingPathComponent("systemctl")
-        try "#!/bin/sh\n\(systemctlStub)\n".write(to: stub, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stub.path)
-
+        let fixture = try ShellFixture("f1c", standIns: ["systemctl": systemctlStub])
+        defer { fixture.remove() }
         let command = try #require(try BackgroundHostFactsPolicy.command(for: rules))
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = ["-c", command]
-        process.environment = ["PATH": "\(dir.path):/usr/bin:/bin"]
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-        try process.run()
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        return String(decoding: data, as: UTF8.self)
+        return try fixture.run(command, path: ["/usr/bin", "/bin"]).output
     }
 
     @Test func serviceRuleIsSkippedWhenTheProbeSectionHasNoListingAndALaterSectionSucceeded() {

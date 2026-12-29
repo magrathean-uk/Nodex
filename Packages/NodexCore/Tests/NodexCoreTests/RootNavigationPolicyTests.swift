@@ -27,13 +27,16 @@ final class RootNavigationPolicyTests: XCTestCase {
         XCTAssertTrue(tracker.isIdle)
     }
 
-    func testReadingsPrecedeSetupAndFleet() {
+    func testReadingsPrecedeSetupAndFleet() throws {
         for exception in [false, true] {
             let order = OverviewLayoutPolicy.order(showsConnection: true, hasException: exception)
-            let metrics = order.firstIndex(of: .metrics)!
-            XCTAssertLessThan(metrics, order.firstIndex(of: .tools)!)
-            XCTAssertLessThan(metrics, order.firstIndex(of: .fleet)!)
-            XCTAssertLessThan(order.firstIndex(of: .alerts)!, order.firstIndex(of: .tools)!)
+            let metrics = try XCTUnwrap(order.firstIndex(of: .metrics))
+            let alerts = try XCTUnwrap(order.firstIndex(of: .alerts))
+            let tools = try XCTUnwrap(order.firstIndex(of: .tools))
+            let fleet = try XCTUnwrap(order.firstIndex(of: .fleet))
+            XCTAssertLessThan(metrics, tools)
+            XCTAssertLessThan(metrics, fleet)
+            XCTAssertLessThan(alerts, tools)
             XCTAssertEqual(order.contains(.exception), exception)
         }
     }

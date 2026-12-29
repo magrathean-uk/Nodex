@@ -91,13 +91,15 @@ private enum LogSeverityFilter: String, CaseIterable, Hashable {
 struct MonitorToolView: View {
     let kind: MonitorToolKind
     let settings: SettingsState
-    let initialAutoRun: Bool
+    /// The server to run on as soon as the screen opens, if it is still the selected one then.
+    let autoRunServerID: UUID?
     @State private var output = ""
     /// Why the last run brought no output.
     @State private var failure: String?
     @State private var outputAt: Date?
     @State private var outputServerName: String?
     @State private var requests = ShareRequestTracker()
+    @State private var runTask: Task<Void, Never>?
     @State private var isWorking = false
     /// What the newest log run asked for: the log shown, or the one being fetched in its place.
     @State private var logScope: LogReadScope?
@@ -108,26 +110,29 @@ struct MonitorToolView: View {
     @State private var logSeverity: LogSeverityFilter = .all
     /// Why the current search was not saved.
     @State private var saveProblem: String?
-    @State private var uptimeChecks: [UptimeCheck] = []
+    /// The checks of the selected server; nil until they are read, and without a server.
+    @State private var uptimeList: UptimeCheckList?
     @State private var processSort: NodexCore.ProcessSort = .cpu
     @State private var limit = 40.0
     @State private var didAutoRun = false
 
     init(
-        kind: MonitorToolKind, settings: SettingsState, initialAutoRun: Bool = false,
+        kind: MonitorToolKind, settings: SettingsState, autoRunServerID: UUID? = nil,
         initialProcessSort: NodexCore.ProcessSort = .cpu
     ) {
         self.kind = kind
         self.settings = settings
-        self.initialAutoRun = initialAutoRun
+        self.autoRunServerID = autoRunServerID
         _processSort = State(initialValue: initialProcessSort)
     }
 
     var body: some View {
         ScreenScaffold(title: kind.title, subtitle: kind.subtitle) {
             controls
-            if kind == .uptime {
-                UptimeCheckEditor(checks: uptimeChecks, save: { saveUptimeChecks($0) })
+            if let uptimeList {
+                // A new form for each server, so a half-typed check never moves to another one.
+                UptimeCheckEditor(list: uptimeList, save: { saveUptimeList($0) })
+                    .id(uptimeList.serverID)
             }
             if showsSavedSearches {
                 savedSearchesSection
@@ -140,34 +145,35 @@ struct MonitorToolView: View {
             }
         }
         .task {
-            loadUptimeChecks()
-            guard initialAutoRun, !didAutoRun else { return }
+            loadUptimeList()
+            guard let autoRunServerID, !didAutoRun, !Task.isCancelled else { return }
             didAutoRun = true
-            await run()
+            guard autoRunServerID == settings.selectedServerID else { return }
+            startRun()
         }
         // A stepped window reads the log again once the stepping stops; the first run stays on demand.
         .task(id: logWindowMinutes) {
             guard isLogWindowUnread else { return }
+            let serverID = settings.selectedServerID
             try? await Task.sleep(for: .milliseconds(600))
-            guard !Task.isCancelled, isLogWindowUnread else { return }
-            // Its own task, so a further step never cancels a run that has started.
-            Task { await run() }
+            guard !Task.isCancelled, serverID == settings.selectedServerID, isLogWindowUnread else { return }
+            startRun()
         }
-        .onChange(of: settings.selectedServerID) { _, serverID in
+        .onChange(of: settings.selectedServerID) { _, _ in
             // A result, shown or still on its way, belongs to the server it was read from.
-            _ = requests.begin(serverID: serverID)
+            cancelRun()
             output = ""
             failure = nil
             outputAt = nil
             logScope = nil
-            isWorking = false
             saveProblem = nil
-            loadUptimeChecks()
+            loadUptimeList()
         }
+        .onDisappear(perform: cancelRun)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
-                    Task { await run() }
+                    startRun()
                 } label: {
                     if isWorking {
                         ProgressView().controlSize(.small)
@@ -195,7 +201,7 @@ struct MonitorToolView: View {
                     .autocorrectionDisabled()
                     .dsInputField()
                     .submitLabel(.search)
-                    .onSubmit { Task { await run() } }
+                    .onSubmit { startRun() }
                 AppSegmentedControl(
                     selection: $logSeverity,
                     options: LogSeverityFilter.allCases
@@ -206,7 +212,7 @@ struct MonitorToolView: View {
                 HStack(spacing: AppSpacing.s) {
                     Button("Older") {
                         shiftLogWindowOlder()
-                        Task { await run() }
+                        startRun()
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
@@ -214,7 +220,7 @@ struct MonitorToolView: View {
 
                     Button("Latest") {
                         logWindowEnd = nil
-                        Task { await run() }
+                        startRun()
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
@@ -222,7 +228,7 @@ struct MonitorToolView: View {
 
                     Button("Newer") {
                         shiftLogWindowNewer()
-                        Task { await run() }
+                        startRun()
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
@@ -260,7 +266,7 @@ struct MonitorToolView: View {
                     subtitle: kind.subtitle,
                     leadingIcon: kind.icon,
                     leadingIconColor: DS.accentPrimary,
-                    action: { Task { await run() } },
+                    action: { startRun() },
                     accessory: { if isWorking { ProgressView().controlSize(.small) } }
                 )
                 .disabled(isWorking)
@@ -313,7 +319,7 @@ struct MonitorToolView: View {
 
     private var runButton: some View {
         Button {
-            Task { await run() }
+            startRun()
         } label: {
             LabeledContent {
                 if isWorking {
@@ -331,6 +337,21 @@ struct MonitorToolView: View {
         var title = outputServerName.map { "\(result) for \($0)" } ?? result
         if let logScope { title += ", \(logScope.summary)" }
         return title
+    }
+
+    private func startRun() {
+        cancelRun()
+        let serverID = settings.selectedServerID
+        runTask = Task {
+            guard !Task.isCancelled, serverID == settings.selectedServerID else { return }
+            await run()
+        }
+    }
+
+    private func cancelRun() {
+        runTask?.cancel()
+        runTask = nil
+        isWorking = false
     }
 
     private func run() async {
@@ -367,11 +388,11 @@ struct MonitorToolView: View {
         case .anomalies:
             result = settings.anomalyReport()
         case .uptime:
-            result = await settings.runUptimeChecks(uptimeChecks)
+            result = await settings.runUptimeChecks(uptimeList?.checks ?? [])
         case .integrations:
             result = await settings.fetchIntegrationMetrics()
         }
-        guard requests.isCurrent(token), token.serverID == settings.selectedServerID else { return }
+        guard requests.isCurrent(token), !Task.isCancelled, token.serverID == settings.selectedServerID else { return }
         isWorking = false
         switch result {
         case .success(let text):
@@ -389,19 +410,19 @@ struct MonitorToolView: View {
         return scope.search == nil ? "No log lines in this window." : "No matches in this window."
     }
 
-    private func loadUptimeChecks() {
+    private func loadUptimeList() {
         guard kind == .uptime, let server = settings.servers.first(where: { $0.id == settings.selectedServerID })
         else {
-            uptimeChecks = []
+            uptimeList = nil
             return
         }
-        uptimeChecks = UptimeCheckStore.load(for: server.id, sshPort: server.port)
+        uptimeList = UptimeCheckStore.list(for: server.id, sshPort: server.port)
     }
 
-    private func saveUptimeChecks(_ checks: [UptimeCheck]) {
-        guard let serverID = settings.selectedServerID else { return }
-        uptimeChecks = checks
-        UptimeCheckStore.save(checks, for: serverID)
+    /// The selection can change while a form or a menu is open, also through a Shortcut.
+    private func saveUptimeList(_ list: UptimeCheckList) {
+        guard UptimeCheckStore.save(list, selectedServerID: settings.selectedServerID) else { return }
+        uptimeList = list
     }
 
     private var effectiveLogWindowEnd: Date {
@@ -453,6 +474,6 @@ struct MonitorToolView: View {
         logSeverity = savedSearch.severity.map(LogSeverityFilter.init) ?? .all
         logWindowEnd = nil
         saveProblem = nil
-        Task { await run() }
+        startRun()
     }
 }

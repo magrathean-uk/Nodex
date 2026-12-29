@@ -113,10 +113,12 @@ public struct SSHConfigImportSummary: Equatable, Sendable {
     public var withoutKeyFile: Int
     public var withoutForwards: Int
     public var demoBlocked: Bool
+    /// Hosts that could be added, but whose server row could not be saved.
+    public var notSaved: Int
 
     public init(
         added: Int = 0, skipped: Int = 0, rejected: [SSHConfigHostIssue] = [],
-        withoutKeyFile: Int = 0, withoutForwards: Int = 0, demoBlocked: Bool = false
+        withoutKeyFile: Int = 0, withoutForwards: Int = 0, demoBlocked: Bool = false, notSaved: Int = 0
     ) {
         self.added = added
         self.skipped = skipped
@@ -124,6 +126,7 @@ public struct SSHConfigImportSummary: Equatable, Sendable {
         self.withoutKeyFile = withoutKeyFile
         self.withoutForwards = withoutForwards
         self.demoBlocked = demoBlocked
+        self.notSaved = notSaved
     }
 
     public var message: String {
@@ -141,6 +144,7 @@ public struct SSHConfigImportSummary: Equatable, Sendable {
         }
         if !reasons.isEmpty { counts += " (\(reasons.joined(separator: "; ")))" }
         var sentences = [counts + "."]
+        if notSaved > 0 { sentences.append("\(hosts(notSaved)) could not be saved. Parse and import again to retry.") }
         if added > 0 { sentences.append("Add a password or key to each new server before you connect.") }
         if withoutKeyFile > 0 { sentences.append("Key files were not imported for \(hosts(withoutKeyFile)).") }
         if withoutForwards > 0 { sentences.append("Local forwards were not imported for \(hosts(withoutForwards)).") }
@@ -154,7 +158,18 @@ public struct SSHConfigImportPlan: Equatable, Sendable {
         public var username: String
     }
     public var additions: [Addition] = []
+    /// What the import reports when every addition is saved.
     public var summary: SSHConfigImportSummary
+
+    /// What the import reports when only `saved`, a part of `additions`, reached the store.
+    public func outcome(saved: [Addition]) -> SSHConfigImportSummary {
+        var outcome = summary
+        outcome.added = saved.count
+        outcome.notSaved = additions.count - saved.count
+        outcome.withoutKeyFile = saved.filter { $0.candidate.identityFile != nil }.count
+        outcome.withoutForwards = saved.filter { !$0.candidate.localForwards.isEmpty }.count
+        return outcome
+    }
 }
 
 extension SSHConfigImportPolicy {
@@ -184,10 +199,8 @@ extension SSHConfigImportPolicy {
             }
             known.append(key)
             plan.additions.append(.init(candidate: candidate, username: username))
-            plan.summary.added += 1
-            if candidate.identityFile != nil { plan.summary.withoutKeyFile += 1 }
-            if !candidate.localForwards.isEmpty { plan.summary.withoutForwards += 1 }
         }
+        plan.summary = plan.outcome(saved: plan.additions)
         return plan
     }
 }
@@ -293,7 +306,37 @@ public enum ToolStatusMessage: Equatable, Sendable {
     }
 }
 
-/// Which snippet row shows progress: only the one that is running.
-public enum SnippetProgressPolicy {
-    public static func isBusy(rowID: UUID, runningID: UUID?) -> Bool { rowID == runningID }
+/// The snippet sends that have not returned yet. A row can be tapped again while an earlier send waits, so each send
+/// has its own identity: one that returns ends only its own progress, also when both came from the same row.
+public struct SnippetRuns: Equatable, Sendable {
+    public struct Run: Equatable, Sendable {
+        let id = UUID()
+        let rowID: UUID
+        let label: String
+    }
+
+    private var active: [Run] = []
+    private var failures: [String] = []
+
+    public init() {}
+
+    public func isBusy(rowID: UUID) -> Bool { active.contains { $0.rowID == rowID } }
+
+    /// Call when the send starts, with the server it is meant for: the active one can change before it returns.
+    public mutating func begin(_ snippet: QuickCommandSnippet, serverName: String) -> Run {
+        if active.isEmpty { failures = [] }
+        let run = Run(rowID: snippet.id, label: "\(snippet.title) on \(ActionConfirmationPolicy.serverName(serverName))")
+        active.append(run)
+        return run
+    }
+
+    /// Ends this send only and returns the status to show. It names the snippet and its server, and keeps the failures
+    /// of the sends that overlapped with this one, because a later success would hide them.
+    public mutating func end(_ run: Run, with result: ToolStatusMessage) -> ToolStatusMessage {
+        active.removeAll { $0.id == run.id }
+        let line = "\(run.label): \(result.text)"
+        if result.isFailure { failures.append(line) }
+        guard !failures.isEmpty else { return .success(line) }
+        return .failure((result.isFailure ? failures : failures + [line]).joined(separator: "\n"))
+    }
 }

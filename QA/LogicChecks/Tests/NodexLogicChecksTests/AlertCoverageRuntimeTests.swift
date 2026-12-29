@@ -18,8 +18,10 @@ struct AlertCoverageRuntimeTests {
     }
 
     static let scenarios = #"""
-        func service(_ name: String, _ state: ServiceState) -> ServiceInfo {
-            ServiceInfo(id: name, name: name, description: "", loadState: "loaded", activeState: "", subState: "", state: state)
+        func service(_ name: String, _ state: ServiceState, description: String = "") -> ServiceInfo {
+            ServiceInfo(
+                id: name, name: name, description: description, loadState: "loaded", activeState: "", subState: "",
+                state: state)
         }
         func event(
             _ source: String?, _ severity: AlertSeverity, _ message: String, priority: Int? = nil, program: String? = nil
@@ -29,7 +31,7 @@ struct AlertCoverageRuntimeTests {
                 sourceService: source, priority: priority, program: program)
         }
         func show(_ label: String, _ events: [LogEvent], _ services: [ServiceInfo]) {
-            let alerts = AlertEngine().aggregateAlerts(events: events, services: services, lookbackMinutes: 60)
+            let alerts = AlertEngine().aggregateAlerts(events: events, services: services)
             let text = alerts.map {
                 "\($0.title)/\($0.severity.rawValue)/\($0.serviceName ?? "-")/logs=\($0.relatedLogs.count)/resolved=\($0.isResolved)"
             }
@@ -55,6 +57,46 @@ struct AlertCoverageRuntimeTests {
             activeState: "inactive", subState: "dead", state: .stopped)
         show("unloaded-critical", [event("report.service", .critical, "Report lost", priority: 2)], [mail, unloaded])
         show("noise", [event("kernel", .info, "Link up"), event("cron", .warning, "Late"), event("mail.service", .warning, "Slow")], [mail])
+
+        // Groups and their order. The groups share a key where the source and the message only read the same.
+        let day = Date(timeIntervalSinceNow: -86_400)
+        func at(
+            _ seconds: Double, _ source: String?, _ message: String, _ severity: AlertSeverity = .critical,
+            _ category: AlertCategory = .service
+        ) -> LogEvent {
+            LogEvent(
+                id: UUID(), timestamp: day.addingTimeInterval(seconds), category: category, severity: severity,
+                message: message, sourceService: source, priority: 3)
+        }
+        func detail(_ label: String, _ events: [LogEvent], _ services: [ServiceInfo]) {
+            func line(_ event: LogEvent) -> String {
+                "\(event.timestamp.formatted(date: .omitted, time: .standard)) — \(event.message)"
+            }
+            func rawLine(_ event: LogEvent) -> String {
+                "[\(event.timestamp.formatted(date: .abbreviated, time: .standard))] \(event.message)"
+            }
+            // Oldest first; entries with the same time in the order they were read.
+            let ordered = events.enumerated()
+                .sorted { ($0.element.timestamp, $0.offset) < ($1.element.timestamp, $1.offset) }.map(\.element)
+            for alert in AlertEngine().aggregateAlerts(events: events, services: services) {
+                // Without a log line, the description of the service stands in.
+                let raw = events.isEmpty ? "Example web server" : ordered.map(rawLine).joined(separator: "\n")
+                let isLog = alert.serviceName == nil
+                let span = isLog ? "\(Int(alert.firstSeen.timeIntervalSince(day)))...\(Int(alert.lastSeen.timeIntervalSince(day)))" : "now"
+                print("\(label) \(alert.title)/\(alert.message)/\(alert.category.rawValue)/\(alert.statusLabel)/count=\(alert.occurrenceCount)"
+                    + "/span=\(span)/last=\(!isLog || alert.timestamp == alert.lastSeen)/logs=\(alert.relatedLogs.count)"
+                    + "/related=\(alert.relatedLogs == ordered.suffix(10).map(line))/raw=\(alert.rawLog == raw)")
+            }
+        }
+        detail("tied", [at(0, "a", "b|c", .critical, .disk), at(5, "a|b", "c"), at(5, "a", "b|c", .critical, .disk)], [mail])
+        detail("tied-reversed", [at(5, "a", "b|c", .critical, .disk), at(5, "a|b", "c"), at(0, "a", "b|c")], [mail])
+        // Only the kernel's errors count, and an entry without a source is the kernel's.
+        detail("tied-no-source", [at(0, nil, "Low", .warning), at(0, "system", "Low", .warning)], [mail])
+        detail("tied-source", [at(0, "system", "Low", .warning), at(0, nil, "Low", .warning)], [mail])
+        detail("one", [at(3, "kernel", "Oops")], [mail])
+        detail("twelve-reversed", (0..<12).reversed().map { at(Double($0), "kernel", "Oops") }, [mail])
+        detail("failed-tied", (0..<14).map { at(Double(-($0 / 2)), "web.service", "line \($0)") }, [web])
+        detail("failed-without-log", [], [service("web.service", .failed, description: "Example web server")])
         """#
 
     @Test func aFailedServiceStaysCriticalWhateverItLogged() throws {
@@ -72,6 +114,24 @@ struct AlertCoverageRuntimeTests {
         #expect(lines.contains("unloaded-critical Report lost/critical/-/logs=1/resolved=false"), "\(lines)")
         #expect(lines.contains("cron-session Nightly backup failed/critical/-/logs=1/resolved=false"), "\(lines)")
         #expect(lines.contains { $0.trimmingCharacters(in: .whitespaces) == "noise" }, "\(lines)")
+    }
+
+    /// The entries are a day old, and every group is listed: what the journal read returns is not cut again by age.
+    /// Of entries with the same time the first one read gives the title, and the log lines keep the order they had.
+    @Test func groupedEntriesKeepTheirRepresentativeAndTheirOrder() throws {
+        let labels = ["tied", "failed-tied", "failed-without-log", "one", "twelve-reversed"]
+        let lines = try Self.engineOutput.get().filter { line in
+            labels.contains { line.hasPrefix($0 + " ") || line.hasPrefix($0 + "-") }
+        }
+        #expect(lines.sorted() == [
+            "failed-tied Service failed: web.service/Service failed/service/Failed/count=1/span=now/last=true/logs=10/related=true/raw=true",
+            "failed-without-log Service failed: web.service/Example web server/service/Failed/count=1/span=now/last=true/logs=0/related=true/raw=true",
+            "one Oops/Oops/system/Active/count=1/span=3...3/last=true/logs=1/related=true/raw=true",
+            "tied c/c/system/Active/count=3/span=0...5/last=true/logs=3/related=true/raw=true",
+            "tied-no-source Low/Low/system/Active/count=2/span=0...0/last=true/logs=2/related=true/raw=true",
+            "tied-reversed b|c/b|c/disk/Active/count=3/span=0...5/last=true/logs=3/related=true/raw=true",
+            "twelve-reversed Oops/Oops/system/Active/count=12/span=0...11/last=true/logs=10/related=true/raw=true",
+        ])
     }
 
     /// sudo logs its refusal of Nodex's own check at alert level, and a firewall logs every dropped packet as a
@@ -92,7 +152,7 @@ struct AlertCoverageRuntimeTests {
             return AsyncThrowingStream { continuation in
                 Task {
                     for (index, count) in [Int64.min, 0, Int64.max].enumerated() {
-                        continuation.yield("\(100 + Double(index) / 2) 0.00\neth0: \(count) 0 0 0 0 0 0 0 \(count) 0\n\n__NDX_END__\n")
+                        continuation.yield("\(100 + Double(index) / 2) 0.00\neth0: \(count) 0 0 0 0 0 0 0 \(count) 0 0 0 0 0 0 0\n\n__NDX_END__\n")
                         try? await Task.sleep(nanoseconds: 100_000_000)
                     }
                     continuation.finish()
@@ -159,7 +219,7 @@ struct AlertCoverageRuntimeTests {
     @Test func theEmptyAlertsListShowsTheDecidedState() throws {
         let code = try Self.code("Nodex/UI/Common/AlertsView.swift")
         for required in [
-            "check: viewModel.alertsCheck", "snoozed: viewModel.snoozedAlerts.count", "Text(state.title)",
+            "check: viewModel.alertsCheck", "snoozed: snoozedCount", "Text(state.title)",
             "Text(state.subtitle)", "AlertsCheckNotices()",
         ] {
             #expect(code.contains(required), "missing \(required)")
@@ -195,10 +255,10 @@ struct AlertCoverageRuntimeTests {
 
     @Test func theFullAlertsListIsReachableWithFewAlerts() throws {
         let path = "Nodex/UI/Common/AlertsExpandableSection.swift"
-        let list = try ConnectionLifecycleRuntimeTests.declaration("private var alertsList: some View {", in: path)
+        let list = try ConnectionLifecycleRuntimeTests.declaration("private func alertsList(", in: path)
         let states = try ConnectionLifecycleRuntimeTests.declaration("switch summary {\n        case .unchecked:\n            Label(", in: path)
         #expect(list.contains("AlertsView()"))
         #expect(!states.contains("AlertsView()"), "the link must not depend on the check state")
-        #expect(!(try ConnectionLifecycleRuntimeTests.declaration("private var alertRows: some View {", in: path)).contains("AlertsView()"))
+        #expect(!(try ConnectionLifecycleRuntimeTests.declaration("private func alertRows(", in: path)).contains("AlertsView()"))
     }
 }

@@ -19,10 +19,7 @@ struct HealthWidgetCacheRuntimeTests {
         let program = """
             import Foundation
             import NodexCore
-            let dir = FileManager.default.temporaryDirectory
-                .appendingPathComponent("nodex-widget-cache-\(UUID().uuidString)", isDirectory: true)
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            let url = dir.appendingPathComponent("health-widget.json")
+            let url = harnessDirectory.appendingPathComponent("health-widget.json")
             final class Reloads: @unchecked Sendable {
                 private let lock = NSLock()
                 private var n = 0
@@ -40,7 +37,6 @@ struct HealthWidgetCacheRuntimeTests {
             func check(_ ok: Bool, _ message: String) { if !ok { print("FAIL \\(message)") } }
             func ids(_ s: HealthWidgetSnapshot?) -> Set<UUID> { Set((s?.rows ?? []).map(\\.serverID)) }
             \(body)
-            try? FileManager.default.removeItem(at: dir)
             print("done")
             """
         let output = try SourceHarness.run(sourceFiles: Self.writerFiles, program: program, linkNodexCore: true)
@@ -70,15 +66,18 @@ struct HealthWidgetCacheRuntimeTests {
     @Test func removeAndRetainOnlyDropRowsAndPreserveLegacyCacheField() throws {
         _ = try runWriter("""
             let a = UUID(), b = UUID(), c = UUID()
+            // An empty cache starts with unknown access, so only another value shows that it is kept.
+            try HealthWidgetSnapshot(access: .lifetime, rows: []).encode().write(to: url)
             for id in [a, b, c] { await writer.upsert(row: row(id)) }
+            check(cache.load()?.access == .lifetime, "an upsert preserves the legacy cache field")
             await writer.removeRows(serverIDs: [b, UUID()])
             check(ids(cache.load()) == [a, c], "removeRows removes only the named rows")
             await writer.retainOnly(serverIDs: [c, UUID()])
             check(ids(cache.load()) == [c], "retainOnly drops everything else")
-            check(cache.load()?.access == .unknown, "row changes preserve the legacy cache field")
+            check(cache.load()?.access == .lifetime, "row changes preserve the legacy cache field")
             await writer.retainOnly(serverIDs: [])
             check(cache.load()?.rows.isEmpty == true, "retainOnly empty clears rows")
-            check(cache.load()?.access == .unknown, "the legacy cache field survives an emptied cache")
+            check(cache.load()?.access == .lifetime, "the legacy cache field survives an emptied cache")
             """)
     }
 
@@ -165,10 +164,18 @@ struct HealthWidgetCacheRuntimeTests {
             let snap = cache.load()
             check(snap?.schemaVersion == 1 && snap?.access == .unknown && snap?.rows.isEmpty == true,
                   "v2 replaced by an empty v1 snapshot")
-            let dupeRow = #"{"serverID":""# + a.uuidString + #"","checkedAt":1,"status":"clear","partial":false}"#
-            let dupes = #"{"schemaVersion":1,"access":{"kind":"lifetime"},"rows":["# + dupeRow + "," + dupeRow + "]}"
-            try Data(dupes.utf8).write(to: url)
-            check(cache.load() == nil, "duplicate rows read as nil")
+            // Two different rows of one server: neither may be picked. Each alone is valid.
+            let clearRow = #"{"serverID":""# + a.uuidString + #"","checkedAt":1,"status":"clear","partial":false}"#
+            let criticalRow = #"{"serverID":""# + a.uuidString + #"","checkedAt":2,"status":"critical","partial":true}"#
+            func file(_ rows: String...) -> Data {
+                Data((#"{"schemaVersion":1,"access":{"kind":"lifetime"},"rows":["# + rows.joined(separator: ",") + "]}").utf8)
+            }
+            for single in [clearRow, criticalRow] {
+                try file(single).write(to: url)
+                check(ids(cache.load()) == [a], "one row reads back")
+            }
+            try file(clearRow, criticalRow).write(to: url)
+            check(cache.load() == nil, "conflicting rows of one server read as nil")
             """)
     }
 
@@ -227,7 +234,7 @@ struct HealthWidgetCacheRuntimeTests {
             check(!FileManager.default.fileExists(atPath: url.path), "no-op on a missing file creates no file")
             check(reloads.count == 0, "no-op on a missing file does not reload")
             // The cache path sits below a regular file, so the write cannot succeed.
-            let blocker = dir.appendingPathComponent("blocker")
+            let blocker = harnessDirectory.appendingPathComponent("blocker")
             try Data("x".utf8).write(to: blocker)
             let badCache = HealthWidgetCache(fileURL: blocker.appendingPathComponent("health-widget.json"))
             let badReloads = Reloads()
@@ -235,6 +242,24 @@ struct HealthWidgetCacheRuntimeTests {
             await badWriter.upsert(row: row(UUID()))
             check(badCache.load() == nil, "failed write leaves nothing readable")
             check(badReloads.count == 0, "failed write does not reload")
+            """)
+    }
+
+    /// The widget keeps showing the last good file, whose rows carry their own age. A date without an end cannot be
+    /// stored, so the write fails while the folder still allows a deletion.
+    @Test func aFailedWriteKeepsTheExistingFile() throws {
+        _ = try runWriter("""
+            let a = UUID(), b = UUID()
+            await writer.upsert(row: row(a, .warning))
+            let stored = try Data(contentsOf: url)
+            await writer.upsert(row: row(b, .critical, at: .infinity))
+            await writer.beginBatch()
+            await writer.upsert(row: row(b, .critical, at: .infinity))
+            await writer.endBatch()
+            check((try? Data(contentsOf: url)) == stored, "the old file is unchanged")
+            check(reloads.count == 1, "a failed write does not reload")
+            await writer.upsert(row: row(b, .critical))
+            check(ids(cache.load()) == [a, b] && reloads.count == 2, "the next write succeeds and reloads")
             """)
     }
 
@@ -257,9 +282,14 @@ struct HealthWidgetCacheRuntimeTests {
             await writer.upsert(row: row(b))
             check(ids(cache.load()) == [a, b], "writes inside a batch are durable at once")
             check(reloads.count == 0, "no reload while the batch is open")
+            await writer.beginBatch()
             await writer.upsert(row: row(c))
+            check(ids(cache.load()) == [a, b, c], "a write inside a nested batch is durable at once")
+            await writer.endBatch()
+            check(reloads.count == 0, "ending the nested batch does not reload")
             await writer.endBatch()
             check(reloads.count == 1, "one reload for the whole batch")
+            check(ids(cache.load()) == [a, b, c], "all rows of the batch are kept")
             await writer.endBatch()
             check(reloads.count == 1, "ending again with nothing pending does nothing")
             await writer.beginBatch()

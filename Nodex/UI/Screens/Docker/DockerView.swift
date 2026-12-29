@@ -8,6 +8,8 @@ import NodexCore
 struct DockerView: View {
     @Environment(AppViewModel.self) private var viewModel
     @State private var selectedContainer: DockerContainer? = nil
+    /// One owner per open list, so closing one never stops the containers poll of another window.
+    @State private var pollOwner = "docker-\(UUID().uuidString)"
     @State private var searchText = ""
     @State private var filter: DockerContainerFilter = .all
     @State private var dismissedActionFailures: Set<UUID> = []
@@ -15,7 +17,7 @@ struct DockerView: View {
     @State private var closedDetailNotice: String?
     /// The server a sudo password is being typed for; nil while the prompt is closed.
     @State private var sudoPromptServer: SudoPromptServer?
-    @State private var sudoPasswordError: String?
+    @State private var sudoPrompt = PasswordPromptTracker()
 
     /// The newest container action on this server that failed or whose outcome is unknown, until it is dismissed or
     /// a later action on the same container replaces it. Read from the view model's record, so closing the detail
@@ -65,10 +67,6 @@ struct DockerView: View {
         }
     }
 
-    private var runningCount: Int {
-        viewModel.dockerContainers.filter(\.isRunning).count
-    }
-
     /// Groups are judged on every container; the search and filter only choose which rows show.
     private var containerGroups: [ContainerGroupSummary] {
         ContainerGroupingPolicy.summarize(
@@ -113,8 +111,7 @@ struct DockerView: View {
             updateDockerPollingAccess()
         }
         .onDisappear {
-            viewModel.dockerTabActive = false
-            viewModel.stopDockerPolling()
+            viewModel.releaseDockerPolling(owner: pollOwner)
         }
         .onChange(of: viewModel.isDemoMode) { _, _ in
             updateDockerPollingAccess()
@@ -132,7 +129,7 @@ struct DockerView: View {
         // A prompt and its error belong to the server they were opened for.
         .onChange(of: viewModel.selectedServerID) { _, _ in
             sudoPromptServer = nil
-            sudoPasswordError = nil
+            sudoPrompt.reset()
         }
         .outcomeRefreshable { await viewModel.refreshOrConnect(scope: .docker) }
         .sheet(item: $selectedContainer) { container in
@@ -151,24 +148,23 @@ struct DockerView: View {
             message: "Nodex uses it to list containers on \(server.name) until the connection ends. To keep it, save it in the server settings.",
             confirmTitle: "Use",
             onConfirm: { password in
-                sudoPasswordError = nil
+                let attempt = sudoPrompt.begin(selection: viewModel.serverSelections)
                 Task {
-                    sudoPasswordError = await viewModel.useSudoPasswordForContainers(password, expectedServerID: server.id)
+                    let error = await viewModel.useSudoPasswordForContainers(password, expectedServerID: server.id)
+                    sudoPrompt.finish(attempt, message: error, selection: viewModel.serverSelections)
                 }
             },
-            onCancel: {}
+            onCancel: { sudoPrompt.cancel() }
         )
         .presentationDetents([.medium])
     }
 
     private func updateDockerPollingAccess() {
-        let canReadDocker = viewModel.hasDockerAccess
-        viewModel.dockerTabActive = canReadDocker
-        if canReadDocker {
-            viewModel.startDockerPolling()
+        if viewModel.hasDockerAccess {
+            viewModel.requestDockerPolling(owner: pollOwner)
             consumePendingContainerRoute()
         } else {
-            viewModel.stopDockerPolling()
+            viewModel.releaseDockerPolling(owner: pollOwner)
         }
     }
 
@@ -306,11 +302,12 @@ struct DockerView: View {
 
     @ViewBuilder
     private var sudoAccessButtons: some View {
-        if let sudoPasswordError {
-            Label(sudoPasswordError, systemImage: "exclamationmark.triangle")
+        if let message = sudoPrompt.message {
+            Label(message, systemImage: "exclamationmark.triangle")
                 .foregroundStyle(DS.destructive)
         }
         Button {
+            sudoPrompt.open()
             sudoPromptServer = SudoPromptServer(id: viewModel.hostConfig.id, name: viewModel.hostConfig.displayName)
         } label: {
             Label("Enter sudo password", systemImage: "key")
@@ -466,8 +463,7 @@ struct DockerView: View {
                             .lineLimit(1)
                     }
                 } icon: {
-                    StatusPulseDot(
-                        isRunning: container.isRunning, status: container.status, isUnhealthy: container.isUnhealthy)
+                    StatusPulseDot(status: container.status, isUnhealthy: container.isUnhealthy)
                 }
             }
         }
@@ -494,20 +490,13 @@ struct DockerView: View {
     }
 
     private func placeAndImage(of container: DockerContainer) -> String {
-        if let service = normalizedContainerLabel(container.composeService) {
+        if let service = ContainerLabelPolicy.shown(container.composeService) {
             return "\(service) • \(container.image)"
         }
-        if let pod = normalizedContainerLabel(container.podName) {
+        if let pod = ContainerLabelPolicy.shown(container.podName) {
             return "Pod \(pod) • \(container.image)"
         }
         return container.image
-    }
-
-    private func normalizedContainerLabel(_ value: String?) -> String? {
-        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !trimmed.isEmpty
-        else { return nil }
-        return trimmed
     }
 
     private func groupBadgeIcon(_ kind: ContainerGroupKind) -> String {
@@ -696,7 +685,6 @@ private enum DockerContainerFilter: CaseIterable, Hashable {
 // MARK: - Status Pulse Dot
 
 struct StatusPulseDot: View {
-    let isRunning: Bool
     let status: DockerContainerStatus
     let isUnhealthy: Bool
 

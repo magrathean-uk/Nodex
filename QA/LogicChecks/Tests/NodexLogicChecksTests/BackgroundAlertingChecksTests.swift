@@ -26,19 +26,47 @@ struct BackgroundAlertingChecksTests {
     }
 
     @Test func infoPlistPermitsTheHealthCheckTaskIdentifier() throws {
-        let plist = try sourceText("Nodex/App/Info.plist")
-        #expect(plist.contains("BGTaskSchedulerPermittedIdentifiers"))
-        #expect(plist.contains("<string>\(Self.taskIdentifier)</string>"))
-        #expect(plist.contains("UIBackgroundModes"))
-        #expect(plist.contains("<string>fetch</string>"))
+        let data = try Data(contentsOf: SourceHarness.repoFile("Nodex/App/Info.plist"))
+        let plist = try #require(try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+        let identifiers = try #require(plist["BGTaskSchedulerPermittedIdentifiers"] as? [String])
+        #expect(identifiers.contains(Self.taskIdentifier))
+        let modes = try #require(plist["UIBackgroundModes"] as? [String])
+        #expect(modes.contains("fetch"))
     }
 
     @Test func schedulerAndSceneRegistrationUseTheSameIdentifier() throws {
-        let extensionSource = try sourceText("Nodex/App/AppViewModel+BackgroundAlerts.swift")
+        let extensionSource = try SourceScan.stripComments(sourceText("Nodex/App/AppViewModel+BackgroundAlerts.swift"))
         #expect(extensionSource.contains("backgroundHealthCheckTaskID = \"\(Self.taskIdentifier)\""))
 
-        let appSource = try sourceText("Nodex/App/NodexApp.swift")
-        #expect(appSource.contains(".backgroundTask(.appRefresh(AppViewModel.backgroundHealthCheckTaskID))"))
+        let handler = try declaration(
+            ".backgroundTask(.appRefresh(AppViewModel.backgroundHealthCheckTaskID))", in: "Nodex/App/NodexApp.swift")
+        #expect(handler.contains("await viewModel.runBackgroundHealthCheck()"), "\(handler)")
+    }
+
+    /// Without a server to check the request is withdrawn. Otherwise one for the same identifier is made and submitted.
+    @Test func schedulingCancelsAndSubmitsTheHealthCheckRequest() throws {
+        let path = "Nodex/App/AppViewModel+BackgroundAlerts.swift"
+        let schedule = try declaration("func scheduleBackgroundHealthCheck()", in: path)
+        let noServers = try declaration("guard !BackgroundAlertStore.loadConfig().serverIDs.isEmpty else", in: path)
+        let start = try #require(schedule.range(of: noServers), "the check for servers is not in the scheduling")
+        #expect(noServers.contains(
+            "BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.backgroundHealthCheckTaskID)"))
+        #expect(noServers.contains("return true"))
+
+        let rest = schedule[start.upperBound...]
+        let made = try #require(
+            rest.range(of: "let request = BGAppRefreshTaskRequest(identifier: Self.backgroundHealthCheckTaskID)"))
+        let submitted = try #require(rest.range(of: "try BGTaskScheduler.shared.submit(request)"))
+        #expect(made.upperBound < submitted.lowerBound)
+        // No second request or cancellation can undo or replace the one above.
+        for call in ["BGAppRefreshTaskRequest(", ".submit(", ".cancel("] {
+            #expect(schedule.components(separatedBy: call).count == 2, "\(call)")
+        }
+    }
+
+    /// A declaration or a call with its closure, without comments and string literals.
+    private func declaration(_ start: String, in path: String) throws -> String {
+        SourceScan.stripCommentsAndStrings(try ConnectionLifecycleRuntimeTests.declaration(start, in: path))
     }
 
     @Test func monitoringProbeLayerStaysCredentialAndTransportFree() throws {

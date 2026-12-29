@@ -122,11 +122,21 @@ public enum ContainerIncidentTimelinePolicy {
     }
 
     private static func parseDockerLogs(_ raw: String) -> [ContainerActivityTimelineEntry] {
-        raw.split(separator: "\n", omittingEmptySubsequences: true).compactMap { line in
+        // Each read owns its formatters. Never share mutable formatter state across concurrent reads.
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        fractional.timeZone = TimeZone(secondsFromGMT: 0)
+        let base = ISO8601DateFormatter()
+        base.formatOptions = [.withInternetDateTime]
+        base.timeZone = TimeZone(secondsFromGMT: 0)
+
+        return raw.split(separator: "\n", omittingEmptySubsequences: true).compactMap { line in
             let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return nil }
             let parts = trimmed.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: true)
-            guard let stamp = parts.first, let timestamp = parseDockerTimestamp(String(stamp)) else { return nil }
+            guard let stamp = parts.first else { return nil }
+            let token = String(stamp)
+            guard let timestamp = fractional.date(from: token) ?? base.date(from: token) else { return nil }
             let message = parts.count > 1 ? String(parts[1]).trimmingCharacters(in: .whitespacesAndNewlines) : "log line"
             guard !message.isEmpty else { return nil }
             return ContainerActivityTimelineEntry(
@@ -137,18 +147,6 @@ public enum ContainerIncidentTimelinePolicy {
                 timestamp: timestamp
             )
         }
-    }
-
-    private static func parseDockerTimestamp(_ raw: String) -> Date? {
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        fractional.timeZone = TimeZone(secondsFromGMT: 0)
-        if let value = fractional.date(from: raw) { return value }
-
-        let base = ISO8601DateFormatter()
-        base.formatOptions = [.withInternetDateTime]
-        base.timeZone = TimeZone(secondsFromGMT: 0)
-        return base.date(from: raw)
     }
 
     private static func titleCase(_ raw: String) -> String {
@@ -201,11 +199,12 @@ public enum ServiceIncidentTimelinePolicy {
     }
 
     private static func parseJournalLines(_ raw: String) -> [ContainerActivityTimelineEntry] {
-        raw.split(separator: "\n", omittingEmptySubsequences: true).compactMap { line in
+        let dates = JournalDates()
+        return raw.split(separator: "\n", omittingEmptySubsequences: true).compactMap { line in
             let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return nil }
             let parts = trimmed.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: true)
-            guard let stamp = parts.first, let timestamp = parseJournalTimestamp(String(stamp)) else { return nil }
+            guard let stamp = parts.first, let timestamp = dates.parse(String(stamp)) else { return nil }
             let message = parts.count > 1 ? String(parts[1]).trimmingCharacters(in: .whitespacesAndNewlines) : "journal line"
             guard !message.isEmpty else { return nil }
             return ContainerActivityTimelineEntry(
@@ -219,17 +218,25 @@ public enum ServiceIncidentTimelinePolicy {
     }
 
     static func parseJournalTimestamp(_ raw: String) -> Date? {
-        let colonTZ = DateFormatter()
-        colonTZ.locale = Locale(identifier: "en_US_POSIX")
-        colonTZ.timeZone = TimeZone(secondsFromGMT: 0)
-        colonTZ.dateFormat = "yyyy-MM-dd'T'HH:mm:ssZZZZZ"
-        if let value = colonTZ.date(from: raw) { return value }
+        JournalDates().parse(raw)
+    }
 
+    private struct JournalDates {
+        let colonTZ = DateFormatter()
         let plainTZ = DateFormatter()
-        plainTZ.locale = Locale(identifier: "en_US_POSIX")
-        plainTZ.timeZone = TimeZone(secondsFromGMT: 0)
-        plainTZ.dateFormat = "yyyy-MM-dd'T'HH:mm:ssZ"
-        return plainTZ.date(from: raw)
+
+        init() {
+            colonTZ.locale = Locale(identifier: "en_US_POSIX")
+            colonTZ.timeZone = TimeZone(secondsFromGMT: 0)
+            colonTZ.dateFormat = "yyyy-MM-dd'T'HH:mm:ssZZZZZ"
+            plainTZ.locale = Locale(identifier: "en_US_POSIX")
+            plainTZ.timeZone = TimeZone(secondsFromGMT: 0)
+            plainTZ.dateFormat = "yyyy-MM-dd'T'HH:mm:ssZ"
+        }
+
+        func parse(_ raw: String) -> Date? {
+            colonTZ.date(from: raw) ?? plainTZ.date(from: raw)
+        }
     }
 
     private static func serviceDetailLine(time: Date, primary: String, secondary: String?) -> String {

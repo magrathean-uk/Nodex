@@ -54,9 +54,27 @@ final class OnboardingPreflightPolicyTests: XCTestCase {
         )
         XCTAssertTrue(
             report.items.contains {
-                $0.message == "CPU temperature will stay hidden until lm-sensors is available."
+                $0.message == "lm-sensors is not installed. The CPU temperature then comes from the kernel, if it reports one."
             }
         )
+    }
+
+    /// The poll also reads thermal zones and hwmon, which this check knows nothing about. So the message is about the
+    /// missing tool alone and promises neither a temperature nor its absence.
+    func testMissingLmSensorsPromisesNoMissingTemperature() {
+        func messages(hasSensors: Bool) -> [String] {
+            OnboardingPreflightPolicy.report(
+                capabilities: OnboardingPreflightCapabilities(hasSensors: hasSensors),
+                tmuxEnabled: false, hasSudoPassword: false, passwordlessSudo: false
+            )
+            .items.map { $0.message.lowercased() }.filter { $0.contains("temperature") || $0.contains("lm-sensors") }
+        }
+        XCTAssertEqual(messages(hasSensors: true), [])
+        let missing = messages(hasSensors: false)
+        XCTAssertEqual(missing.count, 1)
+        for promise in ["hidden", "until", "unavailable", "will not", "no temperature"] {
+            XCTAssertFalse(missing.contains { $0.contains(promise) }, promise)
+        }
     }
 
     func testMissingSystemdAndJournalWarnAboutCoreBlindSpots() {

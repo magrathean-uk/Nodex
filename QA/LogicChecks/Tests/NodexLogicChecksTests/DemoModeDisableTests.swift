@@ -78,8 +78,8 @@ struct DemoModeDisableTests {
             "guard !serversLoadFailed else { return }",
             "if isDemoMode && serverStore.server(for: Self.demoServerConfig.id) != Self.demoServerConfig {",
             "if !isDemoMode,",
-            "if selectedServerID == Self.demoServerConfig.id {",
-            "if selectedServerID == nil {",
+            "if selection == Self.demoServerConfig.id {",
+            "if selection == nil {",
         ])
         #expect(load.contains("serverStore.removeUntouchedFixture(Self.demoServerConfig, metricsStore: metricsStore)"))
         #expect(Self.ordered(load, ["loadServers()", "guard !serversLoadFailed", "if isDemoMode &&", "if !isDemoMode,", "serverStore.removeUntouchedFixture"]))
@@ -178,17 +178,13 @@ struct DemoModeDisableTests {
             )
         }
 
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nodex-demo-\\(UUID().uuidString)", isDirectory: true)
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-
         /// A launch: a new container and context on the same on-disk store, and a fresh store load.
         @MainActor
         func launch(_ name: String, secrets: MemorySecureStore) throws -> (ServerPersistenceStore, ModelContainer) {
             let schema = Schema([
                 ServerConfigRecord.self, MetricRecordData.self, KnownHostKeyRecord.self, KnownHostTrustEventRecord.self,
             ])
-            let url = directory.appendingPathComponent("\\(name).store")
+            let url = harnessDirectory.appendingPathComponent("\\(name).store")
             let container = try ModelContainer(for: schema, configurations: [ModelConfiguration(url: url)])
             let context = ModelContext(container)
             KnownHostsStore.shared.configure(context: context)
@@ -241,6 +237,33 @@ struct DemoModeDisableTests {
                 print(try stray("edited", edit: { $0.hostname = "my.real.host" }, secret: nil))
                 print(try stray("tmux", edit: { $0.tmuxEnabled = true }, secret: nil))
                 print(try stray("credential", edit: { _ in }, secret: "real-password"))
+
+                // Each credential slot on its own, the other two empty: stored, or on a locked device that cannot say.
+                // Either keeps the row; once that slot is empty too, the next launch removes it.
+                for (slot, id) in [
+                    ("auth", KeychainID.auth(for: demoID)), ("passphrase", KeychainID.authPassphrase(for: demoID)),
+                    ("sudo", KeychainID.sudo(for: demoID)),
+                ] {
+                    for answer in ["present", "unknown"] {
+                        let name = "\\(slot)-\\(answer)"
+                        let secrets = MemorySecureStore()
+                        var (store, container) = try launch(name, secrets: secrets)
+                        store.add(demo)
+                        try secrets.save(id: id, data: Data("secret".utf8))
+                        if answer == "unknown" { secrets.locked = [id] }
+                        _ = container
+                        (store, container) = try launch(name, secrets: secrets)
+                        let removed = loadPurge(store, demo)
+                        (store, container) = try launch(name, secrets: secrets)
+                        let present = store.server(for: demoID) == demo
+                        let kept = secrets.has(id)
+                        secrets.locked = []
+                        secrets.delete(id: id)
+                        let removedWhenEmpty = loadPurge(store, demo)
+                        (store, container) = try launch(name, secrets: secrets)
+                        print("slot-\\(name):removed=\\(removed),present=\\(present),item=\\(kept),removedWhenEmpty=\\(removedWhenEmpty),servers=\\(store.servers.count)")
+                    }
+                }
 
                 // Round 2, finding 3: an older build saved the demo row edited into a real password
                 // server. After the upgrade: load, Start Demo, Exit, relaunch.
@@ -298,6 +321,12 @@ struct DemoModeDisableTests {
         "edited:removed=false,presentAfterRelaunch=true,servers=2,secret=false",
         "tmux:removed=false,presentAfterRelaunch=true,servers=2,secret=false",
         "credential:removed=false,presentAfterRelaunch=true,servers=2,secret=true",
+        "slot-auth-present:removed=false,present=true,item=true,removedWhenEmpty=true,servers=0",
+        "slot-auth-unknown:removed=false,present=true,item=true,removedWhenEmpty=true,servers=0",
+        "slot-passphrase-present:removed=false,present=true,item=true,removedWhenEmpty=true,servers=0",
+        "slot-passphrase-unknown:removed=false,present=true,item=true,removedWhenEmpty=true,servers=0",
+        "slot-sudo-present:removed=false,present=true,item=true,removedWhenEmpty=true,servers=0",
+        "slot-sudo-unknown:removed=false,present=true,item=true,removedWhenEmpty=true,servers=0",
         "r2f3:purged=false,started=false,unchanged=true,kept=true,password=true",
         "r2f4:removed=false,present=true,sudo=true",
     ]

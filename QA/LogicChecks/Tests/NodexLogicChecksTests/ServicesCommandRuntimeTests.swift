@@ -5,8 +5,7 @@ import Testing
 /// notes each call.
 struct ServicesCommandRuntimeTests {
     private static func list(json: String) throws -> (output: String, calls: [String]) {
-        let script = try CommandFallbackRuntimeTests.run("print(SSHCommand.services.raw)", withCallers: true)
-            .joined(separator: "\n")
+        let script = try CommandFallbackRuntimeTests.script("services")
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("nodex-services-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

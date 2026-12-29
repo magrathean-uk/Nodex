@@ -101,16 +101,24 @@ struct HistorySourcesRuntimeTests {
         ])
     }
 
-    /// Samples further apart than ChartGapPolicy.maxGap would be drawn as loose dots.
+    /// Samples further apart than ChartGapPolicy.maxGap would be drawn as loose dots. A second start of the demo
+    /// finds the history there and leaves it as it is: nothing is added, replaced or announced as new.
     @Test(.timeLimit(.minutes(5)))
     func demoHistoryIsDrawnAsOneLinePerChart() throws {
         let lines = try Self.run([("Nodex/App/AppViewModel+Demo.swift", "private func seedDemoMetricHistoryIfNeeded(")], """
                 let id = AppViewModel.demoServerConfig.id
+                @MainActor func rows() -> [String] {
+                    MetricsStore.shared.records(for: id, since: .distantPast)
+                        .map { "\\($0.id) \\($0.timestamp.timeIntervalSinceReferenceDate)" }
+                }
                 model.seedDemoMetricHistoryIfNeeded()
+                let first = rows(), revision = MetricsStore.shared.historyRevision(for: id)
                 model.seedDemoMetricHistoryIfNeeded()
+                print("seeded=\\(!first.isEmpty) unchanged=\\(rows() == first)",
+                      "revision=\\(MetricsStore.shared.historyRevision(for: id) - revision)")
                 let now = Date()
                 for hours in [1, 24] {
-                    let rows = MetricsStore.shared.historyObservations(for: id, since: now.addingTimeInterval(-Double(hours) * 3600))
+                    let rows = MetricsStore.shared.historyObservations(for: id, since: now.addingTimeInterval(-Double(hours) * 3600)) ?? []
                     let dataset = HistoryDatasetBuilder.build(
                         rows, key: HistoryDatasetKey(serverID: id, hours: hours, revision: 0), now: now)
                     let segments = dataset.series.map { Set($0.plot.map(\\.segment)).count }
@@ -118,6 +126,7 @@ struct HistorySourcesRuntimeTests {
                 }
         """)
         #expect(lines == [
+            "seeded=true unchanged=true revision=0",
             "hours=1 samples=true segments=[1, 1, 1, 1]",
             "hours=24 samples=true segments=[1, 1, 1, 1]",
         ])

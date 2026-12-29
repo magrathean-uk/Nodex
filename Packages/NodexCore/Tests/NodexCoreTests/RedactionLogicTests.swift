@@ -156,4 +156,19 @@ struct RedactionLogicTests {
         }
         #expect(RedactionLogic.redactedSSHLogMessage(inputs[10]) == "run --token [redacted] next")
     }
+
+    @Test func concurrentCallsKeepThePassOrderAndTheOriginalBytesAroundMatches() async {
+        await withTaskGroup(of: Void.self) { group in
+            for index in 0..<16 {
+                group.addTask {
+                    let prefix = "📎 e\u{301} \(index) "
+                    let text = prefix + "DB_PASSWORD='fixture value' --token fixture next"
+                    let log = RedactionLogic.redactedSSHLogMessage(text)
+                    let policy = RedactionPolicy.redact(text)
+                    #expect(log.utf8.elementsEqual((prefix + "DB_PASSWORD=[redacted] --token [redacted] next").utf8))
+                    #expect(policy.utf8.elementsEqual((prefix + "DB_PASSWORD=[REDACTED] --token [REDACTED] next").utf8))
+                }
+            }
+        }
+    }
 }

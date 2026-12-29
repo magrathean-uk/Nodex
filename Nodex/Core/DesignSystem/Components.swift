@@ -113,7 +113,9 @@ struct MonitoringTitleModifier: ViewModifier {
         while !Task.isCancelled {
             now = Date()
             let age = viewModel.lastUpdated.map { max(0, Date().timeIntervalSince($0)) }
-            guard let wait = MonitoringContextPolicy.secondsUntilAgeLabelChange(lastUpdatedAge: age) else { return }
+            guard let wait = MonitoringContextPolicy.secondsUntilAgeLabelChange(
+                lastUpdatedAge: age, expectedInterval: viewModel.configuredPollInterval)
+            else { return }
             try? await Task.sleep(for: .seconds(wait))
         }
     }
@@ -421,13 +423,6 @@ extension View {
     /// The screen's main action: the system prominent glass button at full width.
     func primaryActionButton() -> some View {
         buttonStyle(.glassProminent)
-            .controlSize(.large)
-            .buttonSizing(.flexible)
-    }
-
-    /// A secondary full-width action beside or under the main one.
-    func secondaryActionButton() -> some View {
-        buttonStyle(.glass)
             .controlSize(.large)
             .buttonSizing(.flexible)
     }

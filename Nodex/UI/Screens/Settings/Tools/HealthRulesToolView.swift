@@ -4,7 +4,8 @@ import SwiftUI
 
 struct HealthRulesToolView: View {
     let settings: SettingsState
-    let initialAutoRun: Bool
+    /// The server to run on as soon as the screen opens, if it is still the selected one then.
+    let autoRunServerID: UUID?
     @State private var rules: [HealthRule] = HealthRuleStorage.defaultRules()
     @State private var outcome: ForegroundHealthOutcome?
     @State private var evaluationGeneration = 0
@@ -26,9 +27,9 @@ struct HealthRulesToolView: View {
         var id: UUID { draft.id }
     }
 
-    init(settings: SettingsState, initialAutoRun: Bool = false) {
+    init(settings: SettingsState, autoRunServerID: UUID? = nil) {
         self.settings = settings
-        self.initialAutoRun = initialAutoRun
+        self.autoRunServerID = autoRunServerID
     }
 
     var body: some View {
@@ -50,8 +51,9 @@ struct HealthRulesToolView: View {
         }
         .task {
             reloadRules()
-            guard initialAutoRun, !didAutoRun else { return }
+            guard let autoRunServerID, !didAutoRun else { return }
             didAutoRun = true
+            guard autoRunServerID == settings.selectedServerID else { return }
             await evaluate()
         }
         .onChange(of: settings.selectedServerID) { _, _ in
@@ -184,10 +186,8 @@ struct HealthRulesToolView: View {
         let dependsOnNetwork = settings.backgroundChecksDependOnNetwork(for: settings.selectedServerID)
         CardRow(
             title: "Server reachability",
-            subtitle: dependsOnNetwork
-                ? "Checked from this device. This address only works on its own network or VPN: elsewhere the server "
-                    + "counts as not checked, and no alert appears."
-                : "Checked from this device, even while it is locked.",
+            subtitle: BackgroundReachabilityNote.text(
+                dependsOnNetwork: dependsOnNetwork, alertsWhenSilent: alertsWhenPrivateHostIsSilent),
             leadingIcon: "dot.radiowaves.left.and.right",
             leadingIconColor: DS.textSecondary,
             accessory: {
@@ -197,7 +197,7 @@ struct HealthRulesToolView: View {
         if dependsOnNetwork {
             CardRow(
                 title: "Alert When Silent",
-                subtitle: "Report the server as unreachable whenever it does not answer, also from another network.",
+                subtitle: "Report the server as unreachable when it does not answer, also from another network.",
                 leadingIcon: "house",
                 leadingIconColor: DS.textSecondary,
                 accessory: {
@@ -237,7 +237,7 @@ struct HealthRulesToolView: View {
                         subtitle: finding.message,
                         value: finding.severity.rawValue.capitalized,
                         leadingIcon: "exclamationmark.triangle",
-                        leadingIconColor: color(for: finding.severity)
+                        leadingIconColor: finding.severity.color
                     )
                 }
             }
@@ -464,9 +464,13 @@ struct HealthRulesToolView: View {
             return "Warn \(Int(warning))%, critical \(Int(critical))%"
         }
     }
+}
 
-    private func color(for severity: HealthRuleSeverity) -> Color {
-        switch severity {
+extension HealthRuleSeverity {
+    /// The colour of a finding, the same in Health Rules and in Background Checks. It is never the only sign: the
+    /// value of each finding names its severity.
+    var color: Color {
+        switch self {
         case .info: return DS.textSecondary
         case .warning: return DS.warning
         case .critical: return DS.destructive

@@ -55,6 +55,24 @@ struct RunningActionTests {
         #expect(running.action(on: server) == second)
     }
 
+    /// The user repeats the same action on a new connection. Server, action and target are equal then, so only the
+    /// ID tells the late end of the first from the end of the second.
+    @Test func aLateEndLeavesARepeatOfTheSameActionAlone() {
+        var running = RunningActions()
+        let server = UUID()
+        let first = restart(on: server)
+        let second = restart(on: server)
+        #expect(running.begin(first) == nil)
+        running.connectionEnded(on: server)
+        #expect(running.begin(second) == nil)
+        running.end(first)
+        #expect(running.action(on: server)?.id == second.id)
+        #expect(running.begin(restart(on: server))?.id == second.id)
+        running.end(second)
+        #expect(running.action(on: server) == nil)
+        #expect(running.begin(restart(on: server)) == nil)
+    }
+
     @Test func theScreenSaysWhatRunsAndSinceWhen() {
         let action = restart(on: UUID())
         #expect(action.statusTitle == "Restart postgresql.service is running")

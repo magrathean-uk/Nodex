@@ -69,6 +69,7 @@ struct HostKeyPreferenceTests {
     @Test
     func rsaKeyIsOfferedWithSHA2Only() throws {
         let key = try GeneratedKey.make(.sshKeygen(["-t", "rsa", "-b", "2048"]))
+        #expect(key.publicKeyLine.hasPrefix("ssh-rsa "))
         let offers = try SSHKeyMaterialParser.parseKeyVariants(key.privateKey, passphrase: nil)
         #expect(offers.map(\.publicKey.algorithmName) == ["rsa-sha2-512", "rsa-sha2-256"])
         #expect(offers.map(openSSHLine) == [key.publicKeyLine, key.publicKeyLine])

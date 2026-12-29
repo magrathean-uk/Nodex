@@ -96,10 +96,11 @@ public enum MetricReadingPolicy {
         return .value(percent)
     }
 
-    /// The one limit for every reading of the slow poll. With no observation time there is no age to show.
+    /// The one limit for every reading of the slow poll. With no observation time there is no age to show; one
+    /// ahead of the clock cannot prove that the reading is current.
     public static func isStale(observedAt: Date?, now: Date) -> Bool {
         guard let observedAt else { return false }
-        return now.timeIntervalSince(observedAt) > staleAfter
+        return now.timeIntervalSince(observedAt) > staleAfter || ClockPolicy.isAhead(observedAt, of: now)
     }
 
     /// A reading of the core poll (CPU, memory, swap) turns old at the moment the screen's title says "Stale".

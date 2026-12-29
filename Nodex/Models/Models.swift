@@ -208,12 +208,7 @@ enum KeychainHelper {
             SimulatorSecretStoragePolicy.warningText
 
         static func backend(isUITest: Bool) -> SimulatorCredentialFallbackBackend {
-            switch SimulatorSecretStoragePolicy.storage(
-                for: SimulatorSecretStorageContext(
-                    isUITest: isUITest,
-                    hasUserDefaultsValue: false
-                )
-            ) {
+            switch SimulatorSecretStoragePolicy.storage(isUITest: isUITest) {
             case .inMemoryFallback:
                 return .inMemory
             case .userDefaultsFallback:
@@ -572,10 +567,16 @@ struct HostConfig: Identifiable, Codable, Equatable, Sendable {
 }
 
 struct ServerGroupSection: Identifiable, Equatable, Sendable {
-    let title: String
+    let id: FleetGroupID
     let servers: [HostConfig]
 
-    var id: String { title }
+    var title: String { id.title }
+
+    /// The same group with only the servers that `isIncluded` accepts, or nil when it accepts none.
+    func filtered(_ isIncluded: (HostConfig) -> Bool) -> ServerGroupSection? {
+        let kept = servers.filter(isIncluded)
+        return kept.isEmpty ? nil : ServerGroupSection(id: id, servers: kept)
+    }
 }
 
 struct ServerCapabilities: Codable, Hashable, Sendable {
@@ -722,18 +723,14 @@ struct DockerContainer: Identifiable, Sendable, Equatable {
     var isUnhealthy: Bool { isRunning && health == .unhealthy }
 }
 
-/// Nil is a value the runtime could not read, never 0.
+/// What the screens show of a container's statistics. Nil is a value the runtime could not read, never 0.
 struct DockerContainerStats: Identifiable, Sendable {
     let id: String
     let name: String
     let cpuPercent: Double?
-    let memUsageBytes: Int64?
-    let memLimitBytes: Int64?
     let memPercent: Double?
     let netRxBytes: Int64?
     let netTxBytes: Int64?
-    let blockReadBytes: Int64?
-    let blockWriteBytes: Int64?
     let pids: Int?
 
     var memPercent0to100: Double? { memPercent.map { min($0, 100) } }
@@ -1006,10 +1003,7 @@ struct NetworkInterfaceSample: Identifiable, Equatable, Sendable {
     var txBytes: Int64 { txTotalBytes }
 
     var displaySpeed: String {
-        guard let speed = speed, let val = Int(speed), val > 0 else { return "Unknown" }
-        if val >= 10000 { return "\(val / 1000) Gbps" }
-        if val >= 1000 { return "\(val / 1000) Gbps" }
-        return "\(val) Mbps"
+        MetricFormatPolicy.linkSpeed(megabits: speed) ?? "Unknown"
     }
 }
 

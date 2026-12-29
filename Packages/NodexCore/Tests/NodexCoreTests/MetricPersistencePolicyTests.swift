@@ -11,16 +11,12 @@ final class MetricPersistencePolicyTests: XCTestCase {
     private func snapshot(
         cpu: Double = 50,
         mem: Double = 50,
-        disk: Double = 50,
-        rx: Int64 = 0,
-        tx: Int64 = 0
+        disk: Double = 50
     ) -> MetricPersistenceSnapshot {
         MetricPersistenceSnapshot(
             cpuUsage: cpu,
             memoryUsage: mem,
-            diskUsage: disk,
-            networkRxBytes: rx,
-            networkTxBytes: tx
+            diskUsage: disk
         )
     }
 
@@ -117,6 +113,23 @@ final class MetricPersistencePolicyTests: XCTestCase {
                 previous: snapshot(cpu: 50)
             )
         )
+    }
+
+    // MARK: - shouldPersist: a clock that was set back (issue #275)
+
+    func testRowsAreWrittenAtOnceAfterTheClockWasSetBack() {
+        func persists(cpu: Double, after offset: TimeInterval) -> Bool {
+            MetricPersistencePolicy.shouldPersist(
+                now: baseTime, lastPersistedAt: baseTime.addingTimeInterval(-offset),
+                current: snapshot(cpu: cpu), previous: snapshot(cpu: 50))
+        }
+        XCTAssertTrue(persists(cpu: 50, after: -600))
+        XCTAssertTrue(persists(cpu: 50, after: -61))
+        XCTAssertFalse(persists(cpu: 90, after: -60), "a small correction keeps the interval")
+        XCTAssertFalse(persists(cpu: 90, after: 9.9))
+        XCTAssertTrue(persists(cpu: 90, after: 10))
+        XCTAssertFalse(persists(cpu: 50, after: 59.9))
+        XCTAssertTrue(persists(cpu: 50, after: 60))
     }
 
     // MARK: - shouldPersist: percent-delta semantics

@@ -9,6 +9,8 @@ import SwiftUI
 struct NetworkView: View {
     @Environment(AppViewModel.self) private var viewModel
     @State private var orderMemo = InputMemo<[InterfaceOrderKey], [String]>()
+    /// One owner per open list, so closing one never stops the stream of another window.
+    @State private var streamOwner = "list-\(UUID().uuidString)"
 
     var body: some View {
         List {
@@ -20,9 +22,9 @@ struct NetworkView: View {
         .screenList()
         .monitoringTitle("Network")
         .animation(DS.springSnappy, value: viewModel.connectionState)
-        .onAppear { viewModel.networkStreamScreenAppeared("list") }
+        .onAppear { viewModel.networkStreamScreenAppeared(streamOwner) }
         .onDisappear {
-            Task { await viewModel.networkStreamScreenDisappeared("list") }
+            Task { await viewModel.networkStreamScreenDisappeared(streamOwner) }
         }
         .outcomeRefreshable { await viewModel.refreshOrConnect(scope: .network) }
     }
@@ -188,6 +190,8 @@ private extension NetworkView {
         switch display {
         case .disabled: return "The lookup asks outside services. Turn it on in Settings."
         case .waiting(let reason): return reason
+        case .cached(_, let fetchedAt) where ClockPolicy.isAhead(fetchedAt, of: Date()):
+            return "Cached, time of the lookup unknown"
         case .cached(_, let fetchedAt):
             let age = RelativeDateTimeFormatter().localizedString(for: fetchedAt, relativeTo: Date())
             return "Cached, last looked up \(age)"
@@ -257,6 +261,8 @@ private struct InterfaceDetail: View {
     @Environment(AppViewModel.self) private var viewModel
     let serverID: UUID
     let interfaceName: String
+    /// One owner per open detail, as for the list.
+    @State private var streamOwner = "interface-\(UUID().uuidString)"
 
     private var resolution: InterfaceDetailResolution {
         InterfaceDetailResolution.resolve(
@@ -285,9 +291,9 @@ private struct InterfaceDetail: View {
         }
         .navigationTitle(interfaceName)
         .navigationTitleDisplayMode(.inline)
-        .onAppear { viewModel.networkStreamScreenAppeared("interface") }
+        .onAppear { viewModel.networkStreamScreenAppeared(streamOwner) }
         .onDisappear {
-            Task { await viewModel.networkStreamScreenDisappeared("interface") }
+            Task { await viewModel.networkStreamScreenDisappeared(streamOwner) }
         }
     }
 

@@ -19,15 +19,24 @@ extension AppViewModel {
         guard !isDemoMode, !serversLoadFailed else { return }
         let now = Date()
         let problems = BackgroundAlertStore.loadState().signInProblems
-        var readable: [UUID] = []
+        var candidates: [UUID: HostConfig] = [:]
+        var order: [UUID] = []
         for server in servers where server.id != selectedServerID {
             if let reason = standingFailure(of: server, problems: problems) {
-                fleetCheck.recordFailure(reason, from: server.id, at: now)
-            } else if connectionIssue(for: server) == nil {
-                readable.append(server.id)
+                fleetCheck.recordFailure(
+                    reason, from: server.id, at: now,
+                    lastSampleAt: metricsStore.latestReadings[server.id]?.lastSampleAt)
+            } else {
+                candidates[server.id] = server
+                order.append(server.id)
             }
         }
-        guard userAsked || autoConnect, fleetCheck.request(readable, at: now, userAsked: userAsked) else { return }
+        // `connectionIssue` reads the Keychain, so it is asked only about a server that is due.
+        guard userAsked || autoConnect,
+            fleetCheck.request(
+                order, at: now, userAsked: userAsked,
+                isReadable: { id in candidates[id].map { connectionIssue(for: $0) == nil } ?? false })
+        else { return }
         fleetCheckTask = Task { [previous = fleetCheckTask] in
             // One that was cancelled a moment ago may still be handing in its results.
             await previous?.value
@@ -120,6 +129,7 @@ extension AppViewModel {
         let reason = FleetCheckFailure(signIn)
         // The app itself ended the attempt, so the server did not fail to answer.
         guard !(wasCutShort && reason == .noAnswer) else { return }
-        fleetCheck.recordFailure(reason, from: host.id, at: now)
+        fleetCheck.recordFailure(
+            reason, from: host.id, at: now, lastSampleAt: metricsStore.latestReadings[host.id]?.lastSampleAt)
     }
 }

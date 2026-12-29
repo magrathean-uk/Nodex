@@ -95,8 +95,10 @@ public enum BackgroundProbePlanner {
     /// Whether an address plausibly means the same machine on every network. The other addresses only work on
     /// their own network or VPN, so from this device a silent one says nothing about the server.
     public static func isPublicHost(_ rawHost: String) -> Bool {
-        let host = rawHost.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        var host = rawHost.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             .trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        // The dot of the DNS root: "nas.home.arpa." is the same name as "nas.home.arpa".
+        if host.hasSuffix(".") { host.removeLast() }
 
         if host == "localhost" || host.hasSuffix(".localhost") { return false }
 
@@ -200,6 +202,26 @@ public enum BackgroundDialOutcome: Equatable, Sendable {
         case .sshNotAnswering: return "\(serverName): the SSH port is open, but SSH does not answer."
         case .timedOut: return "\(serverName): no answer from this device on the SSH endpoint."
         case .connected, .closedAtOnce, .nameNotResolved, .noRoute, .cancelled: return nil
+        }
+    }
+}
+
+/// What Health Rules says about the check of a server from this device; it agrees with
+/// `BackgroundDialOutcome.judgesServer(host:alertsWhenPrivateHostIsSilent:)`.
+public enum BackgroundReachabilityNote {
+    /// `dependsOnNetwork`: the address only works on its own network or VPN.
+    public static func text(dependsOnNetwork: Bool, alertsWhenSilent: Bool) -> String {
+        let ownNetwork = "Checked from this device. This address only works on its own network or VPN"
+        let notChecked = " If this device cannot look up the name or has no route to it, the server counts as not checked."
+        switch (dependsOnNetwork, alertsWhenSilent) {
+        case (false, _):
+            return "Checked from this device, even while it is locked. A server that does not answer counts as unreachable."
+                + notChecked
+        case (true, false):
+            return ownNetwork + ", so a server that does not answer counts as not checked, and no alert appears."
+        case (true, true):
+            return ownNetwork + ", but a server that does not answer counts as unreachable, also when this device is elsewhere."
+                + notChecked
         }
     }
 }
@@ -412,6 +434,12 @@ public enum AlertReNotificationPolicy {
     public static let cooldown: TimeInterval = 10 * 60
     public static let hysteresisFraction: Double = 0.05
 
+    /// Whether `date`, a notification or a recovery, is recent enough to hold back another notification. One dated
+    /// ahead of the clock is not: until the clock caught up with it, a new fault would stay silent.
+    static func isWithinCooldown(_ date: Date, now: Date) -> Bool {
+        now.timeIntervalSince(date) < cooldown && !ClockPolicy.isAhead(date, of: now)
+    }
+
     /// The severity each rule is currently firing at, for `HealthRuleEngine.evaluate(firing:)`.
     public static func firingSeverities(_ firing: [String: FiringAlert]) -> [UUID: HealthRuleSeverity] {
         var result: [UUID: HealthRuleSeverity] = [:]
@@ -484,12 +512,14 @@ public enum AlertDeliveryPolicy {
     }
 
     /// Whether an acknowledgement of the finding's rule covers this finding. A rule can raise one finding per
-    /// failed unit: a unit that fails while another one is acknowledged is news.
+    /// failed unit: a unit that fails while another one is acknowledged is news, also when that one recovered
+    /// meanwhile. An older acknowledgement does not name its findings; then it covers what is firing.
     public static func isCovered(
         _ finding: HealthFinding, byAcknowledgementIn override: AlertLocalOverrideState?,
         firing: [String: FiringAlert]
     ) -> Bool {
         guard AlertLocalOverridePolicy.isAcknowledged(override) else { return false }
+        if let covered = override?.acknowledgedFindingIDs { return covered.contains(finding.id) }
         return firing[finding.id] != nil || !firing.values.contains { $0.ruleID == finding.ruleID }
     }
 
@@ -505,8 +535,8 @@ public enum AlertDeliveryPolicy {
     ///   after the snooze expires if it still fires.
     /// - An acknowledged rule is suppressed but stays in firing state ("I
     ///   know, stop alerting until it clears"); the acknowledgement clears
-    ///   automatically once the rule stops firing. For a rule with one finding
-    ///   per unit it covers only what was firing (`isCovered`).
+    ///   automatically once the acknowledged findings are gone. For a rule with one
+    ///   finding per unit it covers only what was firing (`isCovered`).
     /// - `configuredRuleIDs` are the rules in force. A firing alert of any other
     ///   rule clears silently: the rule went away, not necessarily the fault.
     /// - `skippedRuleIDs` are rules this cycle could not evaluate (missing
@@ -565,7 +595,8 @@ public enum AlertDeliveryPolicy {
             if let prior {
                 if prior.lastNotifiedAt != nil, notifiedSeverity == nil { notifiedSeverity = prior.severity }
             } else if let memory = recentlyRecovered[finding.id],
-                now.timeIntervalSince(memory.recoveredAt) < AlertReNotificationPolicy.cooldown {
+                AlertReNotificationPolicy.isWithinCooldown(memory.recoveredAt, now: now),
+                !ClockPolicy.isAhead(memory.lastNotifiedAt, of: now) {
                 notifiedSeverity = memory.notifiedSeverity
                 lastNotifiedAt = memory.lastNotifiedAt
                 inherited = true
@@ -574,7 +605,7 @@ public enum AlertDeliveryPolicy {
                 let notifiedSeverity, let lastNotifiedAt,
                 severityRank(finding.severity) <= severityRank(notifiedSeverity),
                 prior != nil
-                    ? now.timeIntervalSince(lastNotifiedAt) < AlertReNotificationPolicy.cooldown
+                    ? AlertReNotificationPolicy.isWithinCooldown(lastNotifiedAt, now: now)
                     : true {
                 isNewOrEscalated = false
             }
@@ -609,7 +640,7 @@ public enum AlertDeliveryPolicy {
         // again inside it (that run's recovery is then silent); forget memories
         // that outlived it.
         var newRecentlyRecovered = recentlyRecovered.filter {
-            now.timeIntervalSince($0.value.recoveredAt) < AlertReNotificationPolicy.cooldown
+            AlertReNotificationPolicy.isWithinCooldown($0.value.recoveredAt, now: now)
         }
         var silentRecoveryIDs: Set<String> = []
         for (id, alert) in recovered {
@@ -640,7 +671,17 @@ public enum AlertDeliveryPolicy {
                 kept.snoozedUntil = until
             }
             if state.acknowledgedAt != nil, currentRuleIDs.contains(ruleID) || skippedRuleIDs.contains(ruleID) {
-                kept.acknowledgedAt = state.acknowledgedAt
+                // Each finding leaves the acknowledgement when it recovers, and the last one ends it. An older
+                // acknowledgement gets its findings here, while the ones it covers are still stored as firing.
+                var covered = state.acknowledgedFindingIDs
+                if !skippedRuleIDs.contains(ruleID) {
+                    let firing = previouslyFiring.filter { $0.value.ruleID == ruleID }.keys.sorted()
+                    covered = (covered ?? (firing.isEmpty ? nil : firing))?.filter(currentIDs.contains)
+                }
+                if covered?.isEmpty != true {
+                    kept.acknowledgedAt = state.acknowledgedAt
+                    kept.acknowledgedFindingIDs = covered
+                }
             }
             if kept != AlertLocalOverrideState() {
                 newOverrides[ruleID] = kept
@@ -694,10 +735,10 @@ public struct BackgroundAlertState: Codable, Equatable, Sendable {
     public var firing: [UUID: [String: FiringAlert]]
     /// Snooze/acknowledge overrides per server, keyed by rule ID.
     public var overrides: [UUID: [UUID: AlertLocalOverrideState]]
-    /// When each server was last actually probed. Distinct from `lastRunAt`:
-    /// a cycle whose time budget expires may run without reaching every server,
-    /// so the UI must report this per-server time, not the global one.
+    /// When each server was last actually probed. There is no time for the whole run: a cycle whose time budget
+    /// expires may run without reaching every server.
     public var lastCheckedAt: [UUID: Date]
+    /// Nothing sets or reads it any more. State stored by older versions holds it.
     public var lastRunAt: Date?
     /// Findings that recovered within the re-notification cooldown, per server.
     public var recentlyRecovered: [UUID: [String: RecoveredAlertMemory]]

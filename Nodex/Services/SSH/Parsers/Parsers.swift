@@ -224,10 +224,6 @@ internal enum Parsers {
             }
         }
 
-        if map.isEmpty, let fallback = parseServicesJSON(allRaw) {
-            return fallback
-        }
-
         return map.values.sorted { $0.name < $1.name }
     }
 
@@ -372,22 +368,9 @@ internal enum Parsers {
 
     static func parseNetDevCounters(_ raw: String) -> [String: (rxBytes: Int64, txBytes: Int64)] {
         var result: [String: (rxBytes: Int64, txBytes: Int64)] = [:]
-        for line in raw.split(separator: "\n") {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            guard !trimmed.hasPrefix("Inter") && !trimmed.hasPrefix("face") else { continue }
-            guard let colonIndex = trimmed.firstIndex(of: ":") else { continue }
-
-            let name = trimmed[..<colonIndex].trimmingCharacters(in: .whitespaces)
-            // Extract the part after the colon and trim leading whitespace explicitly
-            let statsPart = trimmed[trimmed.index(after: colonIndex)...].trimmingCharacters(
-                in: .whitespaces)
-            let numbers = statsPart.split(whereSeparator: { $0.isWhitespace }).compactMap {
-                Int64($0)
-            }
-
-            // Counters are never negative; without this the difference of two samples can overflow.
-            guard numbers.count >= 9, numbers[0] >= 0, numbers[8] >= 0 else { continue }
-            result[String(name)] = (rxBytes: numbers[0], txBytes: numbers[8])
+        for line in raw.split(whereSeparator: \.isNewline) {
+            guard let row = NetworkCounterRow(line: line) else { continue }
+            result[row.name] = (rxBytes: row.rxBytes, txBytes: row.txBytes)
         }
         return result
     }
@@ -726,13 +709,9 @@ internal enum Parsers {
                 id: s.id,
                 name: s.name,
                 cpuPercent: s.cpuPercent,
-                memUsageBytes: s.memUsageBytes,
-                memLimitBytes: s.memLimitBytes,
                 memPercent: s.memPercent,
                 netRxBytes: s.netRxBytes,
                 netTxBytes: s.netTxBytes,
-                blockReadBytes: s.blockReadBytes,
-                blockWriteBytes: s.blockWriteBytes,
                 pids: s.pids
             )
         }

@@ -56,11 +56,28 @@ enum BackgroundAlertStore {
             $0.serverIDs.removeAll(where: ids.contains)
             $0.alertWhenPrivateHostIsSilent?.removeAll(where: ids.contains)
         }
+        ids.forEach { id in changeChoices { $0.withdraw(serverID: id) } }
         update { state in ids.forEach { state.forget($0) } }
     }
 
     static func isEnabled(serverID: UUID) -> Bool {
         loadConfig().serverIDs.contains(serverID)
+    }
+
+    /// The Background Checks list. The configuration is read once for the whole list and kept only for this call,
+    /// so the next list sees a toggle or a deleted server. Checks and deliveries ask `isEnabled` afresh instead.
+    static func reports(
+        of servers: [(id: UUID, name: String)], state: BackgroundAlertState, rows: [HealthWidgetRow],
+        enabled: Set<UUID>? = nil, now: Date
+    ) -> [BackgroundCheckReport] {
+        let enabled = enabled ?? Set(loadConfig().serverIDs)
+        let rowByServer = Dictionary(rows.map { ($0.serverID, $0) }, uniquingKeysWith: { first, _ in first })
+        return BackgroundCheckReport.ordered(
+            servers.map { server in
+                BackgroundCheckReport.make(
+                    serverID: server.id, serverName: server.name, isEnabled: enabled.contains(server.id), state: state,
+                    row: rowByServer[server.id], now: now)
+            })
     }
 
     static func setEnabled(_ enabled: Bool, serverID: UUID) {
@@ -76,7 +93,46 @@ enum BackgroundAlertStore {
 
         // Alerts that come back on start afresh: an old check time says nothing by then. A refused sign-in still
         // stands, because the Fleet Board must not offer the credential again either.
-        if !enabled { update { $0.forgetAlerts(of: serverID) } }
+        if !enabled {
+            changeChoices { $0.withdraw(serverID: serverID) }
+            update { $0.forgetAlerts(of: serverID) }
+        }
+    }
+
+    // MARK: - Choices that wait for the notification permission
+
+    /// For the whole process, so that a switch in another window counts as well. Never saved: a request does not
+    /// outlive the app.
+    private nonisolated(unsafe) static var choices = AlertChoices()
+
+    @discardableResult
+    private static func changeChoices<Value>(_ body: (inout AlertChoices) -> Value) -> Value {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return body(&choices)
+    }
+
+    /// Call before asking for the permission, and `endChoice` when the request is done.
+    static func beginChoice(serverID: UUID, subject: HealthRuleSwitch? = nil) -> AlertChoices.Request {
+        changeChoices { $0.begin(serverID: serverID, subject: subject) }
+    }
+
+    /// False once the user turned off what `request` asks for, or its server is gone. Nothing may be saved for it then.
+    static func choiceStands(_ request: AlertChoices.Request) -> Bool {
+        changeChoices { $0.stands(request) }
+    }
+
+    static func endChoice(_ request: AlertChoices.Request) {
+        changeChoices { $0.end(request) }
+    }
+
+    static func withdrawChoices(for subject: HealthRuleSwitch, serverID: UUID) {
+        changeChoices { $0.withdraw(subject, serverID: serverID) }
+    }
+
+    /// For Reset App, which deletes the saved configuration as a whole.
+    static func withdrawAllChoices() {
+        changeChoices { $0.withdrawAll() }
     }
 
     /// Whether a server at a private address counts as unreachable when it does not answer. Off unless the
@@ -113,6 +169,8 @@ enum BackgroundAlertStore {
     /// evaluation recorded.
     private nonisolated(unsafe) static var evaluationCounter: UInt64 = 0
     private nonisolated(unsafe) static var evaluationStamps: [UUID: [String: UInt64]] = [:]
+    /// Per server, the stamp of its last change of address or account: no earlier evaluation says anything about it.
+    private nonisolated(unsafe) static var endpointStamps: [UUID: UInt64] = [:]
 
     /// Call with the state lock held.
     private static func bumpStamp() -> UInt64 {
@@ -123,9 +181,18 @@ enum BackgroundAlertStore {
     /// Whether a newer evaluation changed `findingID`'s firing entry, or any entry of the
     /// server when no finding is given (a write that replaces them all).
     private static func isStale(_ stamp: UInt64?, serverID: UUID, findingID: String? = nil) -> Bool {
-        guard let stamp, let stamps = evaluationStamps[serverID] else { return false }
+        guard let stamp else { return false }
+        if (endpointStamps[serverID] ?? 0) > stamp { return true }
+        guard let stamps = evaluationStamps[serverID] else { return false }
         let latest = findingID == nil ? stamps.values.max() : findingID.flatMap { stamps[$0] }
         return (latest ?? 0) > stamp
+    }
+
+    /// Whether no newer evaluation or rule change has touched `findingID` since `stamp`.
+    private static func isCurrent(_ stamp: UInt64, serverID: UUID, findingID: String) -> Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return !isStale(stamp, serverID: serverID, findingID: findingID)
     }
 
     /// Starts an evaluation: its stamp and the state it decides from, atomically.
@@ -231,6 +298,27 @@ enum BackgroundAlertStore {
         update { $0.signInChanged(for: serverID, addressChanged: addressChanged) }
     }
 
+    /// The server has another address or account, so what its alerts, acknowledgements and check times say is about
+    /// another endpoint. A check of the old one that is still running can write nothing back. Returns the finding IDs
+    /// whose notifications are to be cleared.
+    static func endpointChanged(serverID: UUID) -> [String] {
+        var cleared: [String] = []
+        update { state in
+            cleared = Array(state.knownFaults(of: serverID).keys)
+            state.forgetAlerts(of: serverID)
+            endpointStamps[serverID] = bumpStamp()
+        }
+        return cleared
+    }
+
+    /// Whether the server got another address or account after the evaluation `stamp` began. `deliver` then
+    /// posts nothing more, and clears an alert that was on its way.
+    private static func isOfEarlierEndpoint(_ stamp: UInt64, serverID: UUID) -> Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return (endpointStamps[serverID] ?? 0) > stamp
+    }
+
     /// The user's own connection signed in: ends the pause and drops the alerts about it, silently, because
     /// the user is looking at the server. Returns the finding IDs whose notifications are to be cleared.
     static func signInWorked(serverID: UUID) -> [String] {
@@ -288,7 +376,9 @@ enum BackgroundAlertStore {
         // background check, so the firing entry and a lapsed snooze both stay as they were.
         for finding in decision.notify {
             decision.newFiring[finding.id] = seenState.firing[serverID]?[finding.id]
-            decision.newOverrides[finding.ruleID] = seenOverrides[finding.ruleID]
+            if let lapsed = seenOverrides[finding.ruleID]?.snoozedUntil {
+                decision.newOverrides[finding.ruleID, default: .init()].snoozedUntil = lapsed
+            }
         }
         if !decision.recovered.isEmpty { clearDelivered(Array(decision.recovered.keys)) }
         applyEvaluation(
@@ -352,7 +442,8 @@ enum BackgroundAlertStore {
     /// every unsubmitted finding unannounced and the next cycle submits it. The same
     /// goes for a post that iOS refused (`post` returns false). The
     /// current state is re-read before each post, so a Snooze, an Acknowledge, a rule
-    /// change or switching alerts off while an earlier post was suspended is honoured.
+    /// change or switching alerts off while an earlier post was suspended is honoured. A recovery is checked in the
+    /// same way before its notification is cleared and its notice is posted.
     @MainActor
     static func deliver(
         serverID: UUID, decision: BackgroundAlertDecision,
@@ -369,19 +460,24 @@ enum BackgroundAlertStore {
         for finding in decision.notify {
             guard shouldPost(serverID: serverID, finding: finding, stamp: stamp) else { continue }
             if await post(finding) {
+                if isOfEarlierEndpoint(stamp, serverID: serverID) { return clearDelivered([finding.id]) }
                 markPosted(
                     serverID: serverID, finding: finding, decision: decision, seenOverrides: seenOverrides, stamp: stamp)
             }
             if isCancelled() { return }
         }
+        if isOfEarlierEndpoint(stamp, serverID: serverID) { return }
         for (findingID, alert) in decision.recovered {
+            // A post above can suspend for long. A finding that a rule change or a newer evaluation has settled
+            // since is no recovery of this check: nothing is cleared or announced for it (D85, D141).
+            guard isCurrent(stamp, serverID: serverID, findingID: findingID) else { continue }
             clearDelivered([findingID])
             if notifyRecoveries, alert.severity != .info, !decision.silentRecoveryIDs.contains(findingID),
                 isEnabled(serverID: serverID) {
                 await postRecovery(alert)
             }
             markRecovered(serverID: serverID, findingID: findingID, stamp: stamp)
-            if isCancelled() { return }
+            if isCancelled() || isOfEarlierEndpoint(stamp, serverID: serverID) { return }
         }
     }
 
@@ -391,6 +487,7 @@ enum BackgroundAlertStore {
     /// notifications the caller clears. Without this the next check would announce them as resolved. After a rule
     /// was added or changed the last check no longer counts as one of every rule.
     static func rulesChanged(serverID: UUID, from old: [HealthRule], to new: [HealthRule]) -> [String] {
+        changeChoices { $0.rulesChanged(serverID: serverID, from: old, to: new) }
         var outdated: Set<String> = []
         update { state in
             outdated = HealthRuleChange.outdatedFindingIDs(firing: state.knownFaults(of: serverID), from: old, to: new)
@@ -435,6 +532,7 @@ enum BackgroundAlertStore {
             var serverOverrides = state.overrides[serverID] ?? [:]
             serverOverrides[ruleID] = AlertLocalOverridePolicy.acknowledge(
                 current: serverOverrides[ruleID],
+                findingIDs: state.knownFaults(of: serverID).filter { $0.value.ruleID == ruleID }.map(\.key),
                 now: now
             )
             state.overrides[serverID] = serverOverrides

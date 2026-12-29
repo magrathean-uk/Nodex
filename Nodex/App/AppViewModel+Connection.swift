@@ -164,7 +164,18 @@ extension AppViewModel {
 
     /// The selected server has an open session, or one is being opened, also again after a failure.
     var hasSessionWork: Bool {
-        connectionState == .connected || hasCurrentConnectAttempt || reconnectTask != nil
+        connectionState == .connected || hasCurrentConnectAttempt || reconnectTask != nil || pollTask != nil
+    }
+
+    /// The last reading failed and the poll loop goes on with the same session. The state then shows the error, or
+    /// "connecting" before the first reading, although nothing is connecting.
+    var isPollingAfterAFailure: Bool {
+        pollTask != nil && connectionState != .connected && !hasCurrentConnectAttempt && reconnectTask == nil
+    }
+
+    /// Going to the background stopped that loop, and nothing has ended or replaced the session since.
+    var isPollingPaused: Bool {
+        resumesPollingOnReturn && !hasSessionWork && connectionState != .disconnected
     }
 
     private var hasCurrentConnectAttempt: Bool {
@@ -261,7 +272,9 @@ extension AppViewModel {
                 try? await Task.sleep(nanoseconds: 100_000_000)
             }
         }
-        guard shouldRefresh, selectedServerID != nil, connectionState == .connected else { return }
+        guard shouldRefresh, !Task.isCancelled, selectedServerID != nil, connectionState == .connected else { return }
+        // Another server was selected while the one the route names connected: the refresh was not meant for it.
+        guard serverID == nil || serverID == selectedServerID else { return }
         await refreshNow(scope: scope)
     }
 
@@ -298,6 +311,7 @@ extension AppViewModel {
         guard services.isEmpty, servicesSeedTask == nil else { return }
         let token = UUID()
         servicesSeedTaskToken = token
+        let request = servicesListingOrder.begin()
         servicesSeedTask = Task { [weak self] in
             guard let self else { return }
             defer {
@@ -308,7 +322,9 @@ extension AppViewModel {
             do {
                 let result = try await self.monitoringService.fetchServicesDirect(host: config)
                 await MainActor.run {
-                    guard self.mayApplyResult(for: config.id) else { return }
+                    guard self.mayApplyResult(for: config.id),
+                        self.servicesListingOrder.accepts(request, isListing: true)
+                    else { return }
                     self.services = result
                     self.hasServiceListing = true
                     self.servicesError = nil
@@ -317,7 +333,9 @@ extension AppViewModel {
                 }
             } catch {
                 await MainActor.run {
-                    guard self.mayApplyResult(for: config.id) else { return }
+                    guard self.mayApplyResult(for: config.id),
+                        self.servicesListingOrder.accepts(request, isListing: false)
+                    else { return }
                     self.servicesError = error.localizedDescription
                     self.hasServiceListing = false
                     self.lastServicesUpdated = Date()
@@ -332,9 +350,18 @@ extension AppViewModel {
             clearPublicIP()
             return
         }
+        lookUpPublicIP(for: config)
+    }
+
+    /// Asks the server for its public address, or returns the lookup that already runs: one at a time, so the outside
+    /// service is asked once and an older answer or failure never follows a newer one. A server switch, a disconnect
+    /// and the background end a lookup through `cancelAllTasks`, so the running one belongs to the server on show.
+    @discardableResult
+    func lookUpPublicIP(for config: HostConfig) -> Task<Void, Never> {
+        if let publicIPTask { return publicIPTask }
         let token = UUID()
         publicIPTaskToken = token
-        publicIPTask = Task { [weak self] in
+        let lookup = Task { [weak self] in
             guard let self else { return }
             defer {
                 if self.publicIPTaskToken == token {
@@ -351,6 +378,20 @@ extension AppViewModel {
             guard self.mayApplyResult(for: config.id) else { return }
             self.recordPublicIPResult(ip, at: Date())
         }
+        publicIPTask = lookup
+        return lookup
+    }
+
+    /// Waits until the lookup ends or the caller is cancelled. A refresh that is given up must not hold back the next
+    /// one until the lookup answers, and the lookup goes on for whoever else waits.
+    func waitForPublicIP(_ lookup: Task<Void, Never>) async {
+        let ended = AsyncStream<Void> { continuation in
+            Task {
+                await lookup.value
+                continuation.finish()
+            }
+        }
+        for await _ in ended {}
     }
 
     func cancelAllTasks() {
@@ -454,9 +495,7 @@ extension AppViewModel {
     /// commit points the server at another host, port or user, clear them on the row and, for the
     /// selected server, in memory, so the reconnect's first poll discovers them again (D32).
     func resetCapabilitiesIfTargetChanged(from previous: HostConfig, to server: HostConfig) {
-        guard previous.hostname != server.hostname || previous.port != server.port
-            || previous.username != server.username
-        else { return }
+        guard SSHServerID(previous) != SSHServerID(server) else { return }
         updateServerFields(server.id, [.capabilities(nil)])
         if server.id == selectedServerID {
             capabilities = nil

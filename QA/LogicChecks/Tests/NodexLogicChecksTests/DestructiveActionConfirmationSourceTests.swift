@@ -51,20 +51,7 @@ struct DestructiveActionConfirmationSourceTests {
 
     /// The braces-balanced body of `func name(`, or "" when missing (so every check still fails loudly).
     static func functionBody(_ code: String, _ name: String) -> String {
-        guard let start = code.range(of: "func \(name)("),
-            let open = code[start.upperBound...].firstIndex(of: "{")
-        else { return "" }
-        var depth = 0
-        var index = open
-        while index < code.endIndex {
-            if code[index] == "{" { depth += 1 }
-            if code[index] == "}" {
-                depth -= 1
-                if depth == 0 { return String(code[code.index(after: open)..<index]) }
-            }
-            index = code.index(after: index)
-        }
-        return ""
+        SourceScan.block(after: "func \(name)(", in: code)
     }
 
     private static func occurrences(_ code: String, _ needle: String) -> Int {
@@ -120,15 +107,22 @@ struct DestructiveActionConfirmationSourceTests {
         // The prompt captures the server ID with the name; confirming re-checks the ID first.
         #expect(Self.arm(tap, "case .confirm(").contains("PendingPowerAction("))
         #expect(Self.arm(tap, "case .confirm(").contains("serverID: settings.powerTargetID"))
-        let gate = confirmed.range(of: "confirmOutcome(")
-        #expect(gate != nil)
         #expect(confirmed.contains("activeServerID: settings.powerTargetID"))
         #expect(!confirmed.contains("entitled") && !confirmed.contains("paywall"))
-        #expect(Self.arm(confirmed, "case .dismiss:").contains("pendingPowerConfirmation = nil"))
-        if let gate, let read = confirmed.range(of: "getSudoPassword"), let sheet = confirmed.range(of: "showPowerActionAlert = true") {
-            #expect(gate.lowerBound < read.lowerBound)
-            #expect(gate.lowerBound < sheet.lowerBound)
+        // A dismissed prompt leaves the function there, before the action is selected, a password read or anything sent.
+        #expect(Self.matches(Self.arm(confirmed, "case .dismiss:"), #"^\s*pendingPowerConfirmation = nil\s*return\s*$"#))
+        let gate = try #require(confirmed.range(of: "confirmOutcome("))
+        let exit = try #require(confirmed.range(of: "return", range: gate.upperBound..<confirmed.endIndex))
+        for step in ["selectedPowerAction = confirmed", "getSudoPassword", "performPowerAction(", "showPowerActionAlert = true"] {
+            let first = try #require(confirmed.range(of: step), "\(step)")
+            #expect(exit.upperBound < first.lowerBound, "\(step)")
         }
+        // A saved password sends once and does nothing else. The sheet opens only without one, inside the else block,
+        // which ends the function: open after a send as well, it would let the user send a second time.
+        #expect(Self.occurrences(confirmed, "performPowerAction(") == 1)
+        #expect(Self.occurrences(confirmed, "showPowerActionAlert = true") == 1)
+        #expect(Self.matches(confirmed, #"if let saved = await settings\.getSudoPassword\(\) \{\s*performPowerAction\([^(){}]*\)\s*\} else \{[^{}]*\{[^{}]*showPowerActionAlert = true[^{}]*\}\s*\}\s*\}\s*$"#))
+        #expect(code.contains(".sheet(isPresented: $showPowerActionAlert)"))
         // An active-server change while the prompt is open dismisses it.
         #expect(Self.matches(code, #"onChange\(of: settings\.powerTargetID\)[^}]*isCurrent\(shownServerID:[^}]*pendingPowerConfirmation = nil"#))
         // Reached from the confirmed route and from the password sheet, which only opens after it.
@@ -319,6 +313,22 @@ struct DestructiveActionConfirmationSourceTests {
         #expect(Self.functionBody(vm, "performDockerAction").contains("PowerExecutionGuard.allows(expected: expectedServerID"))
     }
 
+    /// The outcome of a container password reaches the screen only through `PasswordPromptTracker`, which drops it
+    /// after a switch of the server or when the prompt was opened again.
+    @Test
+    func aLateContainerPasswordErrorPassesTheTracker() throws {
+        let code = try Self.code("Nodex/UI/Screens/Docker/DockerView.swift")
+        let sheet = Self.functionBody(code, "sudoPasswordSheet")
+        #expect(Self.matches(sheet, #"let attempt = sudoPrompt\.begin\(selection: viewModel\.serverSelections\)\s*Task \{"#))
+        #expect(Self.matches(sheet, #"let error = await viewModel\.useSudoPasswordForContainers\(password, expectedServerID: server\.id\)\s*sudoPrompt\.finish\(attempt, message: error, selection: viewModel\.serverSelections\)"#))
+        #expect(Self.matches(code, #"onChange\(of: viewModel\.selectedServerID\)[^}]*sudoPrompt\.reset\(\)"#))
+        #expect(Self.matches(code, #"sudoPrompt\.open\(\)\s*sudoPromptServer = SudoPromptServer\("#))
+        #expect(sheet.contains("onCancel: { sudoPrompt.cancel() }"))
+        #expect(Self.occurrences(code, "useSudoPasswordForContainers(") == 1)
+        let model = try Self.code("Nodex/App/AppViewModel.swift")
+        #expect(model.contains("didSet { if selectedServerID != oldValue { serverSelections += 1;"))
+    }
+
     /// Issue #26 items 25, 32, 35, read from the real view sources with comments and strings blanked.
     @Test
     func dockerDetailShowsFailuresAndLogsKeepNewestLoad() throws {
@@ -328,8 +338,11 @@ struct DestructiveActionConfirmationSourceTests {
         #expect(Self.matches(run, #"let result = await viewModel\.performDockerAction\("#))
         #expect(Self.matches(run, #"case \.failure\(let message\), \.sudoRefused\(_, let message\):\s*actionFailure = ActionFailure\("#))
         #expect(Self.matches(run, #"case \.unknown\(let message\):\s*actionFailure = ActionFailure\("#))
-        #expect(Self.matches(run, #"case \.success:\s*if action == \.remove \{ dismiss\(\) \}"#))
-        #expect(Self.occurrences(run, "dismiss()") == 1)
+        #expect(Self.matches(run, #"if case \.success = result, action == \.remove \{\s*closeDetail\(\)\s*return\s*\}"#))
+        #expect(Self.occurrences(run, "closeDetail()") == 1)
+        #expect(Self.matches(run, #"guard let lifetime, detailLifetime == lifetime else \{ return \}"#))
+        #expect(code.contains(".onDisappear(perform: endDetailLifetime)"))
+        #expect(Self.functionBody(code, "endDetailLifetime").contains("actionFollowUp?.cancel()"))
         #expect(Self.matches(code, #"\.alert\(\s*actionFailureTitle,\s*isPresented: Binding\(\s*get: \{ actionFailure != nil \}"#))
         // 32: only the newest load assigns logs and clears loading; refresh is disabled while loading.
         let load = Self.functionBody(code, "loadLogs")

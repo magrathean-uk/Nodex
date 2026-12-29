@@ -10,8 +10,8 @@ extension FleetFilter {
         switch self {
         case .all: return "All"
         case .favorites: return ValueRowPolicy.favouritesLabel
-        case .noGroup: return "No group"
-        case .group(let name): return name
+        case .noGroup: return FleetGroupID.none.title
+        case .group(let name): return FleetGroupID.named(name).title
         case .tag(let tag): return "#\(tag)"
         }
     }
@@ -29,8 +29,8 @@ extension FleetFilter {
         switch self {
         case .all: return "Fleet Snapshot"
         case .favorites: return "\(ValueRowPolicy.favouritesLabel) Snapshot"
-        case .noGroup: return "No group Snapshot"
-        case .group(let name): return "\(name) Snapshot"
+        case .noGroup: return "\(FleetGroupID.none.title) Snapshot"
+        case .group(let name): return "\(FleetGroupID.named(name).title) Snapshot"
         case .tag(let tag): return "#\(tag) Snapshot"
         }
     }
@@ -82,13 +82,20 @@ struct FleetBoardSection: View {
         let options = filterOptions
         let filter = options.contains(filterSelection) ? filterSelection : .all
         let _ = syncIndex()
-        let groupIDs = currentBoard(filter: filter, now: .now).groups.map(\.id)
+        // Read here so that a new selection or interval redraws every card at once. The clocks read the interval
+        // again, because Low Power Mode and heat change it without a redraw.
+        let polled = polledServerIDs
+        let _ = viewModel.configuredPollInterval
+        let groupIDs = index.groupIDs(filter: filter)
 
-        // A failed poll changes nothing the board reads, so a clock ages the readings. The period
-        // matches the cache bucket in FleetSummaryIndex. One clock per card keeps each a list section.
+        // A failed poll changes nothing the board reads, so a clock ages the readings. FleetSummaryIndex sums a
+        // group up again once one of them passed a freshness limit. One clock per card keeps each a list section.
         TimelineView(.periodic(from: .now, by: 15)) { context in
             summaryCard(
-                filter: filter, options: options, board: currentBoard(filter: filter, now: context.date),
+                filter: filter, options: options,
+                board: index.board(
+                    filter: filter, now: context.date, pollInterval: viewModel.configuredPollInterval,
+                    polledServerIDs: polled),
                 now: context.date)
         }
             .task(id: viewModel.servers.map(\.id)) {
@@ -102,18 +109,15 @@ struct FleetBoardSection: View {
         if groupIDs.count > 1 {
             ForEach(groupIDs, id: \.self) { id in
                 TimelineView(.periodic(from: .now, by: 15)) { context in
-                    if let group = currentBoard(filter: filter, now: context.date).groups.first(where: { $0.id == id }) {
+                    // Only this group: a whole board per card made every tick cost groups times groups.
+                    if let group = index.group(
+                        id, filter: filter, now: context.date, pollInterval: viewModel.configuredPollInterval,
+                        polledServerIDs: polled) {
                         groupCard(group, now: context.date)
                     }
                 }
             }
         }
-    }
-
-    private func currentBoard(filter: FleetFilter, now: Date) -> FleetBoard {
-        index.board(
-            filter: filter, now: now, pollInterval: viewModel.configuredPollInterval,
-            polledServerIDs: polledServerIDs)
     }
 
     /// Only the selected server is ever polled, and not while the app is disconnected from it.
@@ -187,7 +191,7 @@ struct FleetBoardSection: View {
                         .font(DS.rowSubtitleFont)
                         .foregroundStyle(DS.textSecondary)
                 }
-                ForEach(viewModel.fleetCheck.failuresFirst(summary.notConnected).prefix(5)) { server in
+                ForEach(viewModel.fleetCheck.failuresFirst(summary.notConnected, now: now).prefix(5)) { server in
                     unpolledRow(server, now: now)
                 }
                 if summary.notConnected.count > 5 {
@@ -209,8 +213,10 @@ struct FleetBoardSection: View {
 
     /// A server the app is not connected to: what its last short reading said, or why that brought nothing.
     private func unpolledRow(_ server: FleetUnpolledServer, now: Date) -> some View {
-        let failure = viewModel.fleetCheck.failure(of: server.id, lastSampleAt: server.lastSampleAt)
-        let lastRead = server.lastSampleAt.map { "last read \(fleetAge($0, now: now))" } ?? "never read"
+        let failure = viewModel.fleetCheck.failure(of: server.id, lastSampleAt: server.lastSampleAt, now: now)
+        let lastRead = server.lastSampleAt.map {
+            ClockPolicy.isAhead($0, of: now) ? "last read at an unknown time" : "last read \(fleetAge($0, now: now))"
+        } ?? "never read"
         return CardRow(
             title: server.name,
             subtitle: "\(failure?.message ?? "Not connected"), \(lastRead)",

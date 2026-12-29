@@ -35,6 +35,17 @@ struct ActionTranscriptScopeTests {
         #expect(ActionTranscriptScope.entries(all, serverID: serverA, feature: "b", limit: 1).first?.timestamp.timeIntervalSince1970 == 3)
     }
 
+    /// A server that is named like one of its services: its power actions fill no place among those of the service.
+    @Test
+    func aKindOfActionIsChosenBeforeTheLimit() {
+        let service = (1...2).map { entry(serverA, target: "nginx.service", feature: "service.restart", at: Double($0)) }
+        let power = (3...20).map { entry(serverA, target: "nginx.service", feature: "server.reboot", at: Double($0)) }
+        let shown = ActionTranscriptScope.entries(
+            service + power, serverID: serverA, target: "nginx.service", featurePrefix: "service.", limit: 12)
+        #expect(shown == Array(service.reversed()))
+        #expect(ActionTranscriptScope.entries(service + power, serverID: serverA, target: "nginx.service", limit: 12).count == 12)
+    }
+
     @Test
     func newShareAttemptRetiresOlderOne() {
         var tracker = ShareRequestTracker()

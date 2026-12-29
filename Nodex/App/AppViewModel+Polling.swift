@@ -107,6 +107,8 @@ extension AppViewModel {
         inFlightPollOnceToken = token
         let task = Task { [weak self] in
             guard let self else { return }
+            // A switch of servers before this task runs cancels it: the poll would ask the new server.
+            try Task.checkCancellation()
             try await self.pollOnce()
         }
         inFlightPollOnceTask = task
@@ -131,7 +133,6 @@ extension AppViewModel {
         let previousCPUSummary = baselineInterval == nil ? nil : self.previousCPUSummary
         let previousNetDevRaw = baselineInterval == nil ? nil : self.pollingService.previousNetDevRaw
         let lastPollInterval = baselineInterval ?? configuredPollInterval
-        self.lastPollInterval = lastPollInterval
         let monitoringService = self.monitoringService
         let res = await Task.detached(priority: .medium) {
             return await monitoringService.parseFastPoll(
@@ -147,7 +148,7 @@ extension AppViewModel {
             snapshot: res.0,
             cpuSummary: res.1,
             tempReading: res.2,
-            netDevRaw: res.4,
+            netDevRaw: res.3,
             fastStart: fastStart
         )
         guard mayApplyResult(for: config.id) else { return }
@@ -187,26 +188,13 @@ extension AppViewModel {
             // Public IP uses a slow external HTTP call — fire-and-forget so it never
             // blocks the fast-metrics loop. It lands whenever curl finishes.
             let lowPowerMode = Foundation.ProcessInfo.processInfo.isLowPowerModeEnabled
-            let publicIPAge = pollingService.lastPublicIPUpdated.map { fastStart.timeIntervalSince($0) }
             let shouldFetchPublicIP = config.publicIPEnabled
                 && isSceneActive
                 && !lowPowerMode
-                && (publicIPAge ?? .infinity) >= PublicIPPolicy.repeatInterval(after: publicIPRecord)
+                && PublicIPPolicy.isLookupDue(
+                    lastLookupAt: pollingService.lastPublicIPUpdated, record: publicIPRecord, now: fastStart)
             if shouldFetchPublicIP {
-                publicIPTask?.cancel()
-                let token = UUID()
-                publicIPTaskToken = token
-                publicIPTask = Task { [weak self] in
-                    guard let self else { return }
-                    defer {
-                        if self.publicIPTaskToken == token {
-                            self.publicIPTask = nil
-                        }
-                    }
-                    let ip = try? await self.monitoringService.fetchPublicIPDirect(host: config)
-                    guard self.mayApplyResult(for: config.id) else { return }
-                    self.recordPublicIPResult(ip, at: Date())
-                }
+                lookUpPublicIP(for: config)
             }
         }
     }
@@ -330,7 +318,7 @@ extension AppViewModel {
             interfaces: updatedInterfaces
         )
 
-        var newOverview = overviewFromSnapshot(fullSnapshot, cpuTemp: temperatures.cpu?.currentCelsius)
+        var newOverview = overviewFromSnapshot(fullSnapshot, cpuTemp: temperatures.cpu)
         // fastPollCore omits [DF], so mounts come only from the static poll every ~60s.
         // Preserve the last known volumes so the storage section never flickers empty.
         if fullSnapshot.mounts.isEmpty {
@@ -357,7 +345,11 @@ extension AppViewModel {
         if stopForHostKeyFailure(error, serverID: serverID) { return }
         // The user disconnected meanwhile: the error says nothing about a connection that is wanted.
         guard selectedServerID == serverID, !isManuallyDisconnected else { return }
-        consecutiveFailures += 1
+        // The poll loop and every refresh that joined its poll get here with the same failure.
+        if countedFailedPoll != inFlightPollOnceToken {
+            countedFailedPoll = inFlightPollOnceToken
+            consecutiveFailures += 1
+        }
         if !hasConnectedOnce {
             if connectionState != .connecting {
                 connectionState = .connecting
@@ -501,12 +493,14 @@ extension AppViewModel {
     func refreshNow(scope: RefreshScope) async -> RefreshFeedback {
         guard connectionState == .connected else { return .failed }
         let serverID = hostConfig.id
+        // Each read asks the server that is selected when it starts, so a switch or a cancellation ends the refresh.
+        func mayReadOn() -> Bool { !Task.isCancelled && hostConfig.id == serverID }
         var parts: [RefreshFeedback] = []
         switch scope {
         case .overview:
             parts.append(await refreshMetricsNow())
             // An open Overview disclosure asked for alerts; refreshing the page refreshes them too.
-            if monitorSession.requestedFeatures.contains(.alerts) {
+            if mayReadOn(), monitorSession.requestedFeatures.contains(.alerts) {
                 parts.append(await refreshAlertsNow().refreshFeedback)
             }
         case .network:
@@ -514,8 +508,7 @@ extension AppViewModel {
         case .services:
             parts.append(await refreshServices().refreshFeedback)
         case .alerts:
-            parts.append(await refreshAlertsNow().refreshFeedback)
-            parts.append(await refreshServices().refreshFeedback)
+            if mayReadOn() { parts += await refreshServicesAndAlerts() }
         case .docker:
             // No known runtime: look again first, so one installed since the last check is found. A check
             // already running answers this refresh too.
@@ -524,15 +517,26 @@ extension AppViewModel {
                 // That there is no runtime is an answer as well.
                 parts.append(capabilityDetectionError == nil ? .succeeded : .failed)
             }
-            parts.append(await refreshDockerNow().refreshFeedback)
+            if mayReadOn() { parts.append(await refreshDockerNow().refreshFeedback) }
         case .all:
             parts.append(await refreshMetricsNow())
-            parts.append(await refreshServices().refreshFeedback)
-            parts.append(await refreshAlertsNow().refreshFeedback)
+            if mayReadOn() { parts += await refreshServicesAndAlerts() }
         }
-        // Another server was selected meanwhile: what is on screen now was not refreshed.
-        guard hostConfig.id == serverID else { return .skipped }
+        // Another server was selected meanwhile, or the refresh was given up: what is on screen now was not all refreshed.
+        guard mayReadOn() else { return .skipped }
         return connectionState == .connected ? .combined(parts) : .failed
+    }
+
+    /// Reads services and alerts with one listing. The alerts are judged against the service list, so their check
+    /// reads it first, and a listing that failed or came back empty fails the check: its result covers both.
+    /// That check does not run without a connection, and in the demo it lists nothing. There the services are read
+    /// by themselves, which can also end an outage, and the alerts after them.
+    private func refreshServicesAndAlerts() async -> [RefreshFeedback] {
+        guard isDemoMode || connectionState != .connected else { return [await refreshAlertsNow().refreshFeedback] }
+        let serverID = hostConfig.id
+        let listed = await refreshServices().refreshFeedback
+        guard !Task.isCancelled, hostConfig.id == serverID else { return [listed] }
+        return [listed, await refreshAlertsNow().refreshFeedback]
     }
 
     @discardableResult
@@ -551,9 +555,9 @@ extension AppViewModel {
             guard mayApplyResult(for: config.id) else { return .skipped }
             let feedback: RefreshFeedback = lastUpdated == before ? .skipped : .succeeded
             if config.publicIPEnabled, publicIP == nil {
-                let ip = try? await monitoringService.fetchPublicIPDirect(host: config)
+                // The poll above may have just started a lookup; this waits for that one instead of asking again.
+                await waitForPublicIP(lookUpPublicIP(for: config))
                 guard mayApplyResult(for: config.id) else { return .skipped }
-                recordPublicIPResult(ip, at: Date())
             }
             return feedback
         } catch {
@@ -614,7 +618,7 @@ extension AppViewModel {
     ) async -> OnboardingPrefetch? {
         do {
             let started = Date()
-            let (snapshot, cpuSummary, tempReading, _, netDevRaw) =
+            let (snapshot, cpuSummary, tempReading, netDevRaw) =
                 try await monitoringService.fetchFastPollDirect(
                     host: config,
                     previousCPUSummary: nil,
@@ -631,7 +635,7 @@ extension AppViewModel {
                     criticalCelsius: 100.0
                 )
             }
-            let overview = overviewFromSnapshot(snapshot, cpuTemp: temps.cpu?.currentCelsius)
+            let overview = overviewFromSnapshot(snapshot, cpuTemp: temps.cpu)
             let publicIP: String?
             if config.publicIPEnabled {
                 publicIP = try? await monitoringService.fetchPublicIPDirect(host: config)

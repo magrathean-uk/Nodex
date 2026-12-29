@@ -69,4 +69,33 @@ struct IncidentTimelineContentTests {
             journalLines: journal(2), actionTranscripts: [], window: window)
         #expect(outside.entries.isEmpty && !outside.logWasUnreadable)
     }
+
+    @Test func mixedTimeZonesAndInvalidLinesDoNotAffectTheNextEntry() async {
+        let journal = """
+            2026-11-29T05:41:54+0100 first
+            not-a-date skipped
+            2026-11-29T01:11:54-03:30 second
+            2026-11-29T04:41:54Z third
+            """
+        let log = """
+            2026-11-29T05:41:54.125+01:00 first
+            not-a-date skipped
+            2026-11-29T04:41:54Z second
+            2026-11-29T01:11:54.125000000-03:30 third
+            """
+        let whole = Date(timeIntervalSince1970: 1_795_927_314)
+        let fraction = whole.addingTimeInterval(0.125)
+        #expect(ServiceJournalPage(raw: journal, limit: 3).oldest == whole)
+        await withTaskGroup(of: Void.self) { group in
+            for _ in 0..<8 {
+                group.addTask {
+                    let service = ServiceIncidentTimelinePolicy.merge(journalLines: journal, actionTranscripts: [])
+                    let container = ContainerIncidentTimelinePolicy.merge(events: [], logText: log, actionTranscripts: [])
+                    #expect(service.entries.map(\.timestamp) == [whole, whole, whole])
+                    #expect(container.entries.map(\.timestamp) == [fraction, fraction, whole])
+                    #expect(container.entries.first?.detail.hasSuffix("first") == true)
+                }
+            }
+        }
+    }
 }

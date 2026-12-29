@@ -5,11 +5,29 @@ import Testing
 
 /// Health rules as the user edits them: what may be saved, how sets are combined, and what a change leaves behind.
 struct HealthRuleEditingTests {
-    private func anyService(excluding: [String] = [], enabled: Bool = true) -> HealthRule {
-        .anyServiceFailed(id: UUID(), excluding: excluding, severity: .warning, enabled: enabled)
+    private func anyService(excluding: [String] = []) -> HealthRule {
+        .anyServiceFailed(id: UUID(), excluding: excluding, severity: .warning, enabled: true)
     }
 
     // MARK: - Packs
+
+    @Test func individualPacksKeepTheCatalogueOrderAndRuleIdentities() {
+        let catalogue = HealthRulePackPolicy.packs()
+        #expect(catalogue.map(\.id) == [.baseline, .webStack, .dockerHost, .gpuWorker])
+        for item in catalogue {
+            let pack = HealthRulePackPolicy.pack(id: item.id)
+            #expect(pack.id == item.id)
+            #expect(pack.title == item.title)
+            #expect(pack.subtitle == item.subtitle)
+            #expect(pack.rules.map(\.subject) == item.rules.map(\.subject))
+            if item.id == .baseline {
+                #expect(pack.rules == item.rules)
+            } else {
+                // Applying a new pack creates new rules. Only the baseline has fixed identities.
+                #expect(Set(pack.rules.map(\.id)).isDisjoint(with: item.rules.map(\.id)))
+            }
+        }
+    }
 
     @Test func aSecondPackKeepsTheFirstAndEveryRuleID() {
         let docker = HealthRulePackPolicy.adding(HealthRuleBulkApplyPolicy.ruleSet(for: .dockerHost), to: [])
@@ -163,6 +181,77 @@ struct HealthRuleEditingTests {
             #expect(subject.setting(true, in: on.map { $0.settingEnabled(false) }) == on)
             #expect(subject.setting(false, in: on).isEmpty)
         }
+    }
+
+    /// Whether the switch shows on must match what a check does when the service or container is down.
+    private func notifies(_ rules: [HealthRule]) -> Bool {
+        let facts = HealthFacts(failedServices: ["nginx.service"], containers: ["web": .down("exited")])
+        let findings = HealthRuleEngine.evaluate(rules: rules, facts: facts)
+        return !AlertDeliveryPolicy.decide(findings: findings, previouslyFiring: [:], overrides: [:]).notify.isEmpty
+    }
+
+    @Test func switchIsOnOnlyWhenTheRuleInForceNotifies() {
+        func named(_ severity: HealthRuleSeverity, _ enabled: Bool = true) -> HealthRule {
+            .serviceFailed(id: UUID(), serviceName: "nginx.service", severity: severity, enabled: enabled)
+        }
+        func any(_ severity: HealthRuleSeverity, excluding: [String] = []) -> HealthRule {
+            .anyServiceFailed(id: UUID(), excluding: excluding, severity: severity, enabled: true)
+        }
+        func web(_ severity: HealthRuleSeverity, _ enabled: Bool = true) -> HealthRule {
+            .containerDown(id: UUID(), name: "web", severity: severity, enabled: enabled)
+        }
+        let nginx = HealthRuleSwitch.service("nginx.service")
+        let container = HealthRuleSwitch.container("web")
+        let cases: [(HealthRuleSwitch, [HealthRule], Bool)] = [
+            (nginx, [named(.info)], false),
+            (nginx, [named(.warning)], true),
+            (nginx, [named(.critical)], true),
+            (nginx, [any(.info)], false),
+            (nginx, [any(.warning)], true),
+            // The rule of its own wins over the rule for all services, but only while it is enabled.
+            (nginx, [named(.info), any(.critical)], false),
+            (nginx, [named(.warning), any(.info)], true),
+            (nginx, [named(.info, false), any(.critical)], true),
+            (nginx, [named(.info, false), any(.critical, excluding: ["nginx.service"])], false),
+            (container, [web(.info)], false),
+            (container, [web(.info, false)], false),
+            (container, [web(.warning)], true),
+        ]
+        for (subject, rules, expected) in cases {
+            #expect(notifies(rules) == expected, "\(rules)")
+            #expect(subject.isOn(in: rules) == expected, "\(rules)")
+
+            let on = subject.setting(true, in: rules)
+            #expect(subject.isOn(in: on) && notifies(on), "\(rules)")
+            // Turning it on is no reason to change a rule that notified already.
+            if expected { #expect(on == rules) }
+            let off = subject.setting(false, in: on)
+            #expect(!subject.isOn(in: off) && !notifies(off), "\(rules)")
+        }
+    }
+
+    @Test func turningTheSwitchOnRaisesOnlyTheRuleOfThatService() {
+        let nginx = HealthRuleSwitch.service("nginx.service")
+        let id = UUID()
+        let all = HealthRule.anyServiceFailed(id: UUID(), excluding: [], severity: .info, enabled: true)
+
+        let raised = nginx.setting(
+            true, in: [all, .serviceFailed(id: id, serviceName: "nginx.service", severity: .info, enabled: true)])
+        #expect(raised == [
+            all, .serviceFailed(id: id, serviceName: "nginx.service", severity: .critical, enabled: true),
+        ])
+
+        #expect(notifies(raised))
+
+        // The other services stay informational.
+        let added = nginx.setting(true, in: [all])
+        #expect(added.first == all)
+        #expect(added.map(\.subject) == ["anyService", "service|nginx.service"])
+        #expect(notifies(added))
+        #expect(!HealthRuleSwitch.service("postgresql.service").isOn(in: added))
+
+        // Off again, the rule for all services still reports this one, without a notification.
+        #expect(nginx.setting(false, in: added) == [all])
     }
 
     // MARK: - Editor

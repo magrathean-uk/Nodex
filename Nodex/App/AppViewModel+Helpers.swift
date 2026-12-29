@@ -29,11 +29,18 @@ extension AppViewModel {
         screensAreInFront()
         reconcileBackgroundAlertsWhenConnected()
 
+        let resumesPolling = isPollingPaused
+        resumesPollingOnReturn = false
         guard !isManuallyDisconnected, !servers.isEmpty else { return }
 
-        if connectionState == .connected {
+        // Back before the session ended: polling that went on after a failed reading goes on, also without
+        // Auto-connect. Anything that connected, ended or held the server meanwhile decides instead. Every window
+        // reports its return, and the error can still stand when the second one does.
+        if connectionState == .connected || (resumesPolling && !sshClient.isHeld(hostConfig.id))
+            || (isPollingAfterAFailure && resumedPollLoop == pollTaskToken) {
             if pollTask == nil {
                 startPolling()
+                if resumesPolling { resumedPollLoop = pollTaskToken }
             } else {
                 resumeRequestedFeaturePolls()
             }
@@ -56,6 +63,7 @@ extension AppViewModel {
     /// cadence and skip the fetches that fall due, and none starts, until the scene is active again (#16).
     /// This and sceneDidEnterBackground() are for the whole app: NodexApp calls them once no window is active.
     func sceneDidBecomeInactive() {
+        resumedPollLoop = nil
         featurePollCoordinator.isPaused = true
     }
 
@@ -63,20 +71,20 @@ extension AppViewModel {
         isSceneActive = false
         cancelFleetCheck()
         scheduleBackgroundHealthCheck()
-        guard !isManuallyDisconnected, hasSessionWork else { return }
+        resumedPollLoop = nil
+        // App Lock may have covered the last return: the polling is then still paused, and the session still open.
+        guard !isManuallyDisconnected, hasSessionWork || isPollingPaused else { return }
 
         // An attempt goes on for the time an open session gets, because the user may be approving the sign-in in
         // another app. What it opens ends with the grace time like any other session.
-        if connectionState == .connected { cancelAllTasks() }
+        let wasPollingAfterAFailure = isPollingAfterAFailure || isPollingPaused
+        if connectionState == .connected || wasPollingAfterAFailure { cancelAllTasks() }
+        resumesPollingOnReturn = wasPollingAfterAFailure
 
         backgroundDisconnectTask?.cancel()
         BackgroundSessionKeeper.shared.begin { [weak self] in
-            guard let self else { return }
-            Task { @MainActor in
-                if !self.isSceneActive {
-                    self.disconnect(markManual: false, preservePrefetch: true)
-                }
-            }
+            guard let self, !self.isSceneActive else { return }
+            self.disconnect(markManual: false, preservePrefetch: true)
         }
 
         backgroundDisconnectTask = Task { [weak self] in
@@ -139,9 +147,6 @@ extension AppViewModel {
             serverId: serverID, cpu: readings.cpu, memory: readings.memory, disk: readings.disk,
             diskObservedAt: readings.diskObservedAt, timestamp: now)
         guard !isDemoMode else { return }
-        let hasNetwork = !fullSnapshot.interfaces.isEmpty
-        let totalRx = fullSnapshot.interfaces.reduce(Int64(0)) { SaturatingArithmetic.add($0, $1.rxTotalBytes) }
-        let totalTx = fullSnapshot.interfaces.reduce(Int64(0)) { SaturatingArithmetic.add($0, $1.txTotalBytes) }
 
         // The change test compares like with like: a field this poll did not measure keeps its earlier
         // value instead of counting as a drop to zero.
@@ -149,9 +154,7 @@ extension AppViewModel {
         let currentSnapshot = MetricPersistenceSnapshot(
             cpuUsage: readings.cpu ?? previous?.cpuUsage ?? 0,
             memoryUsage: readings.memory ?? previous?.memoryUsage ?? 0,
-            diskUsage: readings.disk ?? previous?.diskUsage ?? 0,
-            networkRxBytes: totalRx,
-            networkTxBytes: totalTx
+            diskUsage: readings.disk ?? previous?.diskUsage ?? 0
         )
         guard MetricPersistencePolicy.shouldPersist(
             now: now,
@@ -160,6 +163,10 @@ extension AppViewModel {
             previous: previous
         ) else { return }
 
+        // Only a stored row needs the totals, and most polls store none.
+        let hasNetwork = !fullSnapshot.interfaces.isEmpty
+        let totalRx = fullSnapshot.interfaces.reduce(Int64(0)) { SaturatingArithmetic.add($0, $1.rxTotalBytes) }
+        let totalTx = fullSnapshot.interfaces.reduce(Int64(0)) { SaturatingArithmetic.add($0, $1.txTotalBytes) }
         metricsStore.addRecord(
             serverId: serverID,
             cpu: readings.cpu,
@@ -192,17 +199,11 @@ extension AppViewModel {
         )
     }
 
-    func serviceState(for name: String) -> ServiceState {
-        if let match = services.first(where: { $0.name == name }) {
-            return match.state
-        }
-        return .other("inactive")
-    }
-
     func resetLiveData() {
         overview = AppViewModel.makeEmptyOverview()
         network = []
         services = []
+        servicesListingOrder.forgetRequests()
         hasServiceListing = false
         alerts = []
         alertsCheck = AlertsCheckStatus()
@@ -271,8 +272,10 @@ extension AppViewModel {
         )
     }
 
+    /// `cpuTemp` is the reading to show, with the time it was read. The one of another server, still held here
+    /// while a new server is set up, is never used in its place.
     func overviewFromSnapshot(
-        _ snapshot: SystemSnapshot, cpuTemp: Double?
+        _ snapshot: SystemSnapshot, cpuTemp: TemperatureReading?
     ) -> OverviewMetrics {
         OverviewMetrics(
             timestamp: Date(),
@@ -280,7 +283,7 @@ extension AppViewModel {
             cpuCores: snapshot.cpu.perCore.map {
                 CpuCoreLoad(id: $0.id, usagePercent: $0.totalUsage)
             },
-            cpuTemperature: temperatures.cpu,
+            cpuTemperature: cpuTemp,
             load1: snapshot.cpu.load1,
             load5: snapshot.cpu.load5,
             load15: snapshot.cpu.load15,

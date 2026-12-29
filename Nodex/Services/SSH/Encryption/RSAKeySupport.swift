@@ -44,6 +44,11 @@ public struct RSAKeyMaterial: Sendable, Hashable {
     }
 }
 
+/// The server's RSA host key is shorter or longer than the app can check.
+struct UnsupportedHostKeySize: Error {
+    let bytes: Int
+}
+
 public enum RSAKeySupport {
     /// 256 bytes, so also a "2048-bit" key that lacks a few bits. Shorter keys are no longer safe.
     static let minimumModulusBytes = (RSAPKCS1.supportedModulusBits.lowerBound + 7) / 8
