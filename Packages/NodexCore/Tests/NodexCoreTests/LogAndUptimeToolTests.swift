@@ -92,6 +92,35 @@ struct LogAndUptimeToolTests {
         #expect(throws: CommandSafetyError.self) { try saved("nginx; reboot") }
     }
 
+    /// systemd tells units apart by case, so a search of one must not take the place of another's (issue #278).
+    @Test func unitsThatDifferInCaseKeepTheirOwnSavedSearch() throws {
+        func search(_ service: String, name: String? = nil, minutes: Int = 60, for text: String = "error") throws -> SavedLogSearch {
+            try SavedLogSearchPolicy.makeJournal(
+                name: name, minutesBack: minutes, severity: .critical, service: service, search: text)
+        }
+        func upsert(_ new: SavedLogSearch, into existing: [SavedLogSearch], maxCount: Int = 12) throws -> [SavedLogSearch] {
+            // Saved and loaded again, as the app keeps them.
+            let merged = SavedLogSearchPolicy.upsert(new, into: existing, maxCount: maxCount)
+            return try JSONDecoder().decode([SavedLogSearch].self, from: JSONEncoder().encode(merged))
+        }
+        let other = try search("cron")
+        let upper = try search("app@Blue.service")
+        let lower = try search("app@blue")
+        let saved = try upsert(lower, into: upsert(upper, into: [other]))
+        #expect(saved.map(\.service) == ["app@blue.service", "app@Blue.service", "cron.service"])
+        #expect(saved.map(\.id) == [lower.id, upper.id, other.id])
+
+        // The same unit again, with another window and the text in capitals: one entry, with its ID, comes first.
+        let updated = try upsert(search(" app@Blue ", name: "Blue", minutes: 30, for: "ERROR"), into: saved)
+        #expect(updated.map(\.id) == [upper.id, lower.id, other.id])
+        #expect(updated.first?.name == "Blue")
+        #expect(updated.first?.minutesBack == 30)
+        #expect(updated[1] == lower)
+
+        #expect(try upsert(search("app@BLUE"), into: updated, maxCount: 3).map(\.service)
+            == ["app@BLUE.service", "app@Blue.service", "app@blue.service"])
+    }
+
     // MARK: - Uptime checks
 
     @Test func uptimeChecksStartWithTheSavedSSHPortAndNoOutsideHost() {
