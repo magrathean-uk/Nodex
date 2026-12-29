@@ -21,7 +21,6 @@ struct SnippetModeRuntimeTests {
             var tmuxEnabled = true
             var tmuxSessionName: String? = "work"
         }
-        enum ConnectionState: Equatable, Sendable { case disconnected, connected }
         enum QuickActionResult: Sendable {
             case success(String)
             case failure(String)
@@ -160,8 +159,10 @@ struct SnippetModeRuntimeTests {
             "func setTmuxWorkspaceEnabled(", "var snippetTargetName: String {", "var snippetTargetID: UUID {",
             "var selectedServerID: UUID? {",
         ].map { try ConnectionLifecycleRuntimeTests.declaration($0, in: settingsState) }.joined(separator: "\n\n")
+        let connectionState = try ConnectionLifecycleRuntimeTests.declaration(
+            "enum ConnectionState: Equatable, Sendable {", in: "Nodex/Models/Models.swift")
         let members = ([send, sendNow, interrupt, kill, session] + rest + toggle).joined(separator: "\n\n")
-        let types = [prelude, unknown, policy].joined(separator: "\n")
+        let types = [prelude, connectionState, unknown, policy].joined(separator: "\n")
         let program =
             types + SourceHarness.waitUntil + "\n\nextension AppViewModel {\n" + members + "\n}\n\nextension SettingsState {\n"
             + snippet + "\n\n" + passThroughs + "\n}\n" + scenarios
