@@ -107,13 +107,6 @@ public enum LogExplorerPolicy {
 }
 
 public enum DockerLogExplorerPolicy {
-    private static func dockerDateString(_ date: Date) -> String {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime]
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        return formatter.string(from: date)
-    }
-
     /// With a search text the whole window is searched and `lines` limits the matches, not the lines searched.
     public static func command(
         runtime: ContainerRuntimeBinary,
@@ -131,9 +124,9 @@ public enum DockerLogExplorerPolicy {
         let target = try ShellArgument.quote(ref.rawValue)
         var window = "--timestamps"
         if let effectiveEnd {
-            let start = effectiveEnd.addingTimeInterval(-Double(since * 60))
-            window += " --since \(try ShellArgument.quote(dockerDateString(start), field: "Docker log date"))"
-            window += " --until \(try ShellArgument.quote(dockerDateString(effectiveEnd), field: "Docker log date"))"
+            let dates = HardenedCommandBuilder.dockerWindowDates(endingAt: effectiveEnd, minutes: since)
+            window += " --since \(try ShellArgument.quote(dates.start, field: "Docker log date"))"
+            window += " --until \(try ShellArgument.quote(dates.end, field: "Docker log date"))"
         } else {
             window += " --since \(since)m"
         }

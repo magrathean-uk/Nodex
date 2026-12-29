@@ -30,6 +30,19 @@ struct LogAndUptimeToolTests {
         #expect(try run(command, stubs: ["journalctl": "exit 1"]).status != 0)
     }
 
+    @Test func containerWindowsKeepTheirOwnEndWhenTheAnchorIsInTheFuture() throws {
+        let now = Date(timeIntervalSince1970: 1_700_000_000.25)
+        let anchor = now.addingTimeInterval(60)
+        let logs = try DockerLogExplorerPolicy.command(
+            runtime: .podman, container: "api", lines: 10, sinceMinutes: 0, windowEnd: anchor, now: now)
+        let events = try HardenedCommandBuilder.dockerEvents(
+            binary: .podman, container: "api", sinceMinutes: 0, windowEnd: anchor)
+
+        // Logs stop at now. Events use the supplied end. Both apply the one-minute minimum.
+        #expect(logs.contains("--since '2023-11-14T22:12:20Z' --until '2023-11-14T22:13:20Z'"))
+        #expect(events.contains("--since '2023-11-14T22:13:20Z' --until '2023-11-14T22:14:20Z'"))
+    }
+
     @Test func containerSearchShowsWhyTheLogCouldNotBeRead() throws {
         let command = try DockerLogExplorerPolicy.command(
             runtime: .docker, container: "web", lines: 100, sinceMinutes: 60, search: "panic")
