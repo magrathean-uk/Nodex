@@ -532,19 +532,13 @@ final class MetricsStore {
         pendingRecords = kept
     }
     
-    private func rewriteFallbackStore(excludingServerID serverId: UUID?) {
+    private func rewriteFallbackStore(excludingServerID serverId: UUID) {
         guard let data = UserDefaults.standard.data(forKey: storageKey),
               let decoded = try? JSONDecoder().decode([MetricRecord].self, from: data) else {
-            if serverId == nil {
-                UserDefaults.standard.removeObject(forKey: storageKey)
-            }
             return
         }
 
-        let filtered = decoded.filter { record in
-            guard let serverId else { return false }
-            return record.serverId != serverId
-        }
+        let filtered = decoded.filter { $0.serverId != serverId }
 
         if filtered.isEmpty {
             UserDefaults.standard.removeObject(forKey: storageKey)
