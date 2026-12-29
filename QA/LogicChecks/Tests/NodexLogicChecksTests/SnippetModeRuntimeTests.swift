@@ -123,6 +123,7 @@ struct SnippetModeRuntimeTests {
             }
             var isDemoMode = false
             var connectionState: ConnectionState = .connected
+            var pendingDisconnectTeardownToken = UUID()
             var tmuxSendTail: Task<Void, Never>?
             var tmuxInsertedServerIDs: Set<UUID> = []
             func triggerHaptic(_ event: HapticEvent) {}
