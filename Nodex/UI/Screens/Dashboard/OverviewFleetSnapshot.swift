@@ -84,8 +84,8 @@ struct FleetBoardSection: View {
         let _ = syncIndex()
         let groupIDs = currentBoard(filter: filter, now: .now).groups.map(\.id)
 
-        // A failed poll changes nothing the board reads, so a clock ages the readings. The period
-        // matches the cache bucket in FleetSummaryIndex. One clock per card keeps each a list section.
+        // A failed poll changes nothing the board reads, so a clock ages the readings. FleetSummaryIndex sums a
+        // group up again once one of them passed a freshness limit. One clock per card keeps each a list section.
         TimelineView(.periodic(from: .now, by: 15)) { context in
             summaryCard(
                 filter: filter, options: options, board: currentBoard(filter: filter, now: context.date),

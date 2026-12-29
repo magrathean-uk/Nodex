@@ -106,4 +106,48 @@ final class MonitoringContextPolicyTests: XCTestCase {
         XCTAssertEqual(RefreshFeedback.combined([.skipped]), .skipped)
         XCTAssertEqual(RefreshFeedback.combined([]), .skipped)
     }
+
+    // MARK: The clock of the title line (issue #276)
+
+    /// The texts that the title line shows while no reading arrives: it is redrawn only when the policy says so.
+    private func titles(expectedInterval: TimeInterval, until end: TimeInterval) -> [(age: TimeInterval, text: String)] {
+        var age: TimeInterval = 0
+        var shown: [(TimeInterval, String)] = []
+        while age <= end, shown.count < 10_000 {
+            shown.append((age, MonitoringContextPolicy.statusText(
+                kind: .connected, lastUpdatedAge: age, expectedInterval: expectedInterval, retryRemaining: nil).title))
+            guard let wait = MonitoringContextPolicy.secondsUntilAgeLabelChange(
+                lastUpdatedAge: age, expectedInterval: expectedInterval) else { break }
+            age += wait
+        }
+        return shown
+    }
+
+    func testTheLabelStopsSayingLiveWhenTheReadingDoes() {
+        for interval in [2.0, 10, 60, 120] {
+            let limits = PollingLifecyclePolicy.freshnessLimits(expectedInterval: interval)
+            let shown = titles(expectedInterval: interval, until: limits.delayed + 60)
+            for (limit, title) in [(limits.live, "Delayed"), (limits.delayed, "Stale")] {
+                let atLimit = shown.last { $0.age <= limit }
+                let after = shown.last { $0.age <= limit + 0.1 }
+                XCTAssertNotEqual(atLimit?.text, title, "\(interval)")
+                XCTAssertEqual(after?.text, title, "\(interval)")
+            }
+        }
+        // A poll each minute: at 91 seconds the line is drawn again, long before the age says "2m ago".
+        XCTAssertEqual(titles(expectedInterval: 60, until: 91).last?.text, "Delayed")
+    }
+
+    func testTheClockStillFollowsTheAgeAndNeverSpins() throws {
+        func wait(_ age: TimeInterval) throws -> TimeInterval {
+            try XCTUnwrap(MonitoringContextPolicy.secondsUntilAgeLabelChange(lastUpdatedAge: age, expectedInterval: 60))
+        }
+        XCTAssertEqual(try wait(10.25), 0.8, accuracy: 0.001)
+        XCTAssertEqual(try wait(65), 25.05, accuracy: 0.001)
+        XCTAssertEqual(try wait(90), 0.05, accuracy: 0.001)
+        XCTAssertEqual(try wait(90.05), 30, accuracy: 0.001)
+        XCTAssertEqual(try wait(200), 40.05, accuracy: 0.001)
+        XCTAssertNil(MonitoringContextPolicy.secondsUntilAgeLabelChange(lastUpdatedAge: nil, expectedInterval: 60))
+        XCTAssertLessThan(titles(expectedInterval: 60, until: 600).count, 80)
+    }
 }
