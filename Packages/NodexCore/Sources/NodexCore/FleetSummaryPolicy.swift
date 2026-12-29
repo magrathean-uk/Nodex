@@ -414,10 +414,10 @@ public final class FleetSummaryIndex {
             case (.named(let a), .named(let b)): return a.localizedCaseInsensitiveCompare(b) == .orderedAscending
             }
         }
-        memberOrder = Dictionary(new.enumerated().map { ($0.element.id, $0.offset) }) { first, _ in first }
         let known = Set(new.map(\.id))
         readings = readings.filter { known.contains($0.key) }
         cache.removeAll()
+        memberOrder = Dictionary(new.enumerated().map { ($0.element.id, $0.offset) }) { first, _ in first }
     }
 
     /// Sets or clears one server's readings. Unchanged readings invalidate nothing.
