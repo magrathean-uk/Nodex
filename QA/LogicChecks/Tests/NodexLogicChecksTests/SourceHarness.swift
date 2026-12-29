@@ -141,21 +141,46 @@ struct SourceHarness {
         }
     }
 
-    private static func runCompiler(_ arguments: [String], compiler name: String = "swiftc") throws -> (Int32, String) {
+    /// Many of these run at once, so the limit is far above what one of them needs.
+    static func runCompiler(
+        _ arguments: [String], compiler name: String = "swiftc", within limit: TimeInterval = 600
+    ) throws -> (Int32, String) {
         let compiler = compilerInvocation(name)
         let compile = Process()
         compile.executableURL = compiler.url
         compile.arguments = compiler.prefixArguments + arguments
-        // Many of these run at once, so the limit is far above what one of them needs.
-        let (status, output, timedOut) = try finish(compile, within: 600)
-        if timedOut { throw SourceHarnessError.compileFailed("\(name) was stopped after 600 seconds\n\(output)") }
+        let (status, output, timedOut) = try finish(compile, within: limit)
+        if timedOut {
+            throw SourceHarnessError.compileFailed("\(name) was stopped after \(Int(limit)) seconds\n\(output)")
+        }
         return (status, output)
     }
 
-    /// Runs `process` to its end and returns what it wrote, standard output first. The output goes to files, because
-    /// a process waits for good on a full pipe that nobody reads. One that still runs after `limit` seconds is
-    /// killed: `.timeLimit` only cancels the test's task, which does not end a blocking wait.
+    /// Runs `process` to its end and returns what it wrote, standard output first.
     static func finish(_ process: Process, within limit: TimeInterval) throws -> (status: Int32, output: String, timedOut: Bool) {
+        let result = try capture(process, within: limit)
+        return (result.status, result.output + result.errors, result.timedOut)
+    }
+
+    /// Runs `process` to its end with its two outputs apart, and fails when it takes longer than `limit` seconds.
+    /// `afterStart` runs while the process does, for one that waits for input.
+    static func outputs(
+        of process: Process, within limit: TimeInterval = 60, afterStart: () -> Void = {}
+    ) throws -> (status: Int32, output: String, errors: String) {
+        let result = try capture(process, within: limit, afterStart: afterStart)
+        if result.timedOut {
+            throw SourceHarnessError.runFailed(
+                "stopped after \(Int(limit)) seconds without an end\n\(result.output)\(result.errors)")
+        }
+        return (result.status, result.output, result.errors)
+    }
+
+    /// The output goes to files, because a process waits for good on a full pipe that nobody reads. One that still
+    /// runs after `limit` seconds is killed: `.timeLimit` only cancels the test's task, which does not end a blocking
+    /// wait.
+    private static func capture(
+        _ process: Process, within limit: TimeInterval, afterStart: () -> Void = {}
+    ) throws -> (status: Int32, output: String, errors: String, timedOut: Bool) {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("nodex-source-harness-output-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -170,13 +195,47 @@ struct SourceHarness {
         let ended = DispatchSemaphore(value: 0)
         process.terminationHandler = { _ in ended.signal() }
         try process.run()
+        afterStart()
         let timedOut = ended.wait(timeout: .now() + limit) == .timedOut
+        // One that got away from `endTree` could keep Foundation waiting on Linux, so this has an end as well.
         if timedOut {
-            kill(process.processIdentifier, SIGKILL)
-            ended.wait()
+            endTree(of: process.processIdentifier)
+            _ = ended.wait(timeout: .now() + 10)
         }
-        let output = try files.map { String(decoding: try Data(contentsOf: $0), as: UTF8.self) }.joined()
-        return (process.terminationStatus, output, timedOut)
+        let texts = try files.map { String(decoding: try Data(contentsOf: $0), as: UTF8.self) }
+        return (process.isRunning ? SIGKILL : process.terminationStatus, texts[0], texts[1], timedOut)
+    }
+
+    /// Kills a process and all that it started, such as the frontends of a compiler, which may be in process groups of
+    /// their own. Each one is stopped before its children are looked up, so that it cannot start another meanwhile.
+    private static func endTree(of root: pid_t) {
+        var found: Set<pid_t> = []
+        var new: Set<pid_t> = [root]
+        while !new.isEmpty {
+            for id in new { kill(id, SIGSTOP) }
+            found.formUnion(new)
+            let children = (try? runningProcesses())?.filter { found.contains($0.parent) }.map(\.id) ?? []
+            new = Set(children).subtracting(found)
+        }
+        // The group also holds those whose own parent has ended.
+        if getpgid(root) == root { kill(-root, SIGKILL) }
+        for id in found { kill(id, SIGKILL) }
+    }
+
+    static func runningProcesses() throws -> [(id: pid_t, parent: pid_t, command: String)] {
+        let ps = Process()
+        ps.executableURL = URL(fileURLWithPath: "/bin/ps")
+        ps.arguments = ["-A", "-ww", "-o", "pid=,ppid=,args="]
+        let pipe = Pipe()
+        ps.standardOutput = pipe
+        try ps.run()
+        let text = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        ps.waitUntilExit()
+        return text.split(separator: "\n").compactMap { line in
+            let fields = line.split(separator: " ", maxSplits: 2)
+            guard fields.count == 3, let id = pid_t(fields[0]), let parent = pid_t(fields[1]) else { return nil }
+            return (id, parent, String(fields[2]))
+        }
     }
 
     /// Compiles `program` with the app's own `sourceFiles`, runs it and returns its output. A program that waits for

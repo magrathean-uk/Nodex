@@ -122,17 +122,26 @@ struct AuthTimeoutPauseTests {
 
     /// D75: a window timer that is already due when a host-key check starts. The loop is busy until both the
     /// pause update and the due timer are dequeued in one batch, where cancelling the timer no longer stops it;
-    /// the stale callback must not end the wait.
+    /// the stale callback must not end the wait. The loop is this test's own: other suites use `group`, which
+    /// answers while this one is held.
     @Test
     func dueTimerDequeuedWithThePauseDoesNotTimeOut() async throws {
+        let ownGroup = MultiThreadedEventLoopGroup(numberOfThreads: 1)
+        defer { ownGroup.shutdownGracefully { _ in } }
         let pause = SSHTimeoutPause()
-        let promise = Self.group.next().makePromise(of: Void.self)
+        let promise = ownGroup.next().makePromise(of: Void.self)
         async let outcome = Self.wait(promise.futureResult, pause: pause)
         try await Task.sleep(for: .milliseconds(50))  // the window timer is armed
-        promise.futureResult.eventLoop.execute { Thread.sleep(forTimeInterval: 0.5) }
+        let release = DispatchSemaphore(value: 0)
+        let held = promise.futureResult.eventLoop.submit { release.wait(timeout: .now() + 10) }
         try await Task.sleep(for: .milliseconds(100))
         let check = try #require(pause.begin())  // queued behind the busy loop; the timer falls due meanwhile
-        try await Task.sleep(for: .milliseconds(700))
+        try await Self.group.next().submit {}.get()
+        try await Task.sleep(for: .milliseconds(400))
+        release.signal()
+        // Released, not run into its limit: the shared loop answered while this one was held.
+        #expect(try await held.get() == .success)
+        try await Task.sleep(for: .milliseconds(300))
         promise.succeed(())
         #expect(await outcome == .succeeded)
         pause.end(check)
