@@ -38,12 +38,9 @@ struct ServerPersistenceOrderTests {
             let schema = Schema([
                 ServerConfigRecord.self, MetricRecordData.self, KnownHostKeyRecord.self, KnownHostTrustEventRecord.self,
             ])
-            let temp = FileManager.default.temporaryDirectory.appendingPathComponent("nodex-order-\\(UUID().uuidString)")
-            try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
-            defer { try? FileManager.default.removeItem(at: temp) }
             func open(_ name: String, allowsSave: Bool = true) throws -> ModelContainer {
                 try ModelContainer(for: schema, configurations: [ModelConfiguration(
-                    name, schema: schema, url: temp.appendingPathComponent(name + ".store"),
+                    name, schema: schema, url: harnessDirectory.appendingPathComponent(name + ".store"),
                     allowsSave: allowsSave, cloudKitDatabase: .none
                 )])
             }

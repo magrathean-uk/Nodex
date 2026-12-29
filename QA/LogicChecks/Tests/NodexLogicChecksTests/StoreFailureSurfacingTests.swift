@@ -5,13 +5,7 @@ import Testing
 
 /// Issue #26 items 15, 16, 34 and the 7-day half of 31 (lane I8, D52, D54, D66).
 struct StoreFailureSurfacingTests {
-    private static let modelSources = [
-        "Nodex/Models/Models.swift",
-        "Nodex/Models/Data/PersistentModels.swift",
-        "Nodex/Models/Data/MetricRecordData.swift",
-        "Nodex/Models/Stores/MetricsStore.swift",
-        "Nodex/Core/Utils/Logging.swift",
-    ]
+    private static let modelSources = StoreIsolationTests.modelSources
 
     private static func stripped(_ path: String) throws -> String {
         SourceScan.stripCommentsAndStrings(

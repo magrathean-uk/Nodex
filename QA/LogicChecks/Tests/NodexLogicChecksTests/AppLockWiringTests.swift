@@ -9,8 +9,8 @@ struct AppLockWiringTests {
 
     private func body(of function: String, in code: String) throws -> String {
         let start = try #require(code.range(of: "func \(function)("))
-        let end = try #require(code.range(of: "\n    }\n", range: start.upperBound..<code.endIndex))
-        return String(code[start.lowerBound..<end.upperBound])
+        let braces = try #require(SourceScan.braces(in: code.unicodeScalars, from: start.upperBound))
+        return String(code[start.lowerBound...braces.upperBound])
     }
 
     @Test func aQueuedRouteStaysQueuedUnderTheCover() throws {

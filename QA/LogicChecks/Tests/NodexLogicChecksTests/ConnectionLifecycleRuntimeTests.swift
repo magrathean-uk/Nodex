@@ -12,44 +12,7 @@ import Testing
 struct ConnectionLifecycleRuntimeTests {
     /// The source of one declaration, from start through its matching closing brace.
     static func declaration(_ start: String, in path: String) throws -> String {
-        try declaration(start, in: path, text: SourceHarness.text(path))
-    }
-
-    /// The same from `text`, which the caller has already read from `path`.
-    static func declaration(_ start: String, in path: String, text: String) throws -> String {
-        guard let range = text.range(of: start) else {
-            throw SourceHarnessError.compileFailed("missing \(start) in \(path)")
-        }
-        let chars = Array(text[range.lowerBound...])
-        var depth = 0
-        var index = 0
-        var inString = false
-        var inLineComment = false
-        var inBlockComment = false
-        while index < chars.count {
-            let char = chars[index]
-            let next: Character? = index + 1 < chars.count ? chars[index + 1] : nil
-            if inLineComment {
-                if char == "\n" { inLineComment = false }
-            } else if inBlockComment {
-                if char == "*" && next == "/" { inBlockComment = false; index += 1 }
-            } else if inString {
-                if char == "\\" { index += 1 } else if char == "\"" { inString = false }
-            } else if char == "/" && next == "/" {
-                inLineComment = true
-            } else if char == "/" && next == "*" {
-                inBlockComment = true
-            } else if char == "\"" {
-                inString = true
-            } else if char == "{" {
-                depth += 1
-            } else if char == "}" {
-                depth -= 1
-                if depth == 0 { return String(chars[0...index]) }
-            }
-            index += 1
-        }
-        throw SourceHarnessError.compileFailed("unbalanced \(start) in \(path)")
+        try SourceHarness.declaration(start, in: path)
     }
 
     static let members: [(String, String)] = [

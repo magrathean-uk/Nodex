@@ -15,6 +15,31 @@ enum SourceHarnessError: Error, CustomStringConvertible {
     }
 }
 
+/// Works out a value once per test process and keeps it, or the error. Tests run at the same time, so one that asks
+/// for a key that another is working on waits for it.
+final class OncePerKey<Value: Sendable>: @unchecked Sendable {
+    private final class Slot {
+        let lock = NSLock()
+        var result: Result<Value, any Error>?
+    }
+
+    private let lock = NSLock()
+    private var slots: [String: Slot] = [:]
+
+    func value(for key: String, make: () throws -> Value) throws -> Value {
+        let slot = lock.withLock {
+            let slot = slots[key] ?? Slot()
+            slots[key] = slot
+            return slot
+        }
+        return try slot.lock.withLock {
+            let result = slot.result ?? Result { try make() }
+            slot.result = result
+            return try result.get()
+        }
+    }
+}
+
 struct SourceHarness {
     /// For a program that waits for something the code under test does: ends the program and names the wait when it
     /// takes too long. Add it to the program's text.
@@ -68,8 +93,35 @@ struct SourceHarness {
         "Nodex/UI/Common/AlertsView.swift": ["Nodex/UI/Common/ServiceJournalView.swift"],
     ]
 
-    /// The text of a file and of its parts, or of every Swift file directly in a folder.
+    /// Sources read and scanned so far. The app's files do not change while the tests run.
+    private static let sources = OncePerKey<SourceScan.Source>()
+
+    private static func source(_ path: String) throws -> SourceScan.Source {
+        try sources.value(for: path) { SourceScan.Source(try read(path)) }
+    }
+
+    /// The text of a file and of its parts, or of every Swift file directly in a folder. Read once per test process.
     static func text(_ path: String) throws -> String {
+        try source(path).text
+    }
+
+    /// The first declaration in `path` that starts with `start`, through its closing brace.
+    static func declaration(_ start: String, in path: String) throws -> String {
+        try declarations(start, in: path, limit: 1)[0]
+    }
+
+    /// Every declaration in `path` that starts with `start`, such as the overloads of a function, each through its
+    /// closing brace. There is at least one, else this throws.
+    static func declarations(_ start: String, in path: String, limit: Int = .max) throws -> [String] {
+        let found = try source(path).declarations(start, limit: limit).map { text in
+            guard let text else { throw SourceHarnessError.compileFailed("unbalanced \(start) in \(path)") }
+            return text
+        }
+        if found.isEmpty { throw SourceHarnessError.compileFailed("missing \(start) in \(path)") }
+        return found
+    }
+
+    private static func read(_ path: String) throws -> String {
         try ([path] + (splitFiles[path] ?? [])).map { part in
             let url = repoFile(part)
             var isFolder: ObjCBool = false
@@ -240,18 +292,26 @@ struct SourceHarness {
 
     /// Compiles `program` with the app's own `sourceFiles`, runs it and returns its output. A program that waits for
     /// something that never happens is killed after `limit` seconds, and the failure shows what it printed until then.
+    /// `harnessDirectory` in the program is an empty folder for the files it makes. It goes with everything else that
+    /// this makes in `parent`, however the program ends, so a program needs no cleanup of its own.
     static func run(
         sourceFiles: [String], program: String, linkNodexCore: Bool = false, bridgingHeader: String? = nil,
-        limit: TimeInterval = 120
+        limit: TimeInterval = 120, in parent: URL = FileManager.default.temporaryDirectory
     ) throws -> String {
-        let tempDirectory = FileManager.default.temporaryDirectory
+        let tempDirectory = parent
             .appendingPathComponent("nodex-source-harness-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: tempDirectory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: tempDirectory) }
+        let programDirectory = tempDirectory.appendingPathComponent("files", isDirectory: true)
+        try FileManager.default.createDirectory(at: programDirectory, withIntermediateDirectories: true)
+        defer {
+            // A program that ended early may have left its folder read-only.
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: programDirectory.path)
+            try? FileManager.default.removeItem(at: tempDirectory)
+        }
 
         let mainURL = tempDirectory.appendingPathComponent("main.swift")
         // Line by line, so that the last lines before a kill are in the output.
-        try ("import Foundation\nsetvbuf(stdout, nil, _IOLBF, 0)\n" + program)
+        try ("import Foundation\nsetvbuf(stdout, nil, _IOLBF, 0)\n"
+            + "let harnessDirectory = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)\n" + program)
             .write(to: mainURL, atomically: true, encoding: .utf8)
 
         // Models.swift reads UITestBootstrap, which lives in a UIKit file the macOS harness cannot compile.
@@ -283,6 +343,7 @@ struct SourceHarness {
 
         let run = Process()
         run.executableURL = binaryURL
+        run.arguments = [programDirectory.path]
         let (status, runOutput, timedOut) = try finish(run, within: limit)
         if timedOut {
             throw SourceHarnessError.runFailed("stopped after \(Int(limit)) seconds without an end\n\(runOutput)")

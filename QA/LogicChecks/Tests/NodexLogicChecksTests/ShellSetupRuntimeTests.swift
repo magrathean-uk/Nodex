@@ -46,6 +46,11 @@ struct ShellSetupRuntimeTests {
         print("probe lines=\(lines) redirected=\(probe.contains("sudo -n true </dev/null;")) end=\(probe.contains("__NODEX_END__"))")
         """#
 
+    /// What a new shell is sent, for the two tests that type it into real shells.
+    static let typedLines: Result<[String], any Error> = Result {
+        try ActionOutcomeRuntimeTests.run(scenarios: typedScenarios)
+    }
+
     /// `loginShell` is what the account's $SHELL names; `input` is what is typed into the shell.
     static func runShell(
         _ path: String, _ arguments: [String], loginShell: String? = nil, input: String? = nil,
@@ -96,7 +101,7 @@ struct ShellSetupRuntimeTests {
     /// next one. Checked with the real shells where they are installed, and with sh started for a fish account.
     @Test(.timeLimit(.minutes(5)))
     func otherLoginShellsHandOverToSh() throws {
-        let handOver = try #require(try ActionOutcomeRuntimeTests.run(scenarios: Self.typedScenarios).first)
+        let handOver = try #require(try Self.typedLines.get().first)
         let shells: [(String, [String], String)] = [
             ("/bin/sh", ["-c"], "/usr/bin/fish"), ("/bin/tcsh", ["-f", "-c"], "/bin/tcsh"),
             ("/bin/csh", ["-f", "-c"], "/bin/csh"), ("/usr/bin/tcsh", ["-f", "-c"], "/usr/bin/tcsh"),
@@ -198,8 +203,7 @@ struct ShellSetupRuntimeTests {
     /// account may not change PATH.
     @Test(.timeLimit(.minutes(5)))
     func capabilityProbeRunsToItsEndWithAReadonlyPath() throws {
-        let script = try CommandFallbackRuntimeTests.run("print(SSHCommand.capabilities.raw)", withCallers: true)
-            .joined(separator: "\n")
+        let script = try CommandFallbackRuntimeTests.script("capabilities")
         try #require(script.contains("sudo -n true"))
         let quoted = "'" + script.replacingOccurrences(of: "'", with: "'\"'\"'") + "'"
         // Stand-ins, so that the probe starts nothing on this Mac.
@@ -219,7 +223,7 @@ struct ShellSetupRuntimeTests {
     /// probe takes no terminal input and is one line with its end marker.
     @Test(.timeLimit(.minutes(5)))
     func firstLineTurnsHistoryOffAndTheSudoProbeIsOneLine() throws {
-        let lines = try ActionOutcomeRuntimeTests.run(scenarios: Self.typedScenarios)
+        let lines = try Self.typedLines.get()
         ActionOutcomeRuntimeTests.expect(lines, ["probe lines=1 redirected=true end=true"])
         try #require(lines.count == 3)
         let handOver = lines[0]

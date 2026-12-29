@@ -137,6 +137,65 @@ enum SourceScan {
         return (String(out), isClosed)
     }
 
+    /// The first `{` at or after `start` and the `}` that closes it, or nil when a `}` comes first or none closes it.
+    /// `code` has its comments and strings blanked.
+    static func braces<Code: Collection>(in code: Code, from start: Code.Index) -> ClosedRange<Code.Index>?
+    where Code.Element == Unicode.Scalar {
+        var open: Code.Index?
+        var depth = 0
+        var index = start
+        while index < code.endIndex {
+            if code[index] == "{" {
+                open = open ?? index
+                depth += 1
+            } else if code[index] == "}" {
+                depth -= 1
+                guard let open else { return nil }
+                if depth == 0 { return open...index }
+            }
+            code.formIndex(after: &index)
+        }
+        return nil
+    }
+
+    /// What stands between the first braces after `marker` in `code`, whose comments and strings are blanked. Empty
+    /// when either is missing, so that every check still fails loudly.
+    static func block(after marker: String, in code: String) -> String {
+        guard let start = code.range(of: marker),
+            let braces = braces(in: code.unicodeScalars, from: start.upperBound)
+        else { return "" }
+        return String(code[code.unicodeScalars.index(after: braces.lowerBound)..<braces.upperBound])
+    }
+
+    /// A source text with a copy of the same length in which comments and strings are blanked.
+    struct Source: Sendable {
+        let text: String
+        private let scalars: [Unicode.Scalar]
+        private let code: [Unicode.Scalar]
+
+        init(_ text: String) {
+            self.text = text
+            scalars = Array(text.unicodeScalars)
+            code = Array(SourceScan.stripCommentsAndStrings(text).unicodeScalars)
+        }
+
+        /// The first `limit` declarations that start with `start`, each through its closing brace, or nil for one
+        /// whose braces do not close. A `start` inside a comment or a string is no declaration.
+        func declarations(_ start: String, limit: Int = .max) -> [String?] {
+            var found: [String?] = []
+            var from = text.startIndex
+            while found.count < limit, let range = text.range(of: start, range: from..<text.endIndex) {
+                from = range.upperBound
+                let first = text.unicodeScalars.distance(from: text.startIndex, to: range.lowerBound)
+                guard code[first] == scalars[first] else { continue }
+                found.append(SourceScan.braces(in: code, from: first).map { braces in
+                    String(String.UnicodeScalarView(scalars[first...braces.upperBound]))
+                })
+            }
+            return found
+        }
+    }
+
     /// Forbidden code shapes in one source text: `try!`, `as!` and `!!`
     /// outside comments and string literals.
     static func forbiddenShapes(in source: String) -> [String] {

@@ -109,8 +109,7 @@ struct PersistentStoreAvailabilityTests {
             }
 
             Task { @MainActor in
-                let root = files.temporaryDirectory
-                    .appendingPathComponent("nodex-store-\\(UUID().uuidString)", isDirectory: true)
+                let root = harnessDirectory
                 let directory = root.appendingPathComponent("fixture", isDirectory: true)
                 let waiting = interruptedReplacement(in: directory)
                 // Another store beside the fixture, in the same state. Nothing may touch it.
@@ -151,7 +150,6 @@ struct PersistentStoreAvailabilityTests {
 
                 print("RESULT:\\(openThrew),\\(first == nil),\\(firstState),\\(trustBefore),\\(second != nil),\\(secondState),\\(trust.isAvailable)")
                 print("OUTSIDE:\\(outsideIsUntouched())")
-                try? files.removeItem(at: root)
                 exit(0)
             }
             dispatchMain()
@@ -186,9 +184,7 @@ struct PersistentStoreAvailabilityTests {
             let damaged = Data(repeating: 0x5A, count: 8192)
 
             Task { @MainActor in
-                let directory = files.temporaryDirectory
-                    .appendingPathComponent("nodex-aside-\\(UUID().uuidString)", isDirectory: true)
-                try! files.createDirectory(at: directory, withIntermediateDirectories: true)
+                let directory = harnessDirectory
                 let store = directory.appendingPathComponent("Nodex.store")
                 try! damaged.write(to: store)
                 func folders() -> [URL] {

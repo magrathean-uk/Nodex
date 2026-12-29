@@ -51,20 +51,7 @@ struct DestructiveActionConfirmationSourceTests {
 
     /// The braces-balanced body of `func name(`, or "" when missing (so every check still fails loudly).
     static func functionBody(_ code: String, _ name: String) -> String {
-        guard let start = code.range(of: "func \(name)("),
-            let open = code[start.upperBound...].firstIndex(of: "{")
-        else { return "" }
-        var depth = 0
-        var index = open
-        while index < code.endIndex {
-            if code[index] == "{" { depth += 1 }
-            if code[index] == "}" {
-                depth -= 1
-                if depth == 0 { return String(code[code.index(after: open)..<index]) }
-            }
-            index = code.index(after: index)
-        }
-        return ""
+        SourceScan.block(after: "func \(name)(", in: code)
     }
 
     private static func occurrences(_ code: String, _ needle: String) -> Int {

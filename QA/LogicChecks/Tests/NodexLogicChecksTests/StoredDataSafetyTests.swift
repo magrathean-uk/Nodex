@@ -27,9 +27,7 @@ struct StoredDataSafetyTests {
         func deleteAll() { items.removeAll() }
     }
 
-    let directory = FileManager.default.temporaryDirectory
-        .appendingPathComponent("nodex-stored-data-\\(UUID().uuidString)", isDirectory: true)
-    try! FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let directory = harnessDirectory
 
     @MainActor func makeStore(_ container: ModelContainer) -> ServerPersistenceStore {
         let store = ServerPersistenceStore(credentialVault: CredentialStore(secureStore: MemorySecureStore()))
@@ -48,7 +46,6 @@ struct StoredDataSafetyTests {
         Task { @MainActor in
             do {
         \(body)
-                try? FileManager.default.removeItem(at: directory)
                 exit(0)
             } catch {
                 print(error)

@@ -19,10 +19,7 @@ struct HealthWidgetCacheRuntimeTests {
         let program = """
             import Foundation
             import NodexCore
-            let dir = FileManager.default.temporaryDirectory
-                .appendingPathComponent("nodex-widget-cache-\(UUID().uuidString)", isDirectory: true)
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            let url = dir.appendingPathComponent("health-widget.json")
+            let url = harnessDirectory.appendingPathComponent("health-widget.json")
             final class Reloads: @unchecked Sendable {
                 private let lock = NSLock()
                 private var n = 0
@@ -40,7 +37,6 @@ struct HealthWidgetCacheRuntimeTests {
             func check(_ ok: Bool, _ message: String) { if !ok { print("FAIL \\(message)") } }
             func ids(_ s: HealthWidgetSnapshot?) -> Set<UUID> { Set((s?.rows ?? []).map(\\.serverID)) }
             \(body)
-            try? FileManager.default.removeItem(at: dir)
             print("done")
             """
         let output = try SourceHarness.run(sourceFiles: Self.writerFiles, program: program, linkNodexCore: true)
@@ -227,7 +223,7 @@ struct HealthWidgetCacheRuntimeTests {
             check(!FileManager.default.fileExists(atPath: url.path), "no-op on a missing file creates no file")
             check(reloads.count == 0, "no-op on a missing file does not reload")
             // The cache path sits below a regular file, so the write cannot succeed.
-            let blocker = dir.appendingPathComponent("blocker")
+            let blocker = harnessDirectory.appendingPathComponent("blocker")
             try Data("x".utf8).write(to: blocker)
             let badCache = HealthWidgetCache(fileURL: blocker.appendingPathComponent("health-widget.json"))
             let badReloads = Reloads()
