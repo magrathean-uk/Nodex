@@ -130,8 +130,7 @@ extension AppViewModel {
                     var history = historySnapshot
                     let incomingAlerts = alertEngine.aggregateAlerts(
                         events: events,
-                        services: servicesSnapshot,
-                        lookbackMinutes: lookbackMinutes
+                        services: servicesSnapshot
                     ).filter { hasListing || $0.serviceName == nil }
                     var newKeys = Set<String>()
 
