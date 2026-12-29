@@ -66,15 +66,18 @@ struct HealthWidgetCacheRuntimeTests {
     @Test func removeAndRetainOnlyDropRowsAndPreserveLegacyCacheField() throws {
         _ = try runWriter("""
             let a = UUID(), b = UUID(), c = UUID()
+            // An empty cache starts with unknown access, so only another value shows that it is kept.
+            try HealthWidgetSnapshot(access: .lifetime, rows: []).encode().write(to: url)
             for id in [a, b, c] { await writer.upsert(row: row(id)) }
+            check(cache.load()?.access == .lifetime, "an upsert preserves the legacy cache field")
             await writer.removeRows(serverIDs: [b, UUID()])
             check(ids(cache.load()) == [a, c], "removeRows removes only the named rows")
             await writer.retainOnly(serverIDs: [c, UUID()])
             check(ids(cache.load()) == [c], "retainOnly drops everything else")
-            check(cache.load()?.access == .unknown, "row changes preserve the legacy cache field")
+            check(cache.load()?.access == .lifetime, "row changes preserve the legacy cache field")
             await writer.retainOnly(serverIDs: [])
             check(cache.load()?.rows.isEmpty == true, "retainOnly empty clears rows")
-            check(cache.load()?.access == .unknown, "the legacy cache field survives an emptied cache")
+            check(cache.load()?.access == .lifetime, "the legacy cache field survives an emptied cache")
             """)
     }
 
@@ -161,10 +164,18 @@ struct HealthWidgetCacheRuntimeTests {
             let snap = cache.load()
             check(snap?.schemaVersion == 1 && snap?.access == .unknown && snap?.rows.isEmpty == true,
                   "v2 replaced by an empty v1 snapshot")
-            let dupeRow = #"{"serverID":""# + a.uuidString + #"","checkedAt":1,"status":"clear","partial":false}"#
-            let dupes = #"{"schemaVersion":1,"access":{"kind":"lifetime"},"rows":["# + dupeRow + "," + dupeRow + "]}"
-            try Data(dupes.utf8).write(to: url)
-            check(cache.load() == nil, "duplicate rows read as nil")
+            // Two different rows of one server: neither may be picked. Each alone is valid.
+            let clearRow = #"{"serverID":""# + a.uuidString + #"","checkedAt":1,"status":"clear","partial":false}"#
+            let criticalRow = #"{"serverID":""# + a.uuidString + #"","checkedAt":2,"status":"critical","partial":true}"#
+            func file(_ rows: String...) -> Data {
+                Data((#"{"schemaVersion":1,"access":{"kind":"lifetime"},"rows":["# + rows.joined(separator: ",") + "]}").utf8)
+            }
+            for single in [clearRow, criticalRow] {
+                try file(single).write(to: url)
+                check(ids(cache.load()) == [a], "one row reads back")
+            }
+            try file(clearRow, criticalRow).write(to: url)
+            check(cache.load() == nil, "conflicting rows of one server read as nil")
             """)
     }
 
@@ -253,9 +264,14 @@ struct HealthWidgetCacheRuntimeTests {
             await writer.upsert(row: row(b))
             check(ids(cache.load()) == [a, b], "writes inside a batch are durable at once")
             check(reloads.count == 0, "no reload while the batch is open")
+            await writer.beginBatch()
             await writer.upsert(row: row(c))
+            check(ids(cache.load()) == [a, b, c], "a write inside a nested batch is durable at once")
+            await writer.endBatch()
+            check(reloads.count == 0, "ending the nested batch does not reload")
             await writer.endBatch()
             check(reloads.count == 1, "one reload for the whole batch")
+            check(ids(cache.load()) == [a, b, c], "all rows of the batch are kept")
             await writer.endBatch()
             check(reloads.count == 1, "ending again with nothing pending does nothing")
             await writer.beginBatch()
