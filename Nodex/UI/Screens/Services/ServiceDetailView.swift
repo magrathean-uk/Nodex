@@ -44,6 +44,48 @@ private struct PendingServiceConfirmation {
     let serverID: UUID
 }
 
+/// The service as one pass of the detail shows it, from one look through the list.
+struct ServiceDetailPresentation {
+    /// The listed row, or for a unit that has left the list the last one known.
+    let service: ServiceInfo
+    /// When that row was listed.
+    let rowListedAt: Date?
+    let isListed: Bool
+    /// A listing was read and the unit is not in it. Without a listing nothing is known about that.
+    let hasLeftTheList: Bool
+    /// The detail read while it is the newest one. Once a later listing is newer (a reload failed or is still
+    /// due), this is nil and the status chips show the list row instead.
+    let effectiveDetails: SystemdServiceDetails?
+    /// When the state in the status chips was read.
+    let stateReadAt: Date?
+    /// True while a newer listing disagrees with the detail facts, until a read catches up.
+    let detailIsPendingVerification: Bool
+
+    /// `listed` is nil while another server is selected: its list says nothing about this unit.
+    init(
+        opened: ServiceInfo, lastListed: ServiceInfo?, lastListedAt: Date?,
+        listed: (some Sequence<ServiceInfo>)?, listedAt: Date?, hasListing: Bool,
+        details: SystemdServiceDetails?, detailsReadAt: Date?
+    ) {
+        let row = listed?.first { $0.id == opened.id }
+        let service = row ?? lastListed ?? opened
+        let rowListedAt = row == nil ? lastListedAt : listedAt
+        var effective: SystemdServiceDetails?
+        if let detailsReadAt, rowListedAt.map({ $0 <= detailsReadAt }) ?? true { effective = details }
+        self.service = service
+        self.rowListedAt = rowListedAt
+        isListed = row != nil
+        hasLeftTheList = listed != nil && hasListing && row == nil
+        effectiveDetails = effective
+        stateReadAt = effective == nil ? rowListedAt : detailsReadAt
+        detailIsPendingVerification = effective == nil && details.map {
+            !ServicesListingPolicy.detailAgreesWithRow(
+                rowActiveState: service.activeState, rowSubState: service.subState,
+                detailActiveState: $0.activeState, detailSubState: $0.subState)
+        } ?? false
+    }
+}
+
 struct ServiceDetailView: View {
     @Environment(AppViewModel.self) private var viewModel
     @Environment(\.scenePhase) private var scenePhase
@@ -64,6 +106,8 @@ struct ServiceDetailView: View {
     @State private var isLoadingDetails = false
     /// The newest details read; an older one that finishes later is dropped.
     @State private var detailsRequest = 0
+    /// An action goes on after the page is closed, but the reads that only the page shows do not begin any more.
+    @State private var hasLeftScreen = false
     /// One owner per open detail, so closing one never stops the services poll of another.
     @State private var servicesPollOwner = "serviceDetail-\(UUID().uuidString)"
     @State private var showPasswordPrompt = false
@@ -88,39 +132,34 @@ struct ServiceDetailView: View {
 
     private var isOnSelectedServer: Bool { viewModel.hostConfig.id == serverID }
 
-    /// The row in the current list, or nil when the unit is not in it.
-    private var listedService: ServiceInfo? {
-        guard isOnSelectedServer else { return nil }
-        return viewModel.services.first { $0.id == openedService.id }
+    /// Everything the screen shows of the service comes from one of these per pass. An action or a read takes a new
+    /// one when it begins, because the list may have changed since.
+    private var current: ServiceDetailPresentation {
+        ServiceDetailPresentation(
+            opened: openedService, lastListed: lastListedRow, lastListedAt: lastListedAt,
+            listed: isOnSelectedServer ? viewModel.services : nil, listedAt: viewModel.lastServicesListed,
+            hasListing: viewModel.hasServiceListing, details: details, detailsReadAt: detailsReadAt)
     }
 
-    private var service: ServiceInfo { listedService ?? lastListedRow ?? openedService }
-
-    /// When the row in `service` was listed.
-    private var rowListedAt: Date? {
-        listedService == nil ? lastListedAt : viewModel.lastServicesListed
-    }
-
-    /// A listing was read and the unit is not in it. Without a listing nothing is known about that.
-    private var hasLeftTheList: Bool {
-        isOnSelectedServer && viewModel.hasServiceListing && listedService == nil
-    }
+    private var service: ServiceInfo { current.service }
 
     private var serverName: String {
         (viewModel.servers.first { $0.id == serverID } ?? viewModel.hostConfig).displayName
     }
 
     var body: some View {
+        let shown = current
+        let service = shown.service
         ScreenScaffold {
             if isOnSelectedServer {
-                statusSection
+                statusSection(shown)
                 // Actions come before the facts and the timeline, whose length grows with a failing service.
                 quickActionsSection
                 Card(title: "Alerts") {
                     AlertRuleToggle(subject: .service(service.name), serverID: serverID)
                 }
-                commandOutputSection
-                detailFactsSection
+                commandOutputSection(service)
+                detailFactsSection(shown)
                 activityTimelineSection
             } else {
                 EmptyStateCard(
@@ -141,15 +180,24 @@ struct ServiceDetailView: View {
             dismiss()
         }
         .onChange(of: viewModel.lastServicesListed, initial: true) { _, listedAt in
-            guard let listedService else { return }
-            lastListedRow = listedService
+            let shown = current
+            guard shown.isListed else { return }
+            lastListedRow = shown.service
             lastListedAt = listedAt
         }
         // The list releases the services poll once this screen covers it, so the detail holds the poll itself.
-        .onAppear { viewModel.requestServicesPolling(owner: servicesPollOwner) }
-        .onDisappear { viewModel.releaseServicesPolling(owner: servicesPollOwner) }
+        .onAppear {
+            hasLeftScreen = false
+            viewModel.requestServicesPolling(owner: servicesPollOwner)
+        }
+        .onDisappear {
+            hasLeftScreen = true
+            viewModel.releaseServicesPolling(owner: servicesPollOwner)
+        }
         // Reads again when the app returns or the server reconnects, then on the services cadence.
         .task(id: detailRefreshKey) {
+            // A task of this view only runs while it is on screen, whichever of the two starts first.
+            hasLeftScreen = false
             guard scenePhase == .active else { return }
             // Offline there is nothing to read: what was read before stays, with its age.
             guard details == nil || viewModel.connectionState == .connected else { return }
@@ -164,6 +212,7 @@ struct ServiceDetailView: View {
         }
         // Every selection change (including a repeat refresh) reads its own frozen interval; the newest wins.
         .task(id: TimelineLoadKey(serviceID: openedService.id, selection: timelineSelection)) {
+            hasLeftScreen = false
             await loadTimeline()
         }
         // A repeated Shortcut for a detail that is already open sets a new route: arm it again.
@@ -173,7 +222,7 @@ struct ServiceDetailView: View {
         .sheet(isPresented: $showPasswordPrompt) {
             PasswordPromptSheet(
                 title: "Enter Sudo Password",
-                message: passwordPromptMessage,
+                message: passwordPromptMessage(for: service),
                 confirmTitle: "Execute",
                 onConfirm: { password in
                     if let action = selectedAction, let serverID = passwordPromptServerID {
@@ -187,7 +236,7 @@ struct ServiceDetailView: View {
             .presentationDetents([.medium])
         }
         .confirmationDialog(
-            shortcutConfirmationTitle,
+            shortcutConfirmation(for: service)?.title ?? "Run Shortcut Action",
             isPresented: Binding(
                 get: { shortcutActionConfirmation != nil },
                 set: { if !$0 { shortcutActionConfirmation = nil } }
@@ -195,7 +244,7 @@ struct ServiceDetailView: View {
             titleVisibility: .visible
         ) {
             if let action = shortcutActionConfirmation, let serverID = shortcutConfirmationServerID {
-                Button(shortcutConfirmation?.confirmLabel ?? action.displayName) {
+                Button(shortcutConfirmation(for: service)?.confirmLabel ?? action.displayName) {
                     shortcutActionConfirmation = nil
                     beginAction(action, serverID: serverID)
                 }
@@ -204,7 +253,7 @@ struct ServiceDetailView: View {
                 shortcutActionConfirmation = nil
             }
         } message: {
-            Text(shortcutConfirmation?.message ?? "")
+            Text(shortcutConfirmation(for: service)?.message ?? "")
         }
         .confirmationDialog(
             pendingActionConfirmation?.confirmation.title ?? "",
@@ -231,10 +280,12 @@ struct ServiceDetailView: View {
             isConnected: viewModel.connectionState == .connected)
     }
 
-    private var statusSection: some View {
-        Card(title: "Status") {
+    private func statusSection(_ shown: ServiceDetailPresentation) -> some View {
+        let service = shown.service
+        let effectiveDetails = shown.effectiveDetails
+        return Card(title: "Status") {
             CardRow(title: "Name", value: service.name)
-            if hasLeftTheList {
+            if shown.hasLeftTheList {
                 CardRow(
                     title: "No longer listed",
                     subtitle: "The latest listing of this server does not hold this service. The last known state is shown.",
@@ -251,7 +302,7 @@ struct ServiceDetailView: View {
             CardRow(title: "Sub", accessory: {
                 DSChip(text: effectiveDetails?.subState ?? service.subState, style: stateChipStyle(effectiveDetails?.subState ?? service.subState))
             })
-            if let stateReadAt {
+            if let stateReadAt = shown.stateReadAt {
                 CardRow(title: "Read at", accessory: {
                     Text("\(stateReadAt.formatted(date: .omitted, time: .standard)), \(stateReadAt, style: .relative) ago")
                         .font(DS.captionWeakFont)
@@ -260,12 +311,12 @@ struct ServiceDetailView: View {
             }
             CardRow(
                 title: "Description",
-                subtitle: effectiveDescription
+                subtitle: effectiveDescription(of: service)
             )
         }
     }
 
-    private var detailFactsSection: some View {
+    private func detailFactsSection(_ shown: ServiceDetailPresentation) -> some View {
         Card(title: "Unit Facts") {
             if isLoadingDetails && details == nil {
                 LabeledContent("Loading systemd facts…") {
@@ -280,8 +331,8 @@ struct ServiceDetailView: View {
                         leadingIconColor: DS.warning
                     )
                 }
-                if detailIsPendingVerification {
-                    CardRow(title: "Pending verification", subtitle: "The list shows \(service.activeState) (\(service.subState)); this detail was read earlier.")
+                if shown.detailIsPendingVerification {
+                    CardRow(title: "Pending verification", subtitle: "The list shows \(shown.service.activeState) (\(shown.service.subState)); this detail was read earlier.")
                 }
                 detailRow("Unit File", value: details.unitFileState)
                 detailRow("Result", value: details.result)
@@ -439,8 +490,9 @@ struct ServiceDetailView: View {
             .animation(DS.valueChange, value: timelineSelection.minutes)
     }
 
-    private var commandOutputSection: some View {
-        Card(title: "Command Output") {
+    private func commandOutputSection(_ service: ServiceInfo) -> some View {
+        let recordedEvidence = self.recordedEvidence(of: service)
+        return Card(title: "Command Output") {
             if actionHistory.isEmpty && recordedEvidence.isEmpty {
                 EmptyStateCard(
                     icon: "terminal",
@@ -541,8 +593,9 @@ struct ServiceDetailView: View {
         }
     }
 
-    private var recordedEvidence: [ActionTranscriptEntry] {
-        viewModel.recentActionTranscripts(for: service.name, serverID: serverID)
+    /// Only actions on services: a power action on a server that has the name of this unit is not about it.
+    private func recordedEvidence(of service: ServiceInfo) -> [ActionTranscriptEntry] {
+        viewModel.recentActionTranscripts(for: service.name, serverID: serverID, featurePrefix: "service.")
     }
 
     private func recordedEvidenceRow(_ entry: ActionTranscriptEntry) -> some View {
@@ -670,42 +723,18 @@ struct ServiceDetailView: View {
     }
 
     /// The dialog for an action that a tap runs at once, when it comes from a Shortcut.
-    private var shortcutConfirmation: ActionConfirmation? {
+    private func shortcutConfirmation(for service: ServiceInfo) -> ActionConfirmation? {
         shortcutActionConfirmation.map {
             ActionConfirmationPolicy.shortcut(action: $0.displayName, target: service.name, server: serverName)
         }
     }
 
-    private var shortcutConfirmationTitle: String { shortcutConfirmation?.title ?? "Run Shortcut Action" }
-
-    private var passwordPromptMessage: String {
+    private func passwordPromptMessage(for service: ServiceInfo) -> String {
         let request = "Enter your sudo password to \(selectedAction?.rawValue ?? "perform this action") on \(service.name)."
         return [passwordPromptNotice, request].compactMap { $0 }.joined(separator: " ")
     }
 
-    /// The detail read while it is the newest one. Once a later listing is newer (a reload failed or is still
-    /// due), this is nil and the status chips show the list row instead.
-    private var effectiveDetails: SystemdServiceDetails? {
-        guard let detailsReadAt else { return nil }
-        if let rowListedAt, rowListedAt > detailsReadAt { return nil }
-        return details
-    }
-
-    /// When the state in the status chips was read.
-    private var stateReadAt: Date? {
-        effectiveDetails == nil ? rowListedAt : detailsReadAt
-    }
-
-    /// True while a newer listing disagrees with the detail facts, until a read catches up.
-    private var detailIsPendingVerification: Bool {
-        guard let details, effectiveDetails == nil else { return false }
-        return !ServicesListingPolicy.detailAgreesWithRow(
-            rowActiveState: service.activeState, rowSubState: service.subState,
-            detailActiveState: details.activeState, detailSubState: details.subState
-        )
-    }
-
-    private var effectiveDescription: String {
+    private func effectiveDescription(of service: ServiceInfo) -> String {
         let text = details?.description ?? service.description
         return text.isEmpty ? "—" : text
     }
@@ -724,20 +753,20 @@ struct ServiceDetailView: View {
     @MainActor
     private func loadDetails() async {
         // Without a connection no request reaches the server, so there is no failed read to report either.
-        guard isOnSelectedServer, viewModel.connectionState == .connected else { return }
+        guard !hasLeftScreen, isOnSelectedServer, viewModel.connectionState == .connected else { return }
         detailsRequest += 1
         let request = detailsRequest
         isLoadingDetails = true
         defer { if request == detailsRequest { isLoadingDetails = false } }
         do {
             let read = try await viewModel.fetchServiceDetails(serviceName: service.name)
-            guard request == detailsRequest, isOnSelectedServer else { return }
+            guard request == detailsRequest, isOnSelectedServer, !hasLeftScreen else { return }
             details = read
             detailsReadAt = Date()
             detailsError = nil
         } catch {
             // A read cut short because the screen left or the app went inactive is not a failed one.
-            guard request == detailsRequest, !Task.isCancelled else { return }
+            guard request == detailsRequest, !Task.isCancelled, !hasLeftScreen else { return }
             detailsError = error.localizedDescription
         }
     }
@@ -782,12 +811,12 @@ struct ServiceDetailView: View {
     }
 
     private func loadTimeline() async {
-        guard isOnSelectedServer else { return }
+        guard !hasLeftScreen, isOnSelectedServer else { return }
         let window = timelineSelection.window(now: Date())
         let request = timelineModel.begin(window: window)
         let outcome = await viewModel.fetchServiceTimeline(serviceName: service.name, window: window)
         // A cancelled task is a superseded selection: leave the shown result alone.
-        guard !Task.isCancelled else {
+        guard !Task.isCancelled, !hasLeftScreen else {
             timelineModel.abandon(request)
             return
         }
