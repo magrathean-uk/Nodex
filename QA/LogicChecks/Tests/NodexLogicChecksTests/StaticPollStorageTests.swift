@@ -24,6 +24,14 @@ struct StaticPollStorageTests {
         return (result.output, result.status)
     }
 
+    /// The text from the one line `[name]` to the next marker, as the app splits it; nil without that line.
+    static func section(_ name: String, of output: String) -> String? {
+        let lines = output.components(separatedBy: "\n")
+        guard lines.filter({ $0 == "[\(name)]" }).count == 1, let start = lines.firstIndex(of: "[\(name)]") else { return nil }
+        return lines[(start + 1)...].prefix { !($0.hasPrefix("[") && $0.hasSuffix("]")) }
+            .joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     static let root = "echo Filesystem; echo '/dev/sda1 ext4 1000 400 600 40% /'"
 
     /// A network drive does not answer: the local file systems still arrive, the list says that it is incomplete,
@@ -31,9 +39,14 @@ struct StaticPollStorageTests {
     @Test(.timeLimit(.minutes(5)))
     func anUnansweredDriveLeavesTheLocalFileSystems() throws {
         let result = try Self.poll(df: "case \" $* \" in *' -l '*) \(Self.root);; *) exit 124;; esac")
-        let storage = try #require(result.output.components(separatedBy: "[DF]\n").last)
-        #expect(storage.contains("/dev/sda1 ext4 1000 400 600 40% /"))
-        #expect(storage.contains("\n[DF_INCOMPLETE]\n"))
+        let storage = try #require(Self.section("DF", of: result.output), "the poll marks no [DF] section")
+        #expect(storage == "Filesystem\n/dev/sda1 ext4 1000 400 600 40% /")
+        #expect(Self.section("DF_INCOMPLETE", of: result.output) == "")
+        #expect(Self.section("NET_STATE", of: result.output)?.contains("/dev/sda1") == false)
+        // The parser finds the volumes by their marker alone, so the same rows without it are no result.
+        let unmarked = result.output.replacingOccurrences(of: "[DF]\n", with: "")
+        #expect(unmarked.contains("/dev/sda1 ext4 1000 400 600 40% /"))
+        #expect(Self.section("DF", of: unmarked) == nil)
         #expect(result.output.contains("[NET_STATE]\n"))
         #expect(result.status == 0)
     }

@@ -54,6 +54,11 @@ struct CPUTemperatureParserTests {
     // NVMe first in hwmon order, CPU-labelled lm-sensors reading present: the sensors reading wins.
     show("nvme-first-with-sensors", "[SENSORS]\n\(coretempJSON)\n\n[CPU_TEMP]\n38000\n")
     show("nvme-named-with-sensors", "[SENSORS]\n\(coretempJSON)\n\n[CPU_TEMP]\nnvme:38000\ncoretemp:55000\n")
+    // The plain format prints limits also without a reading: the limit is none, and hwmon fills the gap.
+    let noReading = "coretemp-isa-0000\nPackage id 0:  N/A  (high = +85.0°C, crit = +100.0°C)\n"
+    show("sensors-limits-only", "[SENSORS]\n\(noReading)\n")
+    show("sensors-limits-then-hwmon", "[SENSORS]\n\(noReading)\n\n[CPU_TEMP]\ncoretemp:55000\n")
+    show("sensors-text-zero", "[SENSORS]\ncoretemp-isa-0000\nPackage id 0:  +0.0°C  (high = +85.0°C)\n")
     // Hwmon names identify the CPU, case-insensitively; a non-CPU device is skipped.
     show("hwmon-nvme-then-coretemp", "[CPU_TEMP]\nnvme:38000\nCoreTemp:61000\n")
     show("hwmon-nvme-alone", "[CPU_TEMP]\nnvme:38000\n")
@@ -78,6 +83,7 @@ struct CPUTemperatureParserTests {
             "unidentified-alone=none", "nvme-first-with-sensors=61.0", "nvme-named-with-sensors=61.0",
             "hwmon-nvme-then-coretemp=61.0", "hwmon-nvme-alone=none", "hwmon-gpu-alone=none",
             "hwmon-k10temp=45.5", "sensors-nvme-only=none",
+            "sensors-limits-only=none", "sensors-limits-then-hwmon=55.0", "sensors-text-zero=0.0",
             "sensors-gpu-chip-core=55.0", "sensors-gpu-label-core=56.0", "zone-first-unnamed=none", "zone-cpu-named=52.0",
             "zone-soc=47.0", "zone-soc-then-core=53.0",
         ] {
