@@ -74,7 +74,7 @@ struct ContainerRuntimeLookupTests {
             HardenedCommandBuilder.dockerEvents(binary: runtime, container: "web", sinceMinutes: 60, windowEnd: end),
             DockerLogExplorerPolicy.command(runtime: runtime, container: "web", lines: 50, sinceMinutes: 60),
             DockerLogExplorerPolicy.command(
-                runtime: runtime, container: "web", lines: 50, sinceMinutes: 60, search: "error", windowEnd: end, now: end),
+                runtime: runtime, container: "web", lines: 50, sinceMinutes: 60, search: "error", windowEnd: end),
         ]
         for command in commands {
             let folders = try server.loginPath + addedFolders(command)
