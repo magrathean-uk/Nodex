@@ -85,6 +85,35 @@ extension ServerSetupCoordinator {
     }
 }
 
+/// What a passed connection test read ahead for the first screen. It belongs to the one server that was saved from
+/// that test: another profile with the same address, even one whose user name differs only by case, never gets it.
+/// A class, because the readings can arrive after the setup has closed and its view state is gone.
+@MainActor
+final class ServerSetupPrefetch<Readings> {
+    /// Nil until they arrive, which can be after the server was saved.
+    var readings: Readings?
+    private let tested: ServerSetupTestIdentity
+    private var saved: HostConfig?
+
+    init(testedFor tested: ServerSetupTestIdentity) {
+        self.tested = tested
+    }
+
+    /// Call once `server` is saved from `draft`.
+    func serverSaved(_ server: HostConfig, from draft: ServerDraft) {
+        saved = tested == ServerSetupTestIdentity(draft: draft) ? server : nil
+    }
+
+    /// The readings, when they are there and `selected` is the saved server with the connection it was saved with.
+    func readings(for selected: HostConfig?) -> Readings? {
+        guard let saved, let selected, selected.id == saved.id,
+            selected.hostname.utf8.elementsEqual(saved.hostname.utf8), selected.port == saved.port,
+            selected.username.utf8.elementsEqual(saved.username.utf8), selected.authMethod == saved.authMethod
+        else { return nil }
+        return readings
+    }
+}
+
 struct ServerSetupCredentialResult {
     let authMethod: AuthMethod
     let authKeychainID: String?
@@ -535,7 +564,8 @@ struct ServerSetupCoordinator {
     ) throws -> ServerSetupResult {
         let draft = normalizedDraft(from: rawDraft)
         // A result tested against another host, port, user or credential says nothing about this server.
-        let testedCapabilities = testedIdentity == ServerSetupTestIdentity(draft: draft) ? rawCapabilities : nil
+        let isTested = testedIdentity == ServerSetupTestIdentity(draft: draft)
+        let testedCapabilities = isTested ? rawCapabilities : nil
 
         if let issue = validationIssue(for: draft, requireCredentials: false) {
             throw ServerSetupError.validation(issue)
@@ -573,12 +603,12 @@ struct ServerSetupCoordinator {
             passwordlessSudo: testedCapabilities?.passwordlessSudo ?? false,
             pollIntervalSeconds: 10,
             alertLookbackMinutes: 60,
-            distro: draft.distro,
+            distro: isTested ? draft.distro : ServerDraft.prefilled().distro,
             capabilities: testedCapabilities,
             tmuxEnabled: tmuxEnabled,
             tmuxSessionName: draft.tmuxEnabled ? TmuxWorkspacePolicy.defaultSessionName(for: serverID) : nil
         )
-        return ServerSetupResult(server: hostConfig, shouldConnect: draft.authChoice != .none && testPassed)
+        return ServerSetupResult(server: hostConfig, shouldConnect: draft.authChoice != .none && testPassed && isTested)
     }
 
     /// For a new server: either every credential is stored, or none is left behind.

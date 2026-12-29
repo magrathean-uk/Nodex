@@ -31,8 +31,7 @@ struct OnboardingFlow: View {
     /// The imported key is encrypted, so its passphrase is still to be entered.
     @State private var keyNeedsPassphrase = false
     @State private var didCompleteOnboarding = false
-    @State private var onboardingPrefetch: AppViewModel.OnboardingPrefetch?
-    @State private var onboardingPrefetchKey: String?
+    @State private var onboardingPrefetch: ServerSetupPrefetch<AppViewModel.OnboardingPrefetch>?
     @State private var onboardingPrefetchTask: Task<Void, Never>?
     @State private var testedCapabilities: ServerCapabilities?
     @State private var testedIdentity: ServerSetupTestIdentity?
@@ -208,10 +207,10 @@ struct OnboardingFlow: View {
         test = OnboardingTestResult()
         testedCapabilities = nil
         testedIdentity = nil
+        draft.distro = ServerDraft.prefilled().distro
         onboardingPrefetchTask?.cancel()
         onboardingPrefetchTask = nil
         onboardingPrefetch = nil
-        onboardingPrefetchKey = nil
     }
 
     /// Whether the test may still show and record a result: it is the running one, and the draft is still the
@@ -311,6 +310,7 @@ struct OnboardingFlow: View {
         let detected = osRelease.map { LinuxDistroDetection.detect(osRelease: $0) }
         let family = detected?.family.flatMap { DistroFamily(rawValue: $0.rawValue) }
         draft.distro = family ?? ServerDraft.prefilled().distro
+        testedIdentity = identity
         let distroName = family?.displayName ?? detected?.name
 
         test.status = OnboardingStatusPolicy.checkingToolsHeadline
@@ -318,7 +318,6 @@ struct OnboardingFlow: View {
         let caps = try await monitoring.fetchCapabilities(host: config)
         guard isCurrent(testID, identity) else { return }
         testedCapabilities = caps
-        testedIdentity = identity
         let report = OnboardingPreflightPolicy.report(
             capabilities: preflightCapabilities(from: caps),
             tmuxEnabled: draft.tmuxEnabled,
@@ -341,7 +340,9 @@ struct OnboardingFlow: View {
         test.passed = true
         keyImportError = nil
         isHandedOver = true
-        startPrefetch(for: config, on: session, using: monitoring, capabilities: caps)
+        let prefetch = ServerSetupPrefetch<AppViewModel.OnboardingPrefetch>(testedFor: identity)
+        onboardingPrefetch = prefetch
+        startPrefetch(prefetch, for: config, on: session, using: monitoring, capabilities: caps)
         viewModel.triggerHaptic(.success)
     }
 
@@ -406,38 +407,29 @@ struct OnboardingFlow: View {
         return error.localizedDescription
     }
 
-    private func prefetchKey(for config: HostConfig) -> String {
-        let host = ServerInputNormalizer.host(config.hostname).lowercased()
-        let user = ServerInputNormalizer.username(config.username).lowercased()
-        return "\(host)|\(ServerInputNormalizer.clampedPort(config.port))|\(user)"
-    }
-
     /// Reads the first screen's data while the user finishes, then closes the test's connection.
     private func startPrefetch(
+        _ prefetch: ServerSetupPrefetch<AppViewModel.OnboardingPrefetch>,
         for config: HostConfig,
         on session: PrivateSSHSession,
         using monitoring: MonitoringService,
         capabilities: ServerCapabilities
     ) {
-        let key = prefetchKey(for: config)
-        onboardingPrefetchKey = key
-        onboardingPrefetch = nil
         onboardingPrefetchTask = Task {
             defer { session.close() }
-            let prefetch = await viewModel.prefetchOnboardingData(
+            let readings = await viewModel.prefetchOnboardingData(
                 for: config, using: monitoring, capabilities: capabilities)
-            guard !Task.isCancelled, onboardingPrefetchKey == key else { return }
-            onboardingPrefetch = prefetch
-            // Continue came first: the server is already saved and selected.
-            if didCompleteOnboarding,
-                let prefetch,
-                let selectedID = viewModel.selectedServerID,
-                let selected = viewModel.servers.first(where: { $0.id == selectedID }),
-                prefetchKey(for: selected) == key
-            {
-                viewModel.applyOnboardingPrefetch(prefetch)
-            }
+            guard !Task.isCancelled else { return }
+            prefetch.readings = readings
+            // Continue may have come first: the server is then already saved.
+            apply(prefetch)
         }
+    }
+
+    private func apply(_ prefetch: ServerSetupPrefetch<AppViewModel.OnboardingPrefetch>) {
+        let selected = viewModel.servers.first { $0.id == viewModel.selectedServerID }
+        guard let readings = prefetch.readings(for: selected) else { return }
+        viewModel.applyOnboardingPrefetch(readings)
     }
 
     private func beginKeyImport() {
@@ -529,10 +521,9 @@ struct OnboardingFlow: View {
             didCompleteOnboarding = false
             return false
         }
-        if let prefetch = onboardingPrefetch,
-            onboardingPrefetchKey == prefetchKey(for: result.server)
-        {
-            viewModel.applyOnboardingPrefetch(prefetch)
+        if let onboardingPrefetch {
+            onboardingPrefetch.serverSaved(result.server, from: draft)
+            apply(onboardingPrefetch)
         }
         return true
     }

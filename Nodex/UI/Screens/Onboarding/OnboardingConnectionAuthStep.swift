@@ -15,6 +15,16 @@ struct OnboardingTestResult {
     var log: String?
 }
 
+/// A text compared as the bytes that SSH sends. Two spellings of "é" are equal as text, but another user name or
+/// password for the server, so an edit from one to the other ends the test as well.
+struct SentText: Equatable {
+    private let bytes: Data
+
+    init(_ text: String) {
+        bytes = Data(text.utf8)
+    }
+}
+
 // MARK: - Connection Auth Step
 
 struct ConnectionAuthStep: View {
@@ -62,11 +72,9 @@ struct ConnectionAuthStep: View {
                         .accessibilityIdentifier("onboarding.username")
 #endif
                     }
-                    .onChange(of: draft.username) { oldValue, newValue in
-                        // Saving trims the name; that is not another user.
-                        if ServerInputNormalizer.username(oldValue) != ServerInputNormalizer.username(newValue) {
-                            onEdit()
-                        }
+                    // Saving trims the name; that is not another user.
+                    .onChange(of: SentText(ServerInputNormalizer.username(draft.username))) {
+                        onEdit()
                     }
 
                     AppSegmentedControl(
@@ -247,7 +255,7 @@ struct ConnectionAuthStep: View {
                 NoAutofillSecureField(text: $draft.password, placeholder: "Password")
                     .accessibilityIdentifier("onboarding.password")
             }
-            .onChange(of: draft.password) {
+            .onChange(of: SentText(draft.password)) {
                 onEdit()
             }
         case .sshKey:
@@ -280,7 +288,7 @@ struct ConnectionAuthStep: View {
                 )
                 .accessibilityIdentifier("onboarding.keyPassphrase")
             }
-            .onChange(of: draft.sshKeyPassphrase) {
+            .onChange(of: SentText(draft.sshKeyPassphrase)) {
                 keyImportError = nil
                 onEdit()
             }
