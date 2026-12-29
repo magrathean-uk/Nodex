@@ -234,6 +234,154 @@ struct StoreFailureSurfacingTests {
         #expect(output.trimmingCharacters(in: .whitespacesAndNewlines) == expected)
     }
 
+    /// Item 16 on a store that already holds a part of the old data and rows of its own. The servers are saved, the
+    /// metrics are not, and the next launch does the rest. The old data also repeats an ID.
+    @Test(.timeLimit(.minutes(5)))
+    func aRetryCompletesAPartlyFilledStoreWithoutDuplicates() throws {
+        let output = try SourceHarness.run(
+            sourceFiles: Self.modelSources + [
+                "Nodex/Models/Data/DataContainer.swift", "Nodex/Models/Data/DataMigration.swift",
+            ],
+            program: """
+            import Darwin
+            import Foundation
+            import SwiftData
+
+            struct Boom: Error {}
+            let serversKey = "com.nodex.servers", metricsKey = "com.nodex.metrics.history"
+            let markerKey = "com.nodex.swiftdata.migrated.v1"
+
+            func server(_ host: String, _ name: String, port: Int, id: UUID = UUID()) -> HostConfig {
+                HostConfig(
+                    id: id, displayName: name, groupName: "Lab", tags: ["a", "b"], hostname: host, port: port,
+                    username: "u", authMethod: .password(keychainID: "kc-" + name), pollIntervalSeconds: 30,
+                    alertLookbackMinutes: 5)
+            }
+            func metric(
+                _ second: TimeInterval, _ serverID: UUID, cpu: Double?, memory: Double?, id: UUID = UUID()
+            ) -> MetricRecord {
+                let time = Date(timeIntervalSinceReferenceDate: 800_000_000 + second)
+                return MetricRecord(
+                    id: id, serverId: serverID, timestamp: time, cpuUsage: cpu, memoryUsage: memory, diskUsage: 3,
+                    cpuTemperature: 41, networkRxBytes: 5, networkTxBytes: 6,
+                    diskObservedAt: time.addingTimeInterval(-10), temperatureObservedAt: time.addingTimeInterval(-20))
+            }
+            func text(_ row: MetricRecord) -> String {
+                let time = row.timestamp.timeIntervalSinceReferenceDate
+                let values: [Any?] = [
+                    row.cpuUsage, row.memoryUsage, row.diskUsage, row.cpuTemperature, row.networkRxBytes,
+                    row.networkTxBytes, row.diskObservedAt?.timeIntervalSinceReferenceDate,
+                    row.temperatureObservedAt?.timeIntervalSinceReferenceDate,
+                ]
+                let read = values.map { value in value.map { "\\($0)" } ?? "nil" }.joined(separator: "/")
+                return "\\(time) \\(row.id) \\(row.serverId) \\(read)"
+            }
+
+            Task { @MainActor in
+                do {
+                    let directory = FileManager.default.temporaryDirectory
+                        .appendingPathComponent("nodex-partial-\\(UUID().uuidString)", isDirectory: true)
+                    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                    let store = directory.appendingPathComponent("Nodex.store")
+                    let suite = "nodex-partial-\\(UUID().uuidString)"
+                    let defaults = UserDefaults(suiteName: suite)!
+
+                    // On disk: a server that the user renamed since, its first metric, and a server with a metric
+                    // that the old data does not know.
+                    let own = server("own.example", "own", port: 2201)
+                    let renamed = server("a.example", "renamed", port: 2202)
+                    let added = server("b.example", "b", port: 2203), last = server("c.example", "c", port: 2204)
+                    let ownMetric = metric(0, own.id, cpu: 9, memory: 9)
+                    let stored = metric(1, renamed.id, cpu: 1, memory: 2)
+                    let zero = metric(2, added.id, cpu: 0, memory: nil), newest = metric(3, last.id, cpu: nil, memory: 0)
+                    do {
+                        let container = try DataContainer.openPersistentStore(url: store)
+                        for row in [own, renamed] { container.mainContext.insert(ServerConfigRecord(from: row)) }
+                        for row in [ownMetric, stored] { container.mainContext.insert(MetricRecordData(from: row)) }
+                        try container.mainContext.save()
+                    }
+
+                    // The old data: all of it, with the ID of one server and of one metric a second time.
+                    let servers = try JSONEncoder().encode([
+                        server("a.example", "a", port: 2202, id: renamed.id), added,
+                        server("again.example", "again", port: 2205, id: added.id), last,
+                    ])
+                    let metrics = try JSONEncoder().encode([
+                        stored, zero, metric(4, last.id, cpu: 77, memory: 77, id: zero.id), newest,
+                    ])
+                    func putOldDataBack() {
+                        defaults.set(servers, forKey: serversKey)
+                        defaults.set(metrics, forKey: metricsKey)
+                    }
+                    putOldDataBack()
+                    defaults.set("kept", forKey: "com.nodex.other")
+
+                    /// Opens the store anew, as a launch does, migrates, and counts the saves. `failing` is the
+                    /// number of the save that fails.
+                    @MainActor func launch(failing: Int? = nil) throws -> Int {
+                        let container = try DataContainer.openPersistentStore(url: store)
+                        // A context is only valid while its container lives.
+                        defer { withExtendedLifetime(container) {} }
+                        var saves = 0
+                        DataMigration.migrateIfNeeded(context: container.mainContext, defaults: defaults, save: {
+                            saves += 1
+                            if saves == failing { throw Boom() }
+                            try $0.save()
+                        })
+                        return saves
+                    }
+                    /// Opens the store anew and compares every row in it with the expected ones.
+                    @MainActor func report(_ step: String, saves: Int, metrics expected: [MetricRecord]) throws {
+                        let container = try DataContainer.openPersistentStore(url: store)
+                        defer { withExtendedLifetime(container) {} }
+                        let servers = try container.mainContext.fetch(FetchDescriptor<ServerConfigRecord>())
+                            .map { $0.toHostConfig() }.sorted { $0.port < $1.port }
+                        let metrics = try container.mainContext.fetch(FetchDescriptor<MetricRecordData>())
+                            .map { text($0.toMetricRecord()) }.sorted()
+                        let exact = (servers == [own, renamed, added, last], metrics == expected.map(text))
+                        let left = [serversKey, metricsKey].map { defaults.data(forKey: $0) != nil }
+                        print("RESULT:\\(step) saves=\\(saves) servers=\\(exact.0) metrics=\\(exact.1) left=\\(left) marked=\\(defaults.bool(forKey: markerKey))")
+                        if !exact.0 { print("  servers: \\(servers.map { $0.hostname + " " + $0.displayName })") }
+                        if !exact.1 { print("  metrics: \\(metrics)") }
+                    }
+
+                    try report("failed", saves: try launch(failing: 2), metrics: [ownMetric, stored])
+                    print("RESULT:unchanged=\\(defaults.data(forKey: metricsKey) == metrics)")
+                    let all = [ownMetric, stored, zero, newest]
+                    try report("retry", saves: try launch(), metrics: all)
+                    // The marker stops a later launch, even with old data there.
+                    putOldDataBack()
+                    try report("marked", saves: try launch(), metrics: all)
+                    // Without the marker the same data goes through once more and adds nothing.
+                    defaults.removeObject(forKey: markerKey)
+                    try report("again", saves: try launch(), metrics: all)
+                    print("RESULT:other=\\(defaults.string(forKey: "com.nodex.other") ?? "nil")")
+
+                    defaults.removePersistentDomain(forName: suite)
+                    try? FileManager.default.removeItem(at: directory)
+                    exit(0)
+                } catch {
+                    print(error)
+                    exit(1)
+                }
+            }
+            dispatchMain()
+            """,
+            linkNodexCore: true
+        )
+
+        let expected = [
+            "failed saves=2 servers=true metrics=true left=[false, true] marked=false",
+            "unchanged=true",
+            "retry saves=1 servers=true metrics=true left=[false, false] marked=true",
+            "marked saves=0 servers=true metrics=true left=[true, true] marked=true",
+            "again saves=2 servers=true metrics=true left=[false, false] marked=true",
+            "other=kept",
+        ].map { "RESULT:" + $0 }
+        let results = output.split(whereSeparator: \.isNewline).map(String.init).filter { $0.hasPrefix("RESULT:") }
+        #expect(results == expected, "\(output)")
+    }
+
     // MARK: - Source shape (comments and strings stripped, so a commented-out call cannot satisfy these)
 
     @Test
