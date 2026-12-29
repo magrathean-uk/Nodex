@@ -73,4 +73,12 @@ struct SettingsOutcomeWiringTests {
         #expect(monitoring.contains("SettingsScopeLabel.serverTitle(active.displayName)"))
         #expect(monitoring.contains("SettingsScopeLabel.globalTitle"))
     }
+
+    /// Issue #272: name and target can be the same on two uptime rows, so the row also shows the expected status.
+    @Test
+    func uptimeRowsShowTheExpectedStatus() throws {
+        let editor = try Self.read("Nodex/UI/Screens/Settings/Tools/UptimeCheckEditor.swift")
+        let row = try #require(editor.components(separatedBy: "CardRow(").dropFirst().first)
+        #expect(row.prefix(200).contains("value: check.typeSummary"))
+    }
 }

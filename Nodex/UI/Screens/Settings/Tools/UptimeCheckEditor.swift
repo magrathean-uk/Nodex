@@ -26,7 +26,7 @@ struct UptimeCheckEditor: View {
                 CardRow(
                     title: check.name,
                     subtitle: check.name == check.target ? nil : check.target,
-                    value: check.kind.title
+                    value: check.typeSummary
                 )
                 .swipeActions {
                     Button("Delete", role: .destructive) { delete(check) }
