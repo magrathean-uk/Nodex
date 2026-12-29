@@ -238,6 +238,33 @@ struct DemoModeDisableTests {
                 print(try stray("tmux", edit: { $0.tmuxEnabled = true }, secret: nil))
                 print(try stray("credential", edit: { _ in }, secret: "real-password"))
 
+                // Each credential slot on its own, the other two empty: stored, or on a locked device that cannot say.
+                // Either keeps the row; once that slot is empty too, the next launch removes it.
+                for (slot, id) in [
+                    ("auth", KeychainID.auth(for: demoID)), ("passphrase", KeychainID.authPassphrase(for: demoID)),
+                    ("sudo", KeychainID.sudo(for: demoID)),
+                ] {
+                    for answer in ["present", "unknown"] {
+                        let name = "\\(slot)-\\(answer)"
+                        let secrets = MemorySecureStore()
+                        var (store, container) = try launch(name, secrets: secrets)
+                        store.add(demo)
+                        try secrets.save(id: id, data: Data("secret".utf8))
+                        if answer == "unknown" { secrets.locked = [id] }
+                        _ = container
+                        (store, container) = try launch(name, secrets: secrets)
+                        let removed = loadPurge(store, demo)
+                        (store, container) = try launch(name, secrets: secrets)
+                        let present = store.server(for: demoID) == demo
+                        let kept = secrets.has(id)
+                        secrets.locked = []
+                        secrets.delete(id: id)
+                        let removedWhenEmpty = loadPurge(store, demo)
+                        (store, container) = try launch(name, secrets: secrets)
+                        print("slot-\\(name):removed=\\(removed),present=\\(present),item=\\(kept),removedWhenEmpty=\\(removedWhenEmpty),servers=\\(store.servers.count)")
+                    }
+                }
+
                 // Round 2, finding 3: an older build saved the demo row edited into a real password
                 // server. After the upgrade: load, Start Demo, Exit, relaunch.
                 do {
@@ -294,6 +321,12 @@ struct DemoModeDisableTests {
         "edited:removed=false,presentAfterRelaunch=true,servers=2,secret=false",
         "tmux:removed=false,presentAfterRelaunch=true,servers=2,secret=false",
         "credential:removed=false,presentAfterRelaunch=true,servers=2,secret=true",
+        "slot-auth-present:removed=false,present=true,item=true,removedWhenEmpty=true,servers=0",
+        "slot-auth-unknown:removed=false,present=true,item=true,removedWhenEmpty=true,servers=0",
+        "slot-passphrase-present:removed=false,present=true,item=true,removedWhenEmpty=true,servers=0",
+        "slot-passphrase-unknown:removed=false,present=true,item=true,removedWhenEmpty=true,servers=0",
+        "slot-sudo-present:removed=false,present=true,item=true,removedWhenEmpty=true,servers=0",
+        "slot-sudo-unknown:removed=false,present=true,item=true,removedWhenEmpty=true,servers=0",
         "r2f3:purged=false,started=false,unchanged=true,kept=true,password=true",
         "r2f4:removed=false,present=true,sudo=true",
     ]

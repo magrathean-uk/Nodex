@@ -88,9 +88,10 @@ struct ServerPersistenceOrderTests {
                 store.load()
                 return store.servers
             }
-            @MainActor func hasSecrets(_ server: HostConfig) -> Bool {
-                vault.readString(id: KeychainID.auth(for: server.id)) != nil
-                    && vault.readString(id: KeychainID.sudo(for: server.id)) != nil
+            /// The two items the row references, each on its own.
+            @MainActor func savedItems(of server: HostConfig) -> String {
+                func has(_ id: String?) -> Bool { id.flatMap { vault.readString(id: $0) } != nil }
+                return "auth=\\(has(server.authMethod.keychainSecretID)),sudo=\\(has(server.sudoKeychainID))"
             }
 
             // #14: the delete's save is refused. Row, secrets, trust and favourite all stay; once saves work
@@ -104,10 +105,29 @@ struct ServerPersistenceOrderTests {
                 rig.store.setModelContext(rig.readOnly.mainContext)
                 let first = rig.store.delete(server.id, metricsStore: MetricsStore.shared)
                 let pending = try rig.readOnly.mainContext.fetch(FetchDescriptor<ServerConfigRecord>()).map { $0.toHostConfig() }
-                print("delFail:result=\\(first),memory=\\(rig.store.server(for: server.id) == server),pending=\\(pending == [server]),durable=\\(try durable(rig) == [server]),secrets=\\(hasSecrets(server)),trust=\\(try trusted("db.example")),favourite=\\(rig.store.isFavorite(server.id))")
+                print("delFail:result=\\(first),memory=\\(rig.store.server(for: server.id) == server),pending=\\(pending == [server]),durable=\\(try durable(rig) == [server]),\\(savedItems(of: server)),trust=\\(try trusted("db.example")),favourite=\\(rig.store.isFavorite(server.id))")
                 rig.store.setModelContext(rig.writable.mainContext)
                 let second = rig.store.delete(server.id, metricsStore: MetricsStore.shared)
-                print("delRetry:result=\\(second),rows=\\(try durable(rig).count),secrets=\\(hasSecrets(server)),trust=\\(try trusted("db.example")),favourite=\\(rig.store.isFavorite(server.id))")
+                print("delRetry:result=\\(second),rows=\\(try durable(rig).count),\\(savedItems(of: server)),trust=\\(try trusted("db.example")),favourite=\\(rig.store.isFavorite(server.id))")
+            }
+
+            // The same for a row that still references older item IDs, because they could not be moved. The Keychain
+            // cleanup falls back to the usual IDs when it is given none, so only a row like this shows that the
+            // delete passes both references.
+            do {
+                let rig = try rig("deleteOldIDs")
+                var server = try makeServer("root")
+                try vault.saveString("old-pw", id: "old-auth")
+                try vault.saveString("old-sudo", id: "old-sudo")
+                server.authMethod = .password(keychainID: "old-auth")
+                server.sudoKeychainID = "old-sudo"
+                rig.store.add(server)
+                rig.store.setModelContext(rig.readOnly.mainContext)
+                let first = rig.store.delete(server.id, metricsStore: MetricsStore.shared)
+                print("delOldFail:result=\\(first),\\(savedItems(of: server))")
+                rig.store.setModelContext(rig.writable.mainContext)
+                let second = rig.store.delete(server.id, metricsStore: MetricsStore.shared)
+                print("delOldRetry:result=\\(second),\\(savedItems(of: server))")
             }
 
             // #30: a saved host change forgets the old host and port; a refused one, an untouched one, a
@@ -181,8 +201,10 @@ struct ServerPersistenceOrderTests {
     """
 
     static let expected = [
-        "delFail:result=false,memory=true,pending=true,durable=true,secrets=true,trust=true,favourite=true",
-        "delRetry:result=true,rows=0,secrets=false,trust=false,favourite=false",
+        "delFail:result=false,memory=true,pending=true,durable=true,auth=true,sudo=true,trust=true,favourite=true",
+        "delRetry:result=true,rows=0,auth=false,sudo=false,trust=false,favourite=false",
+        "delOldFail:result=false,auth=true,sudo=true",
+        "delOldRetry:result=true,auth=false,sudo=false",
         "hostKept:untouched=true,case=true,trust=true",
         "hostBlank:saved=true,trust=true",
         "hostRefused:saved=false,host=DB.Example,trust=true",

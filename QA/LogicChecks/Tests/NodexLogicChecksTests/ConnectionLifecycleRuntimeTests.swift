@@ -428,6 +428,16 @@ struct ConnectionLifecycleRuntimeTests {
         ])
     }
 
+    /// The same for a connected server: the refusal keeps its connection and polling and tears nothing down, and
+    /// the delete that succeeds tears down exactly once.
+    @Test(.timeLimit(.minutes(5)))
+    func refusedDeleteKeepsTheConnectionAndItsPolling() throws {
+        try Self.expectLines([
+            "refused-live result=false selected=true state=connected same-loop=true polled-again=true features=services teardowns=0",
+            "refused-live-retry result=true selected=true state=disconnected polling=false features=none teardowns=1",
+        ])
+    }
+
     /// An ssh_config import adds rows only: the connected server stays selected and connected, and the new
     /// ones wait for credentials. With no server selected, the first imported one is. A key path that an
     /// earlier version imported asks for the key instead of failing at sign-in.
@@ -1630,6 +1640,31 @@ struct ConnectionLifecycleRuntimeTests {
         print("refused-delete-retry result=\(retryResult) selected=\(model.selectedServerID == other.id) held=\(model.sshClient.isHeld(id)) overrides=\(model.alertOverridesByServerID[id] != nil) servers=\(model.servers.count)")
     }
 
+    /// The same with the server connected: a refused delete ends neither the connection nor its polling, and the
+    /// delete that succeeds closes the connection once. `closed` records every teardown that reaches the transport.
+    @MainActor func refusedDeleteKeepsTheConnection() async {
+        let model = makeModel("refused-live")
+        let other = addServer(model, "refused-live2")
+        let id = model.hostConfig.id
+        await model.connect()
+        model.startServicesPolling()  // ServicesView.onAppear
+        await waitFor(4) { model.monitoringService.polls >= 1 }
+        await pause()
+        let closed = await model.sshClient.base.closed.count
+        let loop = model.pollTaskToken
+        model.serverStore.refuseDelete = true
+        let refusedResult = model.deleteServer(id)
+        let sameLoop = model.pollTaskToken == loop && model.pollTask?.isCancelled == false
+        let polled = model.monitoringService.polls
+        await waitFor(8) { model.monitoringService.polls > polled }  // the loop still runs
+        print("refused-live result=\(refusedResult) selected=\(model.selectedServerID == id) state=\(state(model)) same-loop=\(sameLoop) polled-again=\(model.monitoringService.polls > polled) features=\(polls(model)) teardowns=\(await model.sshClient.base.closed.count - closed)")
+        model.serverStore.refuseDelete = false
+        let retryResult = model.deleteServer(id)
+        await waitFor(4) { model.pendingDisconnectTeardownTask == nil }
+        await pause()  // a second teardown would arrive here
+        print("refused-live-retry result=\(retryResult) selected=\(model.selectedServerID == other.id) state=\(state(model)) polling=\(model.pollTask != nil) features=\(polls(model)) teardowns=\(await model.sshClient.base.closed.count - closed)")
+    }
+
     @MainActor func importBesideAConnectedServer() async {
         let hosts = [
             SSHConfigHostCandidate(alias: "c", hostname: "c.example", username: "ops", identityFile: "~/.ssh/id_ed25519"),
@@ -2045,6 +2080,7 @@ struct ConnectionLifecycleRuntimeTests {
                 await closeDuringPromptThenAccept()
             }
             group.addTask { await refusedDeleteKeepsTheServer() }
+            group.addTask { await refusedDeleteKeepsTheConnection() }
             group.addTask { await importBesideAConnectedServer() }
             group.addTask { await retryOfferedAfterSwitchToHeldServer() }
             group.addTask { await servicesResultAfterHold() }
