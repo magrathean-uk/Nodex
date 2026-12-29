@@ -190,21 +190,24 @@ final class FleetSummaryPolicyTests: XCTestCase {
     func testATickBuildsOneBoardForAnyNumberOfGroupCards() {
         let members = (0..<20).map { member("server \($0)", group: "Group \($0 / 2)") }
         let index = FleetSummaryIndex(members: members)
+        let groupIDs = index.groupIDs(filter: .all)
+        XCTAssertEqual(groupIDs.count, 10)
         for tick in 1...3 {
             let date = now.addingTimeInterval(Double(tick) * 15)
             _ = index.board(filter: .all, now: date, pollInterval: interval)
-            for id in index.groupIDs(filter: .all) {
+            for id in groupIDs {
                 XCTAssertNotNil(index.group(id, filter: .all, now: date, pollInterval: interval))
             }
             XCTAssertEqual(index.boardBuildCount, tick)
-            XCTAssertEqual(index.groupComputeCount, tick * 10)
+            // No reading can pass a freshness limit, so the original summaries still hold at every tick.
+            XCTAssertEqual(index.groupComputeCount, groupIDs.count)
         }
-        // One new reading in the same period: one group is summarised again, whoever asks first.
+        // One new reading: only its group is summarised again, without building a board.
         index.setReadings(readings(age: 1), for: members[0].id)
-        for id in index.groupIDs(filter: .all) {
+        for id in groupIDs {
             _ = index.group(id, filter: .all, now: now.addingTimeInterval(45), pollInterval: interval)
         }
-        XCTAssertEqual(index.groupComputeCount, 31)
+        XCTAssertEqual(index.groupComputeCount, groupIDs.count + 1)
         XCTAssertEqual(index.boardBuildCount, 3)
     }
 
