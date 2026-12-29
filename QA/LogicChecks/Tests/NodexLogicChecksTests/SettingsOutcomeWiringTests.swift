@@ -120,9 +120,7 @@ struct SettingsOutcomeWiringTests {
                 }
             }
 
-            let base = FileManager.default.temporaryDirectory
-                .appendingPathComponent("nodex-diagnostics-test-\(UUID().uuidString)", isDirectory: true)
-            try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+            let base = harnessDirectory
             // A file where the folder should be refuses every write.
             let blocked = base.appendingPathComponent("blocked")
             try Data().write(to: blocked)
@@ -164,7 +162,6 @@ struct SettingsOutcomeWiringTests {
             func check(_ condition: Bool, _ what: String) {
                 guard !condition else { return }
                 print("FAILED: \\(what)")
-                try? FileManager.default.removeItem(at: base)
                 exit(1)
             }
 
@@ -209,7 +206,6 @@ struct SettingsOutcomeWiringTests {
                 check(screen.report.isEmpty && screen.share == nil && !screen.isWorking, "a switch drops the report")
                 check(spoken().count == 2, "a dropped report announces nothing")
             }
-            try FileManager.default.removeItem(at: base)
             print("ok")
             """
         #expect(try SourceHarness.run(sourceFiles: [], program: program, linkNodexCore: true).hasSuffix("ok\n"))

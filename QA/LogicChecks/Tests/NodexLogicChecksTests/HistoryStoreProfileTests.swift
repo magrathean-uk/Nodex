@@ -88,10 +88,7 @@ struct HistoryStoreProfileTests {
             for block in blocks { free(block) }
             let counted = probe.allocations >= 1 && probe.kilobytes >= 1024 && probe.kilobytes < 1100
 
-            let folder = FileManager.default.temporaryDirectory
-                .appendingPathComponent("nodex-history-profile-\\(UUID().uuidString)", isDirectory: true)
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            defer { try? FileManager.default.removeItem(at: folder) }
+            let folder = harnessDirectory
             let container = try ModelContainer(
                 for: Schema([MetricRecordData.self]),
                 configurations: [ModelConfiguration(url: folder.appendingPathComponent("history.store"))])

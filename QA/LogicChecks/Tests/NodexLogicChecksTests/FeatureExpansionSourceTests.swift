@@ -177,6 +177,12 @@ struct FeatureExpansionSourceTests {
         let program = """
             import NodexCore
 
+            #if os(Linux)
+            extension String {
+                init(localized: String) { self = localized }
+            }
+            #endif
+
             enum AccessibilityNotification {
                 nonisolated(unsafe) static var spoken: [String] = []
                 struct Announcement {
@@ -203,7 +209,7 @@ struct FeatureExpansionSourceTests {
                 var loads = 0
                 var search = ""
                 var windowMinutes = 180
-                var windowEnd: Date?
+                var pager = ContainerLogPager()
                 var saveProblem: String?
                 func loadLogs() async { loads += 1 }
 

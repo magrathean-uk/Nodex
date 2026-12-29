@@ -74,9 +74,7 @@ struct SSHConfigImportStoreTests {
             let schema = Schema([
                 ServerConfigRecord.self, MetricRecordData.self, KnownHostKeyRecord.self, KnownHostTrustEventRecord.self,
             ])
-            let temp = FileManager.default.temporaryDirectory.appendingPathComponent("nodex-import-\\(UUID().uuidString)")
-            try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
-            defer { try? FileManager.default.removeItem(at: temp) }
+            let temp = harnessDirectory
             func open(allowsSave: Bool) throws -> ModelContainer {
                 try ModelContainer(for: schema, configurations: [ModelConfiguration(
                     "import", schema: schema, url: temp.appendingPathComponent("import.store"),
