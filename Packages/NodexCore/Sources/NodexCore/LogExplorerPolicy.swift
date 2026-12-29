@@ -135,9 +135,9 @@ public enum DockerLogExplorerPolicy {
                 in: "\(runtime.shellToken) logs \(window) \(target) 2>&1",
                 search: search, field: "Docker log search", lines: lineCount)
             // The runtime prints its error among the log lines, where the search drops it: one more read shows it.
-            return matches + " || { printf 'The log was not read completely.\\n'; "
+            return "\(DockerCommandPolicy.runtimePath); " + matches + " || { printf 'The log was not read completely.\\n'; "
                 + "\(runtime.shellToken) logs --tail 1 \(target) 2>&1; false; }"
         }
-        return "\(runtime.shellToken) logs --tail \(lineCount) \(window) \(target) 2>&1"
+        return "\(DockerCommandPolicy.runtimePath); \(runtime.shellToken) logs --tail \(lineCount) \(window) \(target) 2>&1"
     }
 }
