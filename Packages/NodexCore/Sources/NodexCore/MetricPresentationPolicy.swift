@@ -55,6 +55,20 @@ public enum MetricFormatPolicy {
         return scaled(bytesPerSecond, suffix: "/s")
     }
 
+    /// The link speed that sysfs reports, in megabits per second: 100 Mbps, 1 Gbps, 2.5 Gbps. Every digit stays, so an
+    /// adapter is never shown slower than it is. Nil when there is no usable speed: none read, no number, 0 or the -1
+    /// of a link that does not know its speed.
+    public static func linkSpeed(megabits reported: String?) -> String? {
+        guard let reported, let megabits = Int(reported), megabits > 0 else { return nil }
+        guard megabits >= 1_000 else { return "\(megabits) Mbps" }
+        var gigabits = "\(megabits / 1_000)"
+        if megabits % 1_000 > 0 {
+            gigabits += String(format: ".%03d", megabits % 1_000)
+            while gigabits.hasSuffix("0") { gigabits.removeLast() }
+        }
+        return "\(gigabits) Gbps"
+    }
+
     /// How long the server has been up, in its two largest units: "3 days, 5 hours". Nil when the server reported
     /// none, which reads as 0.
     public static func uptime(seconds: Int64) -> String? {

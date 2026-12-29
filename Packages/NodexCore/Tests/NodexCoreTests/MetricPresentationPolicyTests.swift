@@ -37,6 +37,23 @@ struct MetricPresentationPolicyTests {
         #expect(MetricFormatPolicy.compactPercent(46.9) == "47%")
     }
 
+    @Test func linkSpeedKeepsEveryDigit() {
+        let speeds = [
+            ("100", "100 Mbps"), ("999", "999 Mbps"), ("1000", "1 Gbps"), ("2500", "2.5 Gbps"), ("5000", "5 Gbps"),
+            ("10000", "10 Gbps"), ("12500", "12.5 Gbps"), ("1050", "1.05 Gbps"), ("1001", "1.001 Gbps"),
+        ]
+        for (reported, shown) in speeds {
+            #expect(MetricFormatPolicy.linkSpeed(megabits: reported) == shown)
+        }
+        #expect(MetricFormatPolicy.linkSpeed(megabits: "\(Int.max)") != nil)
+    }
+
+    @Test func linkSpeedWithoutAUsableReadingIsNil() {
+        for reported in [nil, "", "0", "-1", "-2500", "fast", "2.5", "2500 Mb/s", "99999999999999999999"] {
+            #expect(MetricFormatPolicy.linkSpeed(megabits: reported) == nil)
+        }
+    }
+
     @Test func uptimeNamesItsTwoLargestUnits() {
         #expect(MetricFormatPolicy.uptime(seconds: 0) == nil)
         #expect(MetricFormatPolicy.uptime(seconds: 42) == "Under a minute")

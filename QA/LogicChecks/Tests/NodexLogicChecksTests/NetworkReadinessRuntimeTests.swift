@@ -1,8 +1,8 @@
 import Foundation
 import Testing
 
-/// Issues #48 and #54: the app's own interface parser, the rate/metadata merges and the stream monitor's
-/// frame rule are cut from the app source by name and run on synthetic output.
+/// Issues #48, #54 and #182: the app's own interface parser, the rate/metadata merges, the list's speed text and the
+/// stream monitor's frame rule are cut from the app source by name and run on synthetic output.
 struct NetworkReadinessRuntimeTests {
     static let output: Result<[String], any Error> = Result {
         func decl(_ start: String, in path: String) throws -> String {
@@ -17,6 +17,7 @@ struct NetworkReadinessRuntimeTests {
         let pollMembers = try ["nonisolated static func rateAwareNetwork(", "nonisolated static func keepingRates("]
             .map { try decl($0, in: polling) }
         let sample = try decl("struct NetworkInterfaceSample: Identifiable, Equatable, Sendable {", in: "Nodex/Models/Models.swift")
+        let rowType = try decl("var interfaceType: String {", in: "Nodex/UI/Screens/Network/NetworkView.swift")
         let program = """
             import Foundation
             import NodexCore
@@ -26,6 +27,10 @@ struct NetworkReadinessRuntimeTests {
             }
             enum PollingService {
             \(pollMembers.joined(separator: "\n\n"))
+            }
+            struct Row {
+                let interface: NetworkInterfaceSample
+                \(rowType)
             }
             \(scenarios)
             """
@@ -73,6 +78,27 @@ struct NetworkReadinessRuntimeTests {
     let polled = [sample(100, speed: "1000")]
     let merged = PollingService.keepingRates(of: streamed, in: polled)
     print("merge rx=\(merged[0].rxBytesPerSec ?? -1) speed=\(merged[0].speed ?? "nil")")
+
+    // Each speed as the kernel prints it, as the detail and the list show it. The last interface reports none.
+    let speeds = ["0", "-1", "fast", "100", "999", "1000", "2500", "5000", "10000", "12500"]
+    let speedDev = "h1\nh2\n" + (0...speeds.count).map { "  if\($0): 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n" }.joined()
+    func interfaces(speedRaw: String?) -> [NetworkInterfaceSample] {
+        Parsers.parseInterfaces(
+            netDevRaw: speedDev, ipAddrRaw: "", netSpeedRaw: speedRaw, previousNetDevRaw: nil, intervalSeconds: 1,
+            defaultRouteIface: nil)
+    }
+    func show(_ step: String, _ list: [NetworkInterfaceSample]) {
+        for (index, reported) in (speeds + ["none"]).enumerated() {
+            guard let interface = list.first(where: { $0.name == "if\(index)" }) else { continue }
+            print("\(step) \(reported): \(interface.displaySpeed) | \(Row(interface: interface).interfaceType)")
+        }
+    }
+    let slowPoll = interfaces(
+        speedRaw: speeds.enumerated().map { "/sys/class/net/if\($0.offset)/speed:\($0.element)" }.joined(separator: "\n"))
+    show("slowPoll", slowPoll)
+    // A fast poll reads no speeds; a core poll during streaming keeps only the rates of the stream.
+    show("fastPoll", PollingService.rateAwareNetwork(from: interfaces(speedRaw: nil), previous: slowPoll))
+    show("streaming", PollingService.keepingRates(of: interfaces(speedRaw: nil), in: slowPoll))
     """#
 
     @Test func linkStateComesFromReportedOperstate() throws {
@@ -91,6 +117,24 @@ struct NetworkReadinessRuntimeTests {
     @Test func corePollDuringStreamingKeepsNewerRatesAndTakesMetadata() throws {
         let lines = try Self.output.get()
         #expect(lines.contains("merge rx=900.0 speed=1000"))
+    }
+
+    @Test(arguments: ["slowPoll", "fastPoll", "streaming"])
+    func listAndDetailShowTheExactLinkSpeed(step: String) throws {
+        let lines = try Self.output.get()
+        let expected = [
+            ("100", "100 Mbps"), ("999", "999 Mbps"), ("1000", "1 Gbps"), ("2500", "2.5 Gbps"), ("5000", "5 Gbps"),
+            ("10000", "10 Gbps"), ("12500", "12.5 Gbps"),
+        ]
+        for (reported, shown) in expected {
+            #expect(lines.contains("\(step) \(reported): \(shown) | Adapter • \(shown)"))
+        }
+        for reported in ["0", "-1", "fast", "none"] {
+            #expect(lines.contains("\(step) \(reported): Unknown | Adapter"))
+        }
+        let detail = try ConnectionLifecycleRuntimeTests.declaration(
+            "private func linkStatusSection(", in: "Nodex/UI/Screens/Network/NetworkView.swift")
+        #expect(detail.contains(#"CardRow(title: "Max Speed", value: interface.displaySpeed)"#))
     }
 
     @Test func routineRefreshesReuseCataloguesOrderAndRows() throws {
