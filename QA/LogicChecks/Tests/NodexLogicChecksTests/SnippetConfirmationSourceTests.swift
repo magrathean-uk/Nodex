@@ -31,12 +31,16 @@ struct SnippetConfirmationSourceTests {
         // Two callers only: the insert-only tap and the confirm button.
         #expect(code.components(separatedBy: "settings.runSnippet(").count == 3)
         #expect(arms[0].components(separatedBy: "settings.runSnippet(").count == 2)
-        // The one confirm call sits in the Send button's own closure, not Cancel's.
-        let send = SourceScan.block(after: "Button(pending.confirmation.confirmLabel)", in: code)
-        #expect(send.contains("confirm(pending)"), "\(send)")
-        let cancel = SourceScan.block(after: "role: .cancel)", in: code)
-        #expect(!cancel.contains("confirm("), "\(cancel)")
-        #expect(!cancel.contains("runSnippet("), "\(cancel)")
+        // Within this dialog alone, because other tools have a Cancel button too: the Send button makes the one
+        // confirm call and Cancel does nothing. Without white space, so that no spelling of a call is missed.
+        let dialog = try ConnectionLifecycleRuntimeTests.declaration(
+            "presenting: pendingSnippet", in: "Nodex/UI/Screens/Settings/Tools/SnippetsToolView.swift")
+        let buttons = DestructiveActionConfirmationSourceTests.stripCommentsAndStrings(dialog)
+            .filter { !$0.isWhitespace }
+        #expect(buttons.contains("Button(pending.confirmation.confirmLabel){confirm(pending)}"), "\(buttons)")
+        #expect(buttons.contains(#"Button("",role:.cancel){}"#), "\(buttons)")
+        #expect(buttons.components(separatedBy: "confirm(").count == 2, "\(buttons)")
+        #expect(!buttons.contains("runSnippet("), "\(buttons)")
     }
 
     @Test

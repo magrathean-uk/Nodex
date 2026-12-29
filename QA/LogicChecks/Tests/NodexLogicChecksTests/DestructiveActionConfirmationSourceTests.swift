@@ -107,15 +107,22 @@ struct DestructiveActionConfirmationSourceTests {
         // The prompt captures the server ID with the name; confirming re-checks the ID first.
         #expect(Self.arm(tap, "case .confirm(").contains("PendingPowerAction("))
         #expect(Self.arm(tap, "case .confirm(").contains("serverID: settings.powerTargetID"))
-        let gate = confirmed.range(of: "confirmOutcome(")
-        #expect(gate != nil)
         #expect(confirmed.contains("activeServerID: settings.powerTargetID"))
         #expect(!confirmed.contains("entitled") && !confirmed.contains("paywall"))
-        #expect(Self.arm(confirmed, "case .dismiss:").contains("pendingPowerConfirmation = nil"))
-        if let gate, let read = confirmed.range(of: "getSudoPassword"), let sheet = confirmed.range(of: "showPowerActionAlert = true") {
-            #expect(gate.lowerBound < read.lowerBound)
-            #expect(gate.lowerBound < sheet.lowerBound)
+        // A dismissed prompt leaves the function there, before the action is selected, a password read or anything sent.
+        #expect(Self.matches(Self.arm(confirmed, "case .dismiss:"), #"^\s*pendingPowerConfirmation = nil\s*return\s*$"#))
+        let gate = try #require(confirmed.range(of: "confirmOutcome("))
+        let exit = try #require(confirmed.range(of: "return", range: gate.upperBound..<confirmed.endIndex))
+        for step in ["selectedPowerAction = confirmed", "getSudoPassword", "performPowerAction(", "showPowerActionAlert = true"] {
+            let first = try #require(confirmed.range(of: step), "\(step)")
+            #expect(exit.upperBound < first.lowerBound, "\(step)")
         }
+        // A saved password sends once and does nothing else. The sheet opens only without one, inside the else block,
+        // which ends the function: open after a send as well, it would let the user send a second time.
+        #expect(Self.occurrences(confirmed, "performPowerAction(") == 1)
+        #expect(Self.occurrences(confirmed, "showPowerActionAlert = true") == 1)
+        #expect(Self.matches(confirmed, #"if let saved = await settings\.getSudoPassword\(\) \{\s*performPowerAction\([^(){}]*\)\s*\} else \{[^{}]*\{[^{}]*showPowerActionAlert = true[^{}]*\}\s*\}\s*\}\s*$"#))
+        #expect(code.contains(".sheet(isPresented: $showPowerActionAlert)"))
         // An active-server change while the prompt is open dismisses it.
         #expect(Self.matches(code, #"onChange\(of: settings\.powerTargetID\)[^}]*isCurrent\(shownServerID:[^}]*pendingPowerConfirmation = nil"#))
         // Reached from the confirmed route and from the password sheet, which only opens after it.
