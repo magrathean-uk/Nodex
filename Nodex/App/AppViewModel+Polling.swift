@@ -356,7 +356,11 @@ extension AppViewModel {
         if stopForHostKeyFailure(error, serverID: serverID) { return }
         // The user disconnected meanwhile: the error says nothing about a connection that is wanted.
         guard selectedServerID == serverID, !isManuallyDisconnected else { return }
-        consecutiveFailures += 1
+        // The poll loop and every refresh that joined its poll get here with the same failure.
+        if countedFailedPoll != inFlightPollOnceToken {
+            countedFailedPoll = inFlightPollOnceToken
+            consecutiveFailures += 1
+        }
         if !hasConnectedOnce {
             if connectionState != .connecting {
                 connectionState = .connecting

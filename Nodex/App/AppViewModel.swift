@@ -220,8 +220,14 @@ final class AppViewModel {
     /// The one catch-up of the background alerts that a return to the app started.
     @ObservationIgnored var alertCatchUpTask: Task<Void, Never>?
     var isSceneActive = true
+    /// Going to the background ended a poll loop that went on after a failed reading.
+    @ObservationIgnored var resumesPollingOnReturn = false
+    /// The poll loop that a return started again (`pollTaskToken`), until the app is left.
+    @ObservationIgnored var resumedPollLoop: UUID?
 
     var consecutiveFailures = 0
+    /// The failed poll that `consecutiveFailures` counted last (`inFlightPollOnceToken`).
+    @ObservationIgnored var countedFailedPoll: UUID?
     let maxConsecutiveFailures = 5
     let maxActionTranscriptEntries = 100
     /// The support bundles asked for since launch, which deletes the earlier ones.
