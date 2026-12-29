@@ -151,9 +151,6 @@ extension AppViewModel {
             serverId: serverID, cpu: readings.cpu, memory: readings.memory, disk: readings.disk,
             diskObservedAt: readings.diskObservedAt, timestamp: now)
         guard !isDemoMode else { return }
-        let hasNetwork = !fullSnapshot.interfaces.isEmpty
-        let totalRx = fullSnapshot.interfaces.reduce(Int64(0)) { SaturatingArithmetic.add($0, $1.rxTotalBytes) }
-        let totalTx = fullSnapshot.interfaces.reduce(Int64(0)) { SaturatingArithmetic.add($0, $1.txTotalBytes) }
 
         // The change test compares like with like: a field this poll did not measure keeps its earlier
         // value instead of counting as a drop to zero.
@@ -161,9 +158,7 @@ extension AppViewModel {
         let currentSnapshot = MetricPersistenceSnapshot(
             cpuUsage: readings.cpu ?? previous?.cpuUsage ?? 0,
             memoryUsage: readings.memory ?? previous?.memoryUsage ?? 0,
-            diskUsage: readings.disk ?? previous?.diskUsage ?? 0,
-            networkRxBytes: totalRx,
-            networkTxBytes: totalTx
+            diskUsage: readings.disk ?? previous?.diskUsage ?? 0
         )
         guard MetricPersistencePolicy.shouldPersist(
             now: now,
@@ -172,6 +167,10 @@ extension AppViewModel {
             previous: previous
         ) else { return }
 
+        // Only a stored row needs the totals, and most polls store none.
+        let hasNetwork = !fullSnapshot.interfaces.isEmpty
+        let totalRx = fullSnapshot.interfaces.reduce(Int64(0)) { SaturatingArithmetic.add($0, $1.rxTotalBytes) }
+        let totalTx = fullSnapshot.interfaces.reduce(Int64(0)) { SaturatingArithmetic.add($0, $1.txTotalBytes) }
         metricsStore.addRecord(
             serverId: serverID,
             cpu: readings.cpu,

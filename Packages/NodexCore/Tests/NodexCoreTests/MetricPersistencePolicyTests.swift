@@ -16,9 +16,7 @@ final class MetricPersistencePolicyTests: XCTestCase {
         MetricPersistenceSnapshot(
             cpuUsage: cpu,
             memoryUsage: mem,
-            diskUsage: disk,
-            networkRxBytes: 0,
-            networkTxBytes: 0
+            diskUsage: disk
         )
     }
 
