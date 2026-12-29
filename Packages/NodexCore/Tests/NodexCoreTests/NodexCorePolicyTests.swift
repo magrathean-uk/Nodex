@@ -135,9 +135,11 @@ struct NodexCorePolicyTests {
 
         try store.saveString("old", id: oldID)
         try store.saveString("phrase", id: CredentialIdentifiers.passphraseCompanion(for: oldID))
-        let migrated = try store.migrateSecret(from: oldID, to: newID)
+        let copied = try store.copySecret(from: oldID, to: newID)
 
-        #expect(migrated == newID)
+        #expect(copied == newID)
+        #expect(store.readString(id: oldID) == "old", "the saved server still reads it")
+        store.clearAuthSecret(id: oldID)
         #expect(store.readString(id: newID) == "old")
         #expect(store.readString(id: CredentialIdentifiers.passphraseCompanion(for: newID)) == "phrase")
         #expect(store.readData(id: oldID) == nil)
@@ -167,7 +169,7 @@ struct NodexCorePolicyTests {
         try store.saveString("phrase", id: CredentialIdentifiers.passphraseCompanion(for: oldID))
         backing.failSaves = [CredentialIdentifiers.passphraseCompanion(for: newID)]
 
-        #expect(throws: (any Error).self) { try store.migrateSecret(from: oldID, to: newID) }
+        #expect(throws: (any Error).self) { try store.copySecret(from: oldID, to: newID) }
         #expect(store.readString(id: oldID) == "key")
         #expect(store.readString(id: CredentialIdentifiers.passphraseCompanion(for: oldID)) == "phrase")
         // No staged copy is left for a later server delete to miss.
@@ -184,7 +186,7 @@ struct NodexCorePolicyTests {
         try store.saveString("phrase", id: CredentialIdentifiers.passphraseCompanion(for: oldID))
         backing.locked = [CredentialIdentifiers.passphraseCompanion(for: oldID)]
 
-        #expect(throws: (any Error).self) { try store.migrateSecret(from: oldID, to: newID) }
+        #expect(throws: (any Error).self) { try store.copySecret(from: oldID, to: newID) }
         backing.locked = []
         #expect(store.readString(id: oldID) == "key")
         #expect(store.readString(id: CredentialIdentifiers.passphraseCompanion(for: oldID)) == "phrase")
@@ -199,7 +201,7 @@ struct NodexCorePolicyTests {
         let legacyID = "legacy-password"
 
         try vault.saveString("secret", id: legacyID)
-        let stableID = try vault.migrateSecret(
+        let stableID = try vault.copySecret(
             from: legacyID,
             to: CredentialIdentifiers.auth(for: serverID)
         )

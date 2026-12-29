@@ -75,7 +75,7 @@ public protocol CredentialVault: Sendable {
     func readData(id: String) -> Data?
     func hasSecret(id: String?) -> Bool
     @discardableResult
-    func migrateSecret(from oldID: String, to newID: String) throws -> String
+    func copySecret(from oldID: String, to newID: String) throws -> String
     func saveAuthPassword(_ password: String, serverID: UUID) throws -> String
     func saveAuthKeyData(_ data: Data, passphrase: String?, serverID: UUID) throws -> String
     func savePassphrase(_ passphrase: String?, companionFor secretID: String) throws
@@ -120,14 +120,15 @@ public struct CredentialStore<Store: SecureStoreAdapter>: CredentialVault, Senda
         return secureStore.read(id: id) != nil
     }
 
+    /// Copies an item and its passphrase to `newID` and returns that ID. The caller deletes the old ones once the
+    /// saved server no longer reads them. Returns `oldID`, with nothing copied, when there is no such item.
     @discardableResult
-    public func migrateSecret(from oldID: String, to newID: String) throws -> String {
+    public func copySecret(from oldID: String, to newID: String) throws -> String {
         guard oldID != newID else { return oldID }
         guard let data = secureStore.read(id: oldID) else { return oldID }
         let oldPassphraseID = CredentialIdentifiers.passphraseCompanion(for: oldID)
         let newPassphraseID = CredentialIdentifiers.passphraseCompanion(for: newID)
-        // A passphrase that may exist but cannot be read aborts the move: the old ID keeps both
-        // items and the caller retries later.
+        // A passphrase that may exist but cannot be read aborts the copy, and the caller retries later.
         let passphraseData: Data?
         switch secureStore.presence(id: oldPassphraseID) {
         case .absent:
@@ -138,8 +139,7 @@ public struct CredentialStore<Store: SecureStoreAdapter>: CredentialVault, Senda
         case .unknown:
             throw CredentialStoreError.itemUnreadable
         }
-        // Copy both before deleting anything; a failed copy removes what it wrote, so no staged
-        // item outlives the old ID.
+        // A failed copy removes what it wrote, so no staged item outlives the old ID.
         do {
             try secureStore.save(id: newID, data: data)
             if let passphraseData {
@@ -152,8 +152,6 @@ public struct CredentialStore<Store: SecureStoreAdapter>: CredentialVault, Senda
             secureStore.delete(id: newPassphraseID)
             throw error
         }
-        secureStore.delete(id: oldPassphraseID)
-        secureStore.delete(id: oldID)
         return newID
     }
 
