@@ -35,14 +35,24 @@ struct HostKeyPromptQueueTests {
         let first = PromptEnvelope(host: "alpha")
         let second = PromptEnvelope(host: "beta")
         let third = PromptEnvelope(host: "gamma")
+        let fourth = PromptEnvelope(host: "delta")
 
-        state.enqueue(first)
-        state.enqueue(second)
-        state.enqueue(third)
-        state.respond(to: second.id)
+        for prompt in [first, second, third, fourth] { state.enqueue(prompt) }
+        state.respond(to: third.id)
 
         #expect(state.activePrompt == first)
-        #expect(state.queuedPrompts == [third])
+        #expect(state.queuedPrompts == [second, fourth])
+
+        // An ID that was answered before, or never asked about, changes nothing.
+        let afterRemoval = state
+        state.respond(to: third.id)
+        #expect(state == afterRemoval)
+        state.respond(to: UUID())
+        #expect(state == afterRemoval)
+
+        state.respond(to: first.id)
+        #expect(state.activePrompt == second)
+        #expect(state.queuedPrompts == [fourth])
     }
 
     /// Stand-ins the app's trust adapter (HostKeyTrusting.swift) needs, and saved host keys by host name.

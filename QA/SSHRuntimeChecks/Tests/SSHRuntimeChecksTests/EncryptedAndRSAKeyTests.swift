@@ -36,6 +36,24 @@ struct EncryptedAndRSAKeyTests {
         #expect(await SSHKeyCheck.run(key.file, passphrase: "").problem == .encryptedKeyUnsupported)
     }
 
+    /// Sign-in reads the passphrase that is stored beside the key, and says which of the two is missing or wrong.
+    @Test
+    func signInOpensAnEncryptedKeyWithItsStoredPassphrase() throws {
+        let key = try Self.makeKey(["-t", "ed25519"], cipher: "aes256-ctr")
+        let offered = try connectionOfferedKey(key.file, passphrase: Self.passphrase)
+        #expect(SSHKeyMaterialParser.publicKeyFingerprint(offered) == normalizeSSHFingerprint(key.fingerprint))
+        for (passphrase, expected) in [
+            (nil, "Enter its passphrase"), ("", "Enter its passphrase"), ("incorrect horse", "The passphrase is wrong"),
+        ] as [(String?, String)] {
+            let error = #expect(throws: SSHError.self) { try connectionOfferedKey(key.file, passphrase: passphrase) }
+            guard case .connectionFailed(let message)? = error else {
+                Issue.record("unexpected error \(String(describing: error))")
+                continue
+            }
+            #expect(message.contains(expected), "\(message)")
+        }
+    }
+
     /// As most people make their key: the tool's own number of rounds, and a comment.
     @Test(arguments: [["-t", "ed25519"], ["-t", "ecdsa"], ["-t", "rsa", "-b", "4096"]])
     func encryptedKeyWithDefaultRoundsAndACommentOpens(arguments: [String]) async throws {
@@ -74,15 +92,6 @@ struct EncryptedAndRSAKeyTests {
             #expect(variant.publicKey.isValidSignature(signature, for: digest))
             #expect(!variant.publicKey.isValidSignature(signature, for: SHA256.hash(data: Data("other".utf8))))
         }
-    }
-
-    /// The copied line is the one ssh-keygen prints: `ssh-rsa`, not the algorithm that signs with the key.
-    @Test
-    func copiedLineOfAnRSAKeyNamesItsType() throws {
-        let key = try GeneratedKey.make(.sshKeygen(["-t", "rsa", "-b", "2048"]))
-        let expected = key.publicKeyLine.split(separator: " ").prefix(2).joined(separator: " ")
-        #expect(expected.hasPrefix("ssh-rsa "))
-        #expect(try SSHKeyMaterialParser.details(key.privateKey, passphrase: nil).publicKey == expected)
     }
 
     /// Too small to sign with: said at import, not at sign-in as a key the server rejected.

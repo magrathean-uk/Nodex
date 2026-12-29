@@ -3,6 +3,7 @@ import Foundation
 import NIOConcurrencyHelpers
 import NIOEmbedded
 @preconcurrency import NIOSSH
+import NodexCore
 import Testing
 @testable import SSHRuntimeChecks
 
@@ -121,11 +122,15 @@ struct GeneratedKey: CustomStringConvertible {
 }
 
 /// The key the connection would offer: stored as imported key data and resolved through the
-/// app's real SSHAuthenticationCoordinator.createDelegate, then asked for its first offer.
-func connectionOfferedKey(_ data: Data) throws -> NIOSSHPrivateKey {
+/// app's real SSHAuthenticationCoordinator.createDelegate, then asked for its first offer. The passphrase is
+/// stored as the key's companion: none for nil, and an empty one as it is, which savePassphrase would leave out.
+func connectionOfferedKey(_ data: Data, passphrase: String? = nil) throws -> NIOSSHPrivateKey {
     let id = "sshkey-\(UUID().uuidString)"
+    defer { AppCredentialStore.live.clearAuthSecret(id: id) }  // the companion too
     try AppCredentialStore.live.saveData(data, id: id)
-    defer { AppCredentialStore.live.clearAuthSecret(id: id) }
+    if let passphrase {
+        try AppCredentialStore.live.saveString(passphrase, id: CredentialIdentifiers.passphraseCompanion(for: id))
+    }
     let host = HostConfig(authMethod: .keyData(keychainID: id))
     let delegate = try SSHAuthenticationCoordinator.createDelegate(for: host, tracker: nil)
 
@@ -172,7 +177,7 @@ func expectRefusedWithConversionHint(_ data: Data, passphrase: String? = nil) {
     } catch {
         Issue.record("unexpected error \(error)")
     }
-    #expect(throws: (any Error).self) { _ = try connectionOfferedKey(data) }
+    #expect(throws: (any Error).self) { _ = try connectionOfferedKey(data, passphrase: passphrase) }
     #expect(throws: (any Error).self) {
         _ = try SSHKeyMaterialParser.details(data, passphrase: passphrase).fingerprint
     }
@@ -397,12 +402,6 @@ struct ECPEMKeyFormatTests {
         GeneratedKey.Recipe.sshKeygen(["-t", "rsa", "-b", "2048", "-m", "PKCS8"]),
     ])
     func existingFormatsStillWorkEverywhere(_ recipe: GeneratedKey.Recipe) throws {
-        let key = try GeneratedKey.make(recipe)
-        try validatePrivateKeyData(key.privateKey)
-        #expect(
-            try SSHKeyMaterialParser.details(key.privateKey, passphrase: nil).fingerprint
-                == normalizeSSHFingerprint(key.fingerprint)
-        )
-        _ = try connectionOfferedKey(key.privateKey)
+        try expectAcceptedEverywhere(try GeneratedKey.make(recipe))
     }
 }
