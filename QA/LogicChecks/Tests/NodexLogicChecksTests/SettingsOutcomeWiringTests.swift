@@ -87,4 +87,123 @@ struct SettingsOutcomeWiringTests {
         #expect(monitoring.contains("SettingsScopeLabel.serverTitle(active.displayName)"))
         #expect(monitoring.contains("SettingsScopeLabel.globalTitle"))
     }
+
+    /// A report that cannot be shared stays on screen with the reason, also for VoiceOver, and the next success
+    /// offers it again. Runs the screen's own code around the real folder, tracker and policy.
+    @Test
+    func aDiagnosticsReportThatCannotBeSharedSaysWhy() throws {
+        let view = "Nodex/UI/Screens/Settings/Tools/DiagnosticsToolView.swift"
+        let body = try ConnectionLifecycleRuntimeTests.declaration("var body: some View", in: view)
+        #expect(body.contains("ShareLink(item: url)"))
+        #expect(body.contains("Text(problem)"))
+        let change = try ConnectionLifecycleRuntimeTests.declaration(
+            ".onChange(of: settings.selectedServerID) { _, serverID in", in: view)
+        let onChange = try #require(change.components(separatedBy: "serverID in").last).dropLast()
+
+        let program = """
+            import NodexCore
+
+            enum AccessibilityNotification {
+                nonisolated(unsafe) static var spoken: [String] = []
+                struct Announcement {
+                    let text: String
+                    init(_ text: String) { self.text = text }
+                    func post() { AccessibilityNotification.spoken.append(text) }
+                }
+            }
+
+            let base = FileManager.default.temporaryDirectory
+                .appendingPathComponent("nodex-diagnostics-test-\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+            // A file where the folder should be refuses every write.
+            let blocked = base.appendingPathComponent("blocked")
+            try Data().write(to: blocked)
+
+            enum ExportFolder {
+                nonisolated(unsafe) static var temporary = NodexCore.ExportFolder(root: base)
+            }
+
+            @MainActor final class Settings {
+                var selectedServerID: UUID? = UUID()
+                var text = "invented report"
+                var whilePreparing: () -> Void = {}
+                func localDiagnosticsReport() async -> String {
+                    let output = text
+                    await Task.yield()
+                    whilePreparing()
+                    return output
+                }
+            }
+
+            @MainActor final class Screen {
+                let settings = Settings()
+                var report = ""
+                var reportAt: Date?
+                var share: ReportShare?
+                var isWorking = false
+                var requests = ShareRequestTracker()
+
+                \(try ConnectionLifecycleRuntimeTests.declaration("private func clearReport()", in: view))
+                \(try ConnectionLifecycleRuntimeTests.declaration("private func generate() async", in: view))
+
+                func run() async { await generate() }
+                func select(_ serverID: UUID?) {
+                    settings.selectedServerID = serverID
+                    \(onChange)
+                }
+            }
+
+            func check(_ condition: Bool, _ what: String) {
+                guard !condition else { return }
+                print("FAILED: \\(what)")
+                try? FileManager.default.removeItem(at: base)
+                exit(1)
+            }
+
+            let screen = Screen()
+            let writable = ExportFolder.temporary
+            let refusing = NodexCore.ExportFolder(root: blocked)
+            func spoken() -> [String] { AccessibilityNotification.spoken }
+
+            await screen.run()
+            check(screen.share?.url != nil && screen.share?.problem == nil, "a report can be shared")
+            check(spoken().isEmpty, "a success announces no problem")
+
+            ExportFolder.temporary = refusing
+            await screen.run()
+            check(screen.report == "invented report" && screen.reportAt != nil, "the text stays visible")
+            check(screen.share == .notWritten && screen.share?.url == nil, "the earlier file is not offered")
+            check(spoken() == [ReportShare.notWritten.problem], "the failure is announced once")
+            check(!screen.isWorking, "a failure ends the progress")
+
+            ExportFolder.temporary = writable
+            screen.settings.text = "second invented report"
+            screen.settings.whilePreparing = { check(screen.share == nil, "a new run clears the message") }
+            await screen.run()
+            screen.settings.whilePreparing = {}
+            let url = screen.share?.url
+            check(url != nil && screen.share?.problem == nil, "a later success restores sharing")
+            check(try url.map { try String(contentsOf: $0, encoding: .utf8) } == "second invented report", "with its own text")
+            check(spoken().count == 1, "and is not announced as a failure")
+
+            screen.select(nil)
+            check(screen.report.isEmpty && screen.share == nil, "another selection clears the report")
+            await screen.run()
+            check(!screen.report.isEmpty && screen.share == .noServer, "without a server the text is still shown")
+            check(spoken().last == ReportShare.noServer.problem && spoken().count == 2, "and the reason is announced")
+
+            // Switching while a report is prepared drops it, whether or not its write would have failed.
+            for folder in [writable, refusing] {
+                ExportFolder.temporary = folder
+                screen.select(UUID())
+                screen.settings.whilePreparing = { screen.select(UUID()) }
+                await screen.run()
+                check(screen.report.isEmpty && screen.share == nil && !screen.isWorking, "a switch drops the report")
+                check(spoken().count == 2, "a dropped report announces nothing")
+            }
+            try FileManager.default.removeItem(at: base)
+            print("ok")
+            """
+        #expect(try SourceHarness.run(sourceFiles: [], program: program, linkNodexCore: true).hasSuffix("ok\n"))
+    }
 }
