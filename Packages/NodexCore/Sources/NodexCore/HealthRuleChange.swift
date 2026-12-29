@@ -21,9 +21,12 @@ public enum HealthRuleChange {
         }.keys)
     }
 
-    /// True when a rule is in force now that no earlier check can have read: a new one, or one with other values.
+    /// True when the last check is no full answer for the new rules. A rule is in force that no earlier check can
+    /// have read: a new one, or one with other values. Or the last rule in force went, so that only the connection
+    /// is checked from now on.
     public static func needsCheck(from old: [HealthRule], to new: [HealthRule]) -> Bool {
-        new.contains { $0.enabled && !old.contains($0) }
+        if new.contains(where: { $0.enabled && !old.contains($0) }) { return true }
+        return old.contains(where: \.enabled) && !new.contains(where: \.enabled)
     }
 
     /// Rules whose snooze or acknowledgement ends: they are gone, or watch something else now.

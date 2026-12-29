@@ -392,6 +392,37 @@ struct BackgroundSignInPolicyTests {
         #expect(row([], .accepted).notRechecked == nil)
     }
 
+    /// Without a sign-in, web and port rules can all pass, and that says nothing about a refused password. The row
+    /// may only read as all clear once a sign-in worked again.
+    @Test func anUnconfirmedSignInWarningIsNotAllClear() {
+        let firing = decide(.credentialRejected).newFiring
+        #expect(!firing.isEmpty)
+        func row(_ signIn: BackgroundSignInOutcome) -> HealthWidgetRow {
+            HealthWidgetRow.make(
+                serverID: UUID(), checkedAt: now, outcome: BackgroundProbeOutcome(sshReachable: true),
+                findings: [], skippedRuleIDs: [], firing: firing, signIn: signIn)
+        }
+        func summary(_ row: HealthWidgetRow) -> HealthWidgetSummary {
+            HealthWidgetSummary(
+                snapshot: HealthWidgetSnapshot(access: .unknown, rows: [row], expectedServerCount: 1), now: now)
+        }
+
+        let externalOnly = row(.notKnown)
+        #expect(externalOnly.status == .clear)
+        #expect(externalOnly.partial)
+        #expect(summary(externalOnly).display == .attention(.clear))
+        #expect(summary(externalOnly).worstUnconfirmedStatus == .warning)
+
+        // A row that an earlier version wrote carries the fault without the mark.
+        var stored = externalOnly
+        stored.partial = false
+        #expect(summary(stored).display == .attention(.clear))
+
+        let signedIn = row(.accepted)
+        #expect(!signedIn.partial)
+        #expect(summary(signedIn).display == .allClear)
+    }
+
     @Test func theNoteSaysWhatWasNotChecked() {
         let earlier = now.addingTimeInterval(-86_400)
         func note(_ rules: Date?, on: Bool = true, _ signIn: BackgroundSignInOutcome? = nil) -> String {
@@ -557,6 +588,33 @@ struct RulesInForceTests {
             from: [disk], to: [.threshold(id: disk.id, metric: .disk, warning: 70, critical: 95, enabled: true)]))
         #expect(!HealthRuleChange.needsCheck(from: [disk, port], to: [port]))
         #expect(!HealthRuleChange.needsCheck(from: [disk, port], to: [disk, port.settingEnabled(false)]))
+    }
+
+    /// Without a rule only the connection is checked, so the last full check no longer answers for the server.
+    @Test func losingTheLastEnabledRuleNeedsACheck() {
+        let disk = HealthRule.threshold(id: UUID(), metric: .disk, warning: 80, critical: 95, enabled: true)
+        let off = disk.settingEnabled(false)
+        let otherOff = HealthRule.portClosed(id: UUID(), port: 443, severity: .warning, enabled: false)
+        #expect(HealthRuleChange.needsCheck(from: [disk], to: []))
+        #expect(HealthRuleChange.needsCheck(from: [disk], to: [off]))
+        #expect(HealthRuleChange.needsCheck(from: [disk, otherOff], to: [otherOff]))
+        #expect(!HealthRuleChange.needsCheck(from: [], to: []))
+        #expect(!HealthRuleChange.needsCheck(from: [off], to: []))
+        #expect(!HealthRuleChange.needsCheck(from: [off, otherOff], to: [otherOff]))
+    }
+
+    /// The fault of a removed rule leaves quietly: nobody looked, so nothing may call it resolved.
+    @Test func losingTheLastEnabledRuleInventsNoRecovery() {
+        let disk = HealthRule.threshold(id: UUID(), metric: .disk, warning: 80, critical: 95, enabled: true)
+        let firing = ["disk": FiringAlert(ruleID: disk.id, title: "Disk", severity: .warning)]
+        for left in [[], [disk.settingEnabled(false)]] {
+            let outdated = HealthRuleChange.outdatedFindingIDs(firing: firing, from: [disk], to: left)
+            #expect(outdated == ["disk"])
+            let decision = AlertDeliveryPolicy.decide(
+                findings: [], previouslyFiring: firing.filter { !outdated.contains($0.key) }, overrides: [:],
+                configuredRuleIDs: AlertDeliveryPolicy.ruleIDsInForce(left.filter(\.enabled)))
+            #expect(decision.recovered.isEmpty)
+        }
     }
 }
 

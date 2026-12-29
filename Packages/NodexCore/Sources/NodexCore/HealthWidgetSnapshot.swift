@@ -66,7 +66,8 @@ public struct HealthWidgetRow: Codable, Equatable, Sendable {
     public var serverID: UUID
     public var checkedAt: Date
     public var status: HealthWidgetStatus
-    /// Some rules were skipped, facts were missing or no rule is on, so "clear" is not a full answer.
+    /// Some rules were skipped, facts were missing, no rule is on or a known fault was not looked at again, so
+    /// "clear" is not a full answer.
     public var partial: Bool
     /// The worst known status among the rules this check skipped: a fault that was firing and has
     /// not been measured since. `nil` when none is known, and in files written before it was kept.
@@ -111,7 +112,7 @@ public struct HealthWidgetRow: Codable, Equatable, Sendable {
             .map { Self.status(for: $0.severity) }.max()
         return HealthWidgetRow(
             serverID: serverID, checkedAt: checkedAt, status: status,
-            partial: !skippedRuleIDs.isEmpty || !hasEnabledRules,
+            partial: !skippedRuleIDs.isEmpty || !hasEnabledRules || notRechecked != nil,
             notRechecked: notRechecked)
     }
 
@@ -201,7 +202,7 @@ public struct HealthWidgetSummary: Equatable, Sendable {
         case empty
         /// Servers are opted in but none has a stored row yet.
         case unchecked
-        /// Every expected server has a fresh, complete, clear row.
+        /// Every expected server has a fresh, complete, clear row, and no known fault is left unconfirmed.
         case allClear
         /// Rows exist but none is fresh: the data is too old to state a status.
         case stale
@@ -288,7 +289,9 @@ public struct HealthWidgetSummary: Equatable, Sendable {
         if rows.isEmpty {
             display = uncheckedCount > 0 ? .unchecked : .empty
         } else if let worst {
-            let complete = stale == 0 && partial == 0 && uncheckedCount == 0 && coverageKnown
+            // A row from before this version can carry an unconfirmed fault without being marked partial.
+            let complete =
+                stale == 0 && partial == 0 && uncheckedCount == 0 && coverageKnown && worstUnconfirmed == nil
             display = (complete && worst == .clear) ? .allClear : .attention(worst)
         } else {
             display = .stale
