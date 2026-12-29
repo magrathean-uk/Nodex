@@ -114,10 +114,12 @@ public enum SavedLogSearchPolicy {
         return Array(merged.prefix(limit))
     }
 
+    /// What makes two saved searches the same one. A unit keeps its case, because systemd tells "app@Blue" from
+    /// "app@blue"; the searched text does not, because the log search ignores case.
     public static func fingerprint(for savedSearch: SavedLogSearch) -> String {
         [
             savedSearch.kind.rawValue,
-            savedSearch.service?.lowercased() ?? "",
+            savedSearch.service ?? "",
             savedSearch.containerID?.lowercased() ?? "",
             savedSearch.severity?.rawValue ?? "",
             savedSearch.search?.lowercased() ?? ""
