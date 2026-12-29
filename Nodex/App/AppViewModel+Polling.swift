@@ -107,6 +107,8 @@ extension AppViewModel {
         inFlightPollOnceToken = token
         let task = Task { [weak self] in
             guard let self else { return }
+            // A switch of servers before this task runs cancels it: the poll would ask the new server.
+            try Task.checkCancellation()
             try await self.pollOnce()
         }
         inFlightPollOnceTask = task
@@ -501,12 +503,14 @@ extension AppViewModel {
     func refreshNow(scope: RefreshScope) async -> RefreshFeedback {
         guard connectionState == .connected else { return .failed }
         let serverID = hostConfig.id
+        // Each read asks the server that is selected when it starts, so a switch or a cancellation ends the refresh.
+        func mayReadOn() -> Bool { !Task.isCancelled && hostConfig.id == serverID }
         var parts: [RefreshFeedback] = []
         switch scope {
         case .overview:
             parts.append(await refreshMetricsNow())
             // An open Overview disclosure asked for alerts; refreshing the page refreshes them too.
-            if monitorSession.requestedFeatures.contains(.alerts) {
+            if mayReadOn(), monitorSession.requestedFeatures.contains(.alerts) {
                 parts.append(await refreshAlertsNow().refreshFeedback)
             }
         case .network:
@@ -515,7 +519,7 @@ extension AppViewModel {
             parts.append(await refreshServices().refreshFeedback)
         case .alerts:
             parts.append(await refreshAlertsNow().refreshFeedback)
-            parts.append(await refreshServices().refreshFeedback)
+            if mayReadOn() { parts.append(await refreshServices().refreshFeedback) }
         case .docker:
             // No known runtime: look again first, so one installed since the last check is found. A check
             // already running answers this refresh too.
@@ -524,14 +528,14 @@ extension AppViewModel {
                 // That there is no runtime is an answer as well.
                 parts.append(capabilityDetectionError == nil ? .succeeded : .failed)
             }
-            parts.append(await refreshDockerNow().refreshFeedback)
+            if mayReadOn() { parts.append(await refreshDockerNow().refreshFeedback) }
         case .all:
             parts.append(await refreshMetricsNow())
-            parts.append(await refreshServices().refreshFeedback)
-            parts.append(await refreshAlertsNow().refreshFeedback)
+            if mayReadOn() { parts.append(await refreshServices().refreshFeedback) }
+            if mayReadOn() { parts.append(await refreshAlertsNow().refreshFeedback) }
         }
-        // Another server was selected meanwhile: what is on screen now was not refreshed.
-        guard hostConfig.id == serverID else { return .skipped }
+        // Another server was selected meanwhile, or the refresh was given up: what is on screen now was not all refreshed.
+        guard mayReadOn() else { return .skipped }
         return connectionState == .connected ? .combined(parts) : .failed
     }
 
