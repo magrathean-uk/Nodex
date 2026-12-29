@@ -245,6 +245,42 @@ struct StoredDataSafetyTests {
         ], "\(lines)")
     }
 
+    @Test(.timeLimit(.minutes(5)))
+    func aUsernameEditKeepsItsBytesThroughSaveAndRollback() throws {
+        let lines = try Self.run(Self.storeSources, """
+                let url = directory.appendingPathComponent("Username.store")
+                let container = try DataContainer.openPersistentStore(url: url)
+                let store = makeStore(container)
+                store.load()
+                var original = server("Server", "192.0.2.10")
+                original.username = "caf\\u{E9}"
+                var edited = original
+                edited.username = "cafe\\u{301}"
+                print("equal=\\(original == edited) added=\\(store.add(original)) edited=\\(store.commitCredentials(edited))")
+
+                @MainActor func hasEditedUsername(_ context: ModelContext) throws -> Bool {
+                    let rows = try context.fetch(FetchDescriptor<ServerConfigRecord>())
+                    return rows.count == 1 && rows.first?.username.utf8.elementsEqual(edited.username.utf8) == true
+                }
+                print("saved=\\(try hasEditedUsername(ModelContext(container)))")
+                _ = store.save { context in
+                    print("unchanged=\\(!context.hasChanges)")
+                    try context.save()
+                }
+
+                let readOnly = try ModelContainer(for: container.schema, configurations: [ModelConfiguration(
+                    schema: container.schema, url: url, allowsSave: false, cloudKitDatabase: .none)])
+                store.setModelContext(readOnly.mainContext)
+                store.load()
+                let refused = !store.commitCredentials(original)
+                let inMemory = store.server(for: original.id)?.username.utf8.elementsEqual(edited.username.utf8) == true
+                print("refused=\\(refused) listed=\\(inMemory) restored=\\(try hasEditedUsername(readOnly.mainContext))")
+        """)
+        #expect(lines == [
+            "equal=true added=true edited=true", "saved=true", "unchanged=true", "refused=true listed=true restored=true",
+        ])
+    }
+
     /// A refused save puts the rows back with their dates, so a deletion that failed does not move its server to the
     /// end of the list. A list that could not be read still deletes nothing.
     @Test(.timeLimit(.minutes(5)))

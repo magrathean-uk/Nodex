@@ -495,9 +495,7 @@ extension AppViewModel {
     /// commit points the server at another host, port or user, clear them on the row and, for the
     /// selected server, in memory, so the reconnect's first poll discovers them again (D32).
     func resetCapabilitiesIfTargetChanged(from previous: HostConfig, to server: HostConfig) {
-        guard previous.hostname != server.hostname || previous.port != server.port
-            || previous.username != server.username
-        else { return }
+        guard SSHServerID(previous) != SSHServerID(server) else { return }
         updateServerFields(server.id, [.capabilities(nil)])
         if server.id == selectedServerID {
             capabilities = nil

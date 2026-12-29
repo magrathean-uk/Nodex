@@ -32,7 +32,8 @@ enum ServerAddFlowPolicy {
 /// slot is not a connection change, so it neither reconnects nor clears a manual disconnect.
 enum ServerReconnectPolicy {
     static func requiresReconnect(from previous: HostConfig, to next: HostConfig) -> Bool {
-        previous.hostname != next.hostname || previous.port != next.port || previous.username != next.username
+        previous.hostname != next.hostname || previous.port != next.port
+            || !previous.username.utf8.elementsEqual(next.username.utf8)
             || authSource(previous.authMethod) != authSource(next.authMethod)
     }
 
@@ -383,9 +384,11 @@ enum ServerDetailLeavePolicy {
         guard savedServers.contains(where: { $0.id == edited.id }), !(isDemoMode && edited.id == demoServerID) else {
             return false
         }
-        let editedTexts = [edited.displayName, edited.hostname, form.portText, edited.username]
-        let openedTexts = [opened.displayName, opened.hostname, "\(opened.port)", opened.username]
-        if editedTexts != openedTexts || normalizedTags(edited) != normalizedTags(opened) { return true }
+        let editedTexts = [edited.displayName, edited.hostname, form.portText]
+        let openedTexts = [opened.displayName, opened.hostname, "\(opened.port)"]
+        if editedTexts != openedTexts || !edited.username.utf8.elementsEqual(opened.username.utf8)
+            || normalizedTags(edited) != normalizedTags(opened)
+        { return true }
         let editedGroup = ServerMetadataPolicy.normalizeGroup(edited.groupName)
         if editedGroup != ServerMetadataPolicy.normalizeGroup(opened.groupName) { return true }
         if form.passwordlessSudo != opened.passwordlessSudo { return true }

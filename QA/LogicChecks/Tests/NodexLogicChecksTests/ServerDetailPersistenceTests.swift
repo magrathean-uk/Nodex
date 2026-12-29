@@ -1246,6 +1246,22 @@ struct ServerDetailPersistenceTests {
                 print("unsaved:open=\\(atOpen),detected=\\(afterDetection),typed=\\(typed),saved=\\(env.hasUnsavedChanges(screen)),fedora=\\(fedora)")
             }
 
+            do {
+                let container = try open("usernameBytes")
+                let env = Env(context: container.mainContext)
+                let id = try seed(env)
+                var original = env.store.server(for: id)!
+                original.username = "caf\\u{E9}"
+                let prepared = env.commit(original)
+                let screen = env.open(id)
+                let replacement = "cafe\\u{301}"
+                screen.form.workingServer.username = replacement
+                let changed = env.hasUnsavedChanges(screen)
+                env.leave(screen)
+                let reloaded = relaunch(container, env).server(for: id)?.username
+                print("usernameBytes:prepared=\\(prepared),changed=\\(changed),saved=\\(reloaded?.utf8.elementsEqual(replacement.utf8) == true),unsaved=\\(env.hasUnsavedChanges(screen))")
+            }
+
             // Another sign-in method and back is no change for a stored key.
             do {
                 let container = try open("toggled")
@@ -1322,6 +1338,7 @@ struct ServerDetailPersistenceTests {
 
     static let saveOutcomeExpected = [
         "unsaved:open=false,detected=false,typed=true,saved=false,fedora=true",
+        "usernameBytes:prepared=true,changed=true,saved=true,unsaved=false",
         "toggled:away=true,back=false",
         "replacement:picked=true,passphrase=[]",
         "noKey:keyMissing,name=renamed,unsaved=true",

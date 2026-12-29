@@ -102,19 +102,19 @@ extension AppViewModel {
             resetCapabilitiesIfTargetChanged(from: previous, to: saved)
             // Nobody has asked the new address yet, so what the old one met does not hold it.
             let addressChanged = saved.hostname != previous.hostname || saved.port != previous.port
+            let usernameChanged = !saved.username.utf8.elementsEqual(previous.username.utf8)
             if addressChanged {
                 releaseHostKeyHolds(ofDeleted: previous)
             }
             // A saved credential change ends a rejected credential's hold (D40).
-            let credentialChanged =
-                secretChanged || saved.authMethod != previous.authMethod || saved.username != previous.username
+            let credentialChanged = secretChanged || saved.authMethod != previous.authMethod || usernameChanged
             if credentialChanged {
                 sshClient.releaseCredentialHold(saved.id)
             }
             if addressChanged || credentialChanged {
                 forgetRefusedSignIn(of: saved.id, addressChanged: addressChanged)
             }
-            if addressChanged || saved.username != previous.username {
+            if addressChanged || usernameChanged {
                 // What sudo said belongs to the account it was asked for.
                 forgetsSudoPassword = true
                 forgetAlertsOfEarlierEndpoint(saved.id)
@@ -139,7 +139,7 @@ extension AppViewModel {
         updateSystemSurfaceCatalog()
         // A widget row belongs to the endpoint it was checked against (host, port, user).
         if let saved = servers.first(where: { $0.id == previous.id }),
-            saved.hostname != previous.hostname || saved.port != previous.port || saved.username != previous.username
+            SSHServerID(saved) != SSHServerID(previous)
         {
             let id = previous.id
             Task { await HealthWidgetCacheWriter.shared.removeRows(serverIDs: [id]) }

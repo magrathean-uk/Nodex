@@ -113,7 +113,12 @@ final class ServerPersistenceStore {
             if let record = rows.removeValue(forKey: server.id) {
                 let saved = record.toHostConfig()
                 // The second look: a row cannot tell some sets of capabilities from none, and reads them as none.
-                if saved != server, saved != ServerConfigRecord(from: server).toHostConfig() { record.apply(server) }
+                // SSH sends the username's bytes, which can differ even when Swift's strings compare equal.
+                if !saved.username.utf8.elementsEqual(server.username.utf8)
+                    || (saved != server && saved != ServerConfigRecord(from: server).toHostConfig())
+                {
+                    record.apply(server)
+                }
             } else {
                 let record = ServerConfigRecord(from: server)
                 fieldsOfDeletedRows[server.id]?.restore(to: record)

@@ -60,6 +60,7 @@ struct ConnectionLifecycleRuntimeTests {
     ]
 
     static let types: [(String, String)] = [
+        ("Nodex/Services/SSH/Client/SSHRuntimeTypes.swift", "struct SSHServerID:"),
         ("Nodex/Models/Stores/ServerPersistenceStore.swift", "enum ServerFieldChange"),
         ("Nodex/UI/Screens/Onboarding/ServerSetupCoordinator.swift", "enum ServerReconnectPolicy"),
         ("Nodex/UI/Screens/Onboarding/ServerDraft.swift", "enum ServerInputNormalizer {"),
@@ -93,6 +94,38 @@ struct ConnectionLifecycleRuntimeTests {
         for line in expected {
             #expect(lines.contains(line), "missing \(line) in \(lines)")
         }
+    }
+
+    @Test
+    func equivalentUsernameSpellingsUseDifferentConnections() throws {
+        let identity = try Self.declaration("struct SSHServerID:", in: "Nodex/Services/SSH/Client/SSHRuntimeTypes.swift")
+        let reconnect = try Self.declaration("enum ServerReconnectPolicy", in: "Nodex/UI/Screens/Onboarding/ServerSetupCoordinator.swift")
+        let result = try SourceHarness.run(sourceFiles: [], program: """
+        \(identity)
+        \(reconnect)
+
+        enum AuthMethod {
+            case password(keychainID: String), keyData(keychainID: String), keyFile(String), none
+        }
+        struct HostConfig {
+            var hostname = "fixture.example"
+            var port = 22
+            var username: String
+            var authMethod: AuthMethod = .password(keychainID: "first")
+        }
+
+        let previous = HostConfig(username: "caf\\u{E9}")
+        let edited = HostConfig(username: "cafe\\u{301}")
+        var changedSlot = previous
+        changedSlot.authMethod = .password(keychainID: "next")
+        let pool = [SSHServerID(previous): "old connection"]
+        print(previous.username == edited.username)
+        print(pool[SSHServerID(edited)] == nil)
+        print(pool[SSHServerID(changedSlot)] != nil)
+        print(ServerReconnectPolicy.requiresReconnect(from: previous, to: edited))
+        print(ServerReconnectPolicy.requiresReconnect(from: previous, to: changedSlot))
+        """)
+        #expect(result.split(whereSeparator: \.isNewline).map(String.init) == ["true", "true", "true", "true", "false"])
     }
 
     /// The scenarios share the saved credentials. An item is found from the moment it is saved until it is removed,

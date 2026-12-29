@@ -5,12 +5,13 @@ import NIOPosix
 struct SSHServerID: Hashable, Sendable {
     let host: String
     let port: Int
-    let username: String
+    /// SSH usernames are the bytes sent during sign-in.
+    private let username: Data
 
     init(_ config: HostConfig) {
         host = config.hostname
         port = config.port
-        username = config.username
+        username = Data(config.username.utf8)
     }
 }
 

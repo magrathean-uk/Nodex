@@ -120,6 +120,7 @@ struct TmuxCapabilityOwnerRuntimeTests {
         (models, "struct HostConfig: "), (models, "struct ServerCapabilities: "), (models, "enum ConnectionState: "),
         (models, "enum QuickActionResult: "),
         ("Nodex/Models/Stores/ServerPersistenceStore.swift", "enum ServerFieldChange"),
+        ("Nodex/Services/SSH/Client/SSHRuntimeTypes.swift", "struct SSHServerID:"),
         ("Nodex/Services/SSH/Client/SSHRuntimePolicy.swift", "enum TmuxWorkspacePolicy {"),
     ]
 

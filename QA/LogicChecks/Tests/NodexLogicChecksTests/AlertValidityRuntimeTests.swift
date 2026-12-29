@@ -118,7 +118,8 @@ struct AlertValidityRuntimeTests {
         ])
         let commit = try ConnectionLifecycleRuntimeTests.declaration(
             "func commitServerCredentials(", in: "Nodex/App/AppViewModel+ServerList.swift")
-        let changed = try #require(commit.range(of: "if addressChanged || saved.username != previous.username {"))
+        #expect(commit.contains("!saved.username.utf8.elementsEqual(previous.username.utf8)"))
+        let changed = try #require(commit.range(of: "if addressChanged || usernameChanged {"))
         #expect(commit[changed.upperBound...].prefix(300).contains("forgetAlertsOfEarlierEndpoint(saved.id)"))
         #expect(commit.components(separatedBy: "forgetAlertsOfEarlierEndpoint(").count == 2, "a rename keeps the alerts")
         #expect(try Self.cut(["func forgetAlertsOfEarlierEndpoint("]).contains("NotificationService.shared.clearDelivered("))

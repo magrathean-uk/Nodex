@@ -555,7 +555,8 @@ extension AppViewModel {
     /// Whether the server is still saved with the address and credential that a check used.
     func isUnchanged(_ host: HostConfig) -> Bool {
         guard let current = servers.first(where: { $0.id == host.id }) else { return false }
-        return current.hostname == host.hostname && current.port == host.port && current.username == host.username
+        return current.hostname == host.hostname && current.port == host.port
+            && current.username.utf8.elementsEqual(host.username.utf8)
             && current.authMethod == host.authMethod
     }
 
