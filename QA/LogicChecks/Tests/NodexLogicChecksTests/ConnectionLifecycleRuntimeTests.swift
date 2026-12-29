@@ -12,7 +12,11 @@ import Testing
 struct ConnectionLifecycleRuntimeTests {
     /// The source of one declaration, from start through its matching closing brace.
     static func declaration(_ start: String, in path: String) throws -> String {
-        let text = try SourceHarness.text(path)
+        try declaration(start, in: path, text: SourceHarness.text(path))
+    }
+
+    /// The same from `text`, which the caller has already read from `path`.
+    static func declaration(_ start: String, in path: String, text: String) throws -> String {
         guard let range = text.range(of: start) else {
             throw SourceHarnessError.compileFailed("missing \(start) in \(path)")
         }
