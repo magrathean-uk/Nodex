@@ -72,6 +72,19 @@ final class FleetSummaryPolicyTests: XCTestCase {
         XCTAssertEqual(index.board(filter: .group("Ungrouped"), now: now, pollInterval: interval).total.serverCount, 1)
     }
 
+    func testEveryStoredGroupNameHasItsOwnIdentityAndHeading() {
+        let stored: [String?] = [nil, "  \n", "", "Ungrouped", " No group ", "no group", "Web", "web", "Alpha"]
+        let ids = Set(stored.map { FleetGroupID(groupName: ServerMetadataPolicy.normalizeGroup($0)) })
+        // Only nil and the blank names share a bucket, and it comes last whatever the others are called.
+        let ordered: [FleetGroupID] = [
+            .named("Alpha"), .named("No group"), .named("no group"), .named("Ungrouped"), .named("Web"), .named("web"), .none,
+        ]
+        XCTAssertEqual(ids.sorted(by: FleetGroupID.precedes), ordered)
+        XCTAssertEqual(ordered.map(\.title), [
+            "Alpha", "Group “No group”", "Group “no group”", "Ungrouped", "Web", "web", "No group",
+        ])
+    }
+
     func testOneReadingChangeRecomputesOnlyItsGroupAndNeverRebuildsMembership() {
         let a = member("alpha", group: "Web"), b = member("bravo", group: "Db"), c = member("charlie", group: "Db")
         let index = FleetSummaryIndex(members: [a, b, c])

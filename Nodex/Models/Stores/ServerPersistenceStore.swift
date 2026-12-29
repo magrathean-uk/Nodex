@@ -340,19 +340,9 @@ final class ServerPersistenceStore {
     }
 
     var serverSectionsForSwitcher: [ServerGroupSection] {
-        var grouped: [String: [HostConfig]] = [:]
-        for server in serversSortedForSwitcher {
-            let title = server.groupName ?? "Ungrouped"
-            grouped[title, default: []].append(server)
-        }
-
-        return grouped.keys.sorted { lhs, rhs in
-            if lhs == "Ungrouped" { return false }
-            if rhs == "Ungrouped" { return true }
-            return lhs.localizedCaseInsensitiveCompare(rhs) == .orderedAscending
-        }
-        .map { title in
-            ServerGroupSection(title: title, servers: grouped[title] ?? [])
+        let grouped = Dictionary(grouping: serversSortedForSwitcher) { FleetGroupID(groupName: $0.groupName) }
+        return grouped.keys.sorted(by: FleetGroupID.precedes).map { id in
+            ServerGroupSection(id: id, servers: grouped[id] ?? [])
         }
     }
 

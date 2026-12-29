@@ -1,3 +1,4 @@
+import NodexCore
 import SwiftUI
 
 extension SettingsView {
@@ -15,7 +16,7 @@ extension SettingsView {
                 addServerRow
             }
         } else {
-            ForEach(Array(serverSections.enumerated()), id: \.element.title) { index, section in
+            ForEach(Array(serverSections.enumerated()), id: \.element.id) { index, section in
                 Card(title: title(of: section, isOnlySection: serverSections.count == 1)) {
                     if index == 0, selectedServer == nil {
                         CardRow(title: "No server selected")
@@ -31,10 +32,9 @@ extension SettingsView {
         }
     }
 
-    /// "Ungrouped" says something only beside real groups.
+    /// "No group" says something only beside real groups.
     private func title(of section: ServerGroupSection, isOnlySection: Bool) -> String {
-        let hasNoGroup = section.servers.allSatisfy { ($0.groupName ?? "").isEmpty }
-        return section.title.isEmpty || (isOnlySection && hasNoGroup) ? "Servers" : section.title
+        isOnlySection && section.id == FleetGroupID.none ? "Servers" : section.title
     }
 
     private func serverRow(_ server: HostConfig) -> some View {

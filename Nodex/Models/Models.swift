@@ -572,10 +572,16 @@ struct HostConfig: Identifiable, Codable, Equatable, Sendable {
 }
 
 struct ServerGroupSection: Identifiable, Equatable, Sendable {
-    let title: String
+    let id: FleetGroupID
     let servers: [HostConfig]
 
-    var id: String { title }
+    var title: String { id.title }
+
+    /// The same group with only the servers that `isIncluded` accepts, or nil when it accepts none.
+    func filtered(_ isIncluded: (HostConfig) -> Bool) -> ServerGroupSection? {
+        let kept = servers.filter(isIncluded)
+        return kept.isEmpty ? nil : ServerGroupSection(id: id, servers: kept)
+    }
 }
 
 struct ServerCapabilities: Codable, Hashable, Sendable {

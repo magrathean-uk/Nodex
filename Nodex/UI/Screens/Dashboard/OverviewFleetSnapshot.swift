@@ -10,8 +10,8 @@ extension FleetFilter {
         switch self {
         case .all: return "All"
         case .favorites: return ValueRowPolicy.favouritesLabel
-        case .noGroup: return "No group"
-        case .group(let name): return name
+        case .noGroup: return FleetGroupID.none.title
+        case .group(let name): return FleetGroupID.named(name).title
         case .tag(let tag): return "#\(tag)"
         }
     }
@@ -29,8 +29,8 @@ extension FleetFilter {
         switch self {
         case .all: return "Fleet Snapshot"
         case .favorites: return "\(ValueRowPolicy.favouritesLabel) Snapshot"
-        case .noGroup: return "No group Snapshot"
-        case .group(let name): return "\(name) Snapshot"
+        case .noGroup: return "\(FleetGroupID.none.title) Snapshot"
+        case .group(let name): return "\(FleetGroupID.named(name).title) Snapshot"
         case .tag(let tag): return "#\(tag) Snapshot"
         }
     }

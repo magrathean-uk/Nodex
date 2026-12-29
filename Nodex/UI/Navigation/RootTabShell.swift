@@ -54,7 +54,6 @@ struct RootTabShell: View {
 private struct RootTabToolbar: ToolbarContent {
     @Environment(AppViewModel.self) private var viewModel
     @Environment(\.appLock) private var appLock
-    private let ungroupedTitle = "Ungrouped"
     let tab: RootTab
     @Binding var refreshes: ScopedBusyTracker<AppViewModel.RefreshScope>
     @State private var refreshFeedback = RefreshFeedback.skipped
@@ -166,10 +165,7 @@ private struct RootTabToolbar: ToolbarContent {
 
     private var nonFavoriteServerSections: [ServerGroupSection] {
         viewModel.serverSectionsForSwitcher.compactMap { section in
-            let servers = section.servers.filter { !viewModel.isFavoriteServer($0.id) }
-            guard !servers.isEmpty else { return nil }
-            let title = section.title.isEmpty ? ungroupedTitle : section.title
-            return ServerGroupSection(title: title, servers: servers)
+            section.filtered { !viewModel.isFavoriteServer($0.id) }
         }
     }
 

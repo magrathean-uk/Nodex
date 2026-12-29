@@ -137,6 +137,7 @@ struct FeatureExpansionSourceTests {
             ["viewModel.acknowledgeAlert(", "viewModel.snoozeAlert(", "viewModel.clearAlertOverride("]
         ),
         ("Nodex/UI/Navigation/RootTabShell.swift", ["viewModel.serverSectionsForSwitcher"]),
+        ("Nodex/UI/Screens/Dashboard/OverviewFleetSnapshot.swift", ["FleetGroupID.named(name).title"]),
         ("Nodex/UI/Screens/Docker/DockerView.swift", ["ContainerGroupingPolicy.summarize("]),
         (
             "Nodex/UI/Screens/Settings/Tools/HealthRulesToolView.swift",
