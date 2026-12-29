@@ -130,9 +130,11 @@ struct DestructiveActionConfirmationSourceTests {
             let first = try #require(confirmed.range(of: step), "\(step)")
             #expect(exit.upperBound < first.lowerBound, "\(step)")
         }
-        // A saved password sends once; without one the password sheet opens instead.
+        // A saved password sends once and does nothing else. The sheet opens only without one, inside the else block,
+        // which ends the function: open after a send as well, it would let the user send a second time.
         #expect(Self.occurrences(confirmed, "performPowerAction(") == 1)
-        #expect(Self.matches(confirmed, #"if let saved = await settings\.getSudoPassword\(\) \{\s*performPowerAction\([^}]*\} else \{[\s\S]*showPowerActionAlert = true"#))
+        #expect(Self.occurrences(confirmed, "showPowerActionAlert = true") == 1)
+        #expect(Self.matches(confirmed, #"if let saved = await settings\.getSudoPassword\(\) \{\s*performPowerAction\([^(){}]*\)\s*\} else \{[^{}]*\{[^{}]*showPowerActionAlert = true[^{}]*\}\s*\}\s*\}\s*$"#))
         #expect(code.contains(".sheet(isPresented: $showPowerActionAlert)"))
         // An active-server change while the prompt is open dismisses it.
         #expect(Self.matches(code, #"onChange\(of: settings\.powerTargetID\)[^}]*isCurrent\(shownServerID:[^}]*pendingPowerConfirmation = nil"#))
