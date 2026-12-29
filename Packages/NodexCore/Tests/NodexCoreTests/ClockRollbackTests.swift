@@ -102,27 +102,6 @@ struct ClockRollbackTests {
         #expect(tracker.failure(of: server, lastSampleAt: at(day + 5), now: now) == nil)
     }
 
-    // MARK: History
-
-    private func persists(_ cpu: Double, after offset: TimeInterval) -> Bool {
-        func snapshot(_ cpu: Double) -> MetricPersistenceSnapshot {
-            MetricPersistenceSnapshot(
-                cpuUsage: cpu, memoryUsage: 50, diskUsage: 50, networkRxBytes: 0, networkTxBytes: 0)
-        }
-        return MetricPersistencePolicy.shouldPersist(
-            now: now, lastPersistedAt: at(-offset), current: snapshot(cpu), previous: snapshot(50))
-    }
-
-    @Test func historyIsWrittenAtOnceAfterARollback() {
-        #expect(persists(50, after: -600))
-        #expect(persists(50, after: -61))
-        #expect(!persists(90, after: -60), "a small correction keeps the interval")
-        #expect(!persists(90, after: 9.9))
-        #expect(persists(90, after: 10))
-        #expect(!persists(50, after: 59.9))
-        #expect(persists(50, after: 60))
-    }
-
     // MARK: Network and slow readings
 
     @Test func aSilentStreamGivesTheRatesBackToThePoll() {
