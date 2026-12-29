@@ -3,10 +3,20 @@ import NodexCore
 
 // MARK: - Logs View
 
-private extension ContainerLogPager.Read {
-    /// `start` is where the lines begin: a page that the line limit cut begins later than its window.
-    func summary(from start: Date?) -> String {
-        let window = "\(Self.time(start ?? self.start)) to \(Self.time(end))"
+/// The window and search one log was read with. A log is labelled with these, never with controls changed since.
+struct LogReadScope: Equatable {
+    let minutes: Int
+    let end: Date
+    let search: String?
+    /// Where the lines begin, when the line limit cut the window.
+    var firstShown: Date? = nil
+
+    var window: String {
+        let start = firstShown ?? end.addingTimeInterval(-Double(minutes * 60))
+        return "\(Self.time(start)) to \(Self.time(end))"
+    }
+
+    var summary: String {
         guard let search else { return window }
         return "\(window), matching “\(search)”"
     }
@@ -80,7 +90,9 @@ struct DockerLogsView: View {
         return read.minutes != windowMinutes
     }
 
-    private var summary: String? { pager.read?.summary(from: pager.start) }
+    private var summary: String? {
+        pager.read.map { LogReadScope(minutes: $0.minutes, end: $0.end, search: $0.search, firstShown: pager.start).summary }
+    }
 
     /// Says what the line limit leaves out of the window.
     private var cutNotice: String? {
@@ -101,7 +113,7 @@ struct DockerLogsView: View {
         let read = pager.begin(minutes: windowMinutes, search: trimmedSearch, at: Date())
         let loaded = await viewModel.fetchDockerLogExplorer(
             containerID: container.id,
-            lines: ContainerLogPager.lineLimit,
+            lines: ContainerLogPager.requestedLines,
             sinceMinutes: read.minutes,
             search: read.search,
             windowEnd: read.windowEnd
@@ -110,7 +122,7 @@ struct DockerLogsView: View {
         switch loaded {
         case .success(let text):
             pager.finish(text, at: Date())
-            logs = text
+            logs = pager.page?.text ?? text
             loadFailure = nil
         case .failure(let message), .unknown(let message), .sudoRefused(_, let message):
             pager.finish(nil, at: Date())
@@ -153,7 +165,7 @@ struct DockerLogsView: View {
                 .disabled(isLoading || pager.isLatest)
 
                 Button("Newer") {
-                    pager.showNewer(now: Date())
+                    pager.showNewer(minutes: windowMinutes, now: Date())
                     Task { await loadLogs() }
                 }
                 .disabled(isLoading || pager.isLatest)

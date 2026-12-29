@@ -2,14 +2,23 @@ import Foundation
 
 /// One page of a container's log as `docker logs --timestamps` prints it, oldest line first.
 public struct ContainerLogPage: Equatable, Sendable {
-    /// The page holds as many lines as were asked for, so its window can hold older ones.
-    public let reachedLimit: Bool
+    /// The newest `limit` lines.
+    public let text: String
+    /// There was at least one line more. The server is asked for one above the limit, because a page that is just full
+    /// leaves nothing out.
+    public let isCut: Bool
     /// The time of the oldest line on the page.
     public let oldest: Date?
 
     public init(raw: String, limit: Int) {
-        let lines = raw.split(whereSeparator: \.isNewline)
-        reachedLimit = lines.count >= limit
+        var lines = raw.split(whereSeparator: \.isNewline)
+        isCut = lines.count > limit
+        if isCut {
+            lines = Array(lines.suffix(limit))
+            text = lines.joined(separator: "\n")
+        } else {
+            text = raw
+        }
         let dates = ISO8601DateFormatter()
         dates.formatOptions = [.withInternetDateTime]
         // An error of the runtime stands among the lines without a time.
@@ -18,14 +27,19 @@ public struct ContainerLogPage: Equatable, Sendable {
             .first
     }
 
-    /// The end of the page that goes on before the oldest line: its millisecond is read again rather than lose
-    /// what else was written in it. Nil when that is no step back. A `Date` holds a time to less than a microsecond,
-    /// which is added so that rounding never ends the page before the line.
+    /// The end of the page that goes on before the oldest line: its microsecond is read again rather than lose
+    /// what else was written in it. Nil when that is no step back. A `Date` holds a time to a fraction of a
+    /// microsecond, which is added so that rounding never ends the page before the line.
     fileprivate func continuation(before windowEnd: Date?) -> Date? {
         guard let oldest else { return nil }
-        let next = Date(timeIntervalSince1970: (oldest.timeIntervalSince1970 * 1_000 + 0.001).rounded(.up) / 1_000)
+        let next = Date(timeIntervalSince1970: (oldest.timeIntervalSince1970 * 1_000_000 + 0.3).rounded(.up) / 1_000_000)
         if let windowEnd, next >= windowEnd { return nil }
         return next
+    }
+
+    /// The end that gets past a page whose lines all have one time: right before that time.
+    fileprivate var pastOldest: Date? {
+        oldest.map { Date(timeIntervalSince1970: ($0.timeIntervalSince1970 * 1_000_000 - 0.7).rounded(.down) / 1_000_000) }
     }
 }
 
@@ -34,6 +48,8 @@ public struct ContainerLogPage: Equatable, Sendable {
 public struct ContainerLogPager: Equatable, Sendable {
     /// Lines, or matches of a search, on one page.
     public static let lineLimit = 1_000
+    /// What to ask the server for: the line above the limit shows that the page leaves something out.
+    public static let requestedLines = lineLimit + 1
 
     /// The window and search one log was read with. A log is labelled with these, never with controls changed since.
     public struct Read: Equatable, Sendable {
@@ -47,7 +63,7 @@ public struct ContainerLogPager: Equatable, Sendable {
         public var start: Date { end.addingTimeInterval(-Double(minutes * 60)) }
     }
 
-    /// What a page that reached the line limit leaves out.
+    /// What a page above the line limit leaves out.
     public enum Cut: Equatable, Sendable {
         /// Older goes on right before the oldest line shown.
         case continues
@@ -60,7 +76,7 @@ public struct ContainerLogPager: Equatable, Sendable {
     /// What the read brought; nil until it ends and after a failure.
     public private(set) var page: ContainerLogPage?
     private var windowEnd: Date?
-    /// The ends of the pages passed on the way back, so that Newer goes over the same ones.
+    /// The ends of the pages passed on the way back, newest first, so that Newer goes over the same ones.
     private var newerEnds: [Date] = []
 
     public init() {}
@@ -68,13 +84,13 @@ public struct ContainerLogPager: Equatable, Sendable {
     public var isLatest: Bool { windowEnd == nil }
 
     public var cut: Cut? {
-        guard let page, page.reachedLimit else { return nil }
+        guard let page, page.isCut else { return nil }
         return page.continuation(before: read?.windowEnd) == nil ? .skips : .continues
     }
 
     /// Where the lines shown begin.
     public var start: Date? {
-        page?.reachedLimit == true ? page?.oldest ?? read?.start : read?.start
+        page?.isCut == true ? page?.oldest ?? read?.start : read?.start
     }
 
     public mutating func begin(minutes: Int, search: String?, at now: Date) -> Read {
@@ -97,18 +113,25 @@ public struct ContainerLogPager: Equatable, Sendable {
         switch cut {
         case .continues:
             windowEnd = page?.continuation(before: read.windowEnd)
-        case .skips where page?.oldest != nil:
-            // The whole page lies within one millisecond, so reading it again would never get past it.
-            windowEnd = read.end.addingTimeInterval(-0.001)
-        case .skips, nil:
+        case .skips:
+            // The whole page lies within one microsecond, so reading it again would never get past it.
+            windowEnd = page?.pastOldest ?? read.start
+        case nil:
             windowEnd = read.start
         }
     }
 
-    public mutating func showNewer(now: Date) {
-        guard let windowEnd, let read else { return }
-        let next = newerEnds.popLast() ?? windowEnd.addingTimeInterval(Double(read.minutes * 60))
-        self.windowEnd = next >= now ? nil : next
+    /// The next page towards now, `minutes` long. It begins no later than the page on screen ends: a page passed on
+    /// the way back is used only while the window reaches back that far.
+    public mutating func showNewer(minutes: Int, now: Date) {
+        guard windowEnd != nil, let read else { return }
+        var next = read.end.addingTimeInterval(Double(minutes * 60))
+        if let passed = newerEnds.last, passed <= next {
+            newerEnds.removeLast()
+            next = passed
+        }
+        windowEnd = next >= now ? nil : next
+        if windowEnd == nil { newerEnds = [] }
     }
 
     public mutating func showLatest() {

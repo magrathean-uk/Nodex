@@ -386,8 +386,7 @@ struct FeatureExpansionPolicyTests {
             lines: 300,
             sinceMinutes: 90,
             search: "error",
-            windowEnd: anchor,
-            now: anchor.addingTimeInterval(600)
+            windowEnd: anchor
         )
 
         #expect(command.contains("docker logs"))

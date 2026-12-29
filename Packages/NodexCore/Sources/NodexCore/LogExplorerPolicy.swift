@@ -112,24 +112,26 @@ public enum LogExplorerPolicy {
 }
 
 public enum DockerLogExplorerPolicy {
-    /// To the millisecond: `ContainerLogPager` ends a page in the middle of a busy second. A start is rounded down and
+    /// To the microsecond: `ContainerLogPager` ends a page in the middle of a busy second. A start is rounded down and
     /// an end up, so that two pages that meet leave nothing out.
     private static func dockerDateString(_ date: Date, isEnd: Bool) -> String {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime]
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        let exact = date.timeIntervalSince1970 * 1_000
-        // A `Date` misses a whole millisecond by a little, which must not add another one to an end.
-        let milliseconds = isEnd ? (exact - 0.001).rounded(.up) : exact.rounded(.down)
-        let seconds = (milliseconds / 1_000).rounded(.down)
+        let exact = date.timeIntervalSince1970 * 1_000_000
+        // A `Date` can miss a whole microsecond by a little, which must not add another one to an end.
+        let micros = isEnd ? (exact - 0.3).rounded(.up) : (exact + 0.3).rounded(.down)
+        let seconds = (micros / 1_000_000).rounded(.down)
         let text = formatter.string(from: Date(timeIntervalSince1970: seconds))
-        let rest = Int(milliseconds - seconds * 1_000)
-        return rest == 0 ? text : text.dropLast() + String(format: ".%03dZ", rest)
+        let rest = Int(micros - seconds * 1_000_000)
+        return rest == 0 ? text : text.dropLast() + String(format: ".%06dZ", rest)
     }
 
     /// With a search text the whole window is searched and `lines` limits the matches, not the lines searched.
+    /// The end is a time of the server's clock, so it is never compared with this device's.
     /// Docker and Podman apply `--tail` to the whole log and `--until` to what is left of it, so a window that ended
-    /// before the newest lines would come back empty: there `tail` limits the lines of the window.
+    /// before the newest lines comes back empty. With `readsWholeWindow` the server reads all of the window, which can
+    /// take long, and `tail` limits its lines.
     public static func command(
         runtime: ContainerRuntimeBinary,
         container: String,
@@ -137,18 +139,17 @@ public enum DockerLogExplorerPolicy {
         sinceMinutes: Int,
         search: String? = nil,
         windowEnd: Date? = nil,
-        now: Date = Date()
+        readsWholeWindow: Bool = false
     ) throws -> String {
         let ref = try DockerObjectReference(container)
         let lineCount = BoundedRemoteInt.clamped(lines, min: 1, max: 2_000).value
         let since = BoundedRemoteInt.clamped(sinceMinutes, min: 1, max: 1_440).value
-        let effectiveEnd = windowEnd.map { min($0, now) }
         let target = try ShellArgument.quote(ref.rawValue)
         var window = "--timestamps"
-        if let effectiveEnd {
-            let start = effectiveEnd.addingTimeInterval(-Double(since * 60))
+        if let windowEnd {
+            let start = windowEnd.addingTimeInterval(-Double(since * 60))
             window += " --since \(try ShellArgument.quote(dockerDateString(start, isEnd: false), field: "Docker log date"))"
-            window += " --until \(try ShellArgument.quote(dockerDateString(effectiveEnd, isEnd: true), field: "Docker log date"))"
+            window += " --until \(try ShellArgument.quote(dockerDateString(windowEnd, isEnd: true), field: "Docker log date"))"
         } else {
             window += " --since \(since)m"
         }
@@ -160,7 +161,7 @@ public enum DockerLogExplorerPolicy {
             return matches + " || { printf 'The log was not read completely.\\n'; "
                 + "\(runtime.shellToken) logs --tail 1 \(target) 2>&1; false; }"
         }
-        if effectiveEnd != nil {
+        if windowEnd != nil, readsWholeWindow {
             return newestLines(of: "\(runtime.shellToken) logs \(window) \(target) 2>&1", lines: lineCount)
         }
         return "\(runtime.shellToken) logs --tail \(lineCount) \(window) \(target) 2>&1"

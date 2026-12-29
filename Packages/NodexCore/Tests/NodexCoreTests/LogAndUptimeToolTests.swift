@@ -49,9 +49,9 @@ struct LogAndUptimeToolTests {
         func command(_ search: String? = nil) throws -> String {
             try DockerLogExplorerPolicy.command(
                 runtime: .docker, container: "web", lines: 2, sinceMinutes: 60, search: search, windowEnd: end,
-                now: end.addingTimeInterval(3_600))
+                readsWholeWindow: true)
         }
-        #expect(try command().contains("--since '2023-11-14T21:13:20.250Z' --until '2023-11-14T22:13:20.250Z'"))
+        #expect(try command().contains("--since '2023-11-14T21:13:20.250000Z' --until '2023-11-14T22:13:20.250000Z'"))
         let docker = """
         case "$*" in *--tail*) exit 0 ;; esac
         printf '1 old\\n2 old\\n3 old\\n'
@@ -60,6 +60,11 @@ struct LogAndUptimeToolTests {
         #expect(page.output == "2 old\n3 old\n")
         #expect(page.status == 0)
         #expect(try run(command("old"), stubs: ["docker": docker]).output == "2 old\n3 old\n")
+
+        // The end comes from the log, so a device whose clock is behind does not move it.
+        let ahead = try DockerLogExplorerPolicy.command(
+            runtime: .docker, container: "web", lines: 2, sinceMinutes: 60, windowEnd: .distantFuture, readsWholeWindow: true)
+        #expect(ahead.contains("--until '4001-01-01T00:00:00Z'"))
 
         let failed = try run(command(), stubs: ["docker": "echo 'No such container: web' >&2; exit 1"])
         #expect(failed.status != 0)

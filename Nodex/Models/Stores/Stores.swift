@@ -365,6 +365,7 @@ actor MonitoringService {
         sinceMinutes: Int,
         search: String?,
         windowEnd: Date? = nil,
+        readsWholeWindow: Bool = false,
         access: ContainerAccess
     ) async throws -> String {
         let command = try DockerLogExplorerPolicy.command(
@@ -373,7 +374,8 @@ actor MonitoringService {
             lines: lines,
             sinceMinutes: sinceMinutes,
             search: search,
-            windowEnd: windowEnd
+            windowEnd: windowEnd,
+            readsWholeWindow: readsWholeWindow
         )
         let raw = try await sshClient.execute(
             on: host,
