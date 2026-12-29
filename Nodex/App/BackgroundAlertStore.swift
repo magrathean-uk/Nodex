@@ -184,6 +184,13 @@ enum BackgroundAlertStore {
         return (latest ?? 0) > stamp
     }
 
+    /// Whether no newer evaluation or rule change has touched `findingID` since `stamp`.
+    private static func isCurrent(_ stamp: UInt64, serverID: UUID, findingID: String) -> Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return !isStale(stamp, serverID: serverID, findingID: findingID)
+    }
+
     /// Starts an evaluation: its stamp and the state it decides from, atomically.
     static func beginEvaluation() -> (stamp: UInt64, state: BackgroundAlertState) {
         stateLock.lock()
@@ -408,7 +415,8 @@ enum BackgroundAlertStore {
     /// every unsubmitted finding unannounced and the next cycle submits it. The same
     /// goes for a post that iOS refused (`post` returns false). The
     /// current state is re-read before each post, so a Snooze, an Acknowledge, a rule
-    /// change or switching alerts off while an earlier post was suspended is honoured.
+    /// change or switching alerts off while an earlier post was suspended is honoured. A recovery is checked in the
+    /// same way before its notification is cleared and its notice is posted.
     @MainActor
     static func deliver(
         serverID: UUID, decision: BackgroundAlertDecision,
@@ -431,6 +439,9 @@ enum BackgroundAlertStore {
             if isCancelled() { return }
         }
         for (findingID, alert) in decision.recovered {
+            // A post above can suspend for long. A finding that a rule change or a newer evaluation has settled
+            // since is no recovery of this check: nothing is cleared or announced for it (D85, D141).
+            guard isCurrent(stamp, serverID: serverID, findingID: findingID) else { continue }
             clearDelivered([findingID])
             if notifyRecoveries, alert.severity != .info, !decision.silentRecoveryIDs.contains(findingID),
                 isEnabled(serverID: serverID) {
