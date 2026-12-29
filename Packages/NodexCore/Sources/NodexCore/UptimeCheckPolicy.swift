@@ -327,12 +327,17 @@ public enum UptimeCheckPolicy {
     }
 
     /// One line for every check, in the order of the results. A check the server said nothing about is listed too.
+    /// Checks of one kind and target can share a label. Each answer counts for one of them, and no line says which.
     public static func report(_ results: [UptimeCheckResult], for checks: [UptimeCheck]) -> String {
-        let answered = Set(results.map(\.id))
+        var unclaimed = results.reduce(into: [:]) { $0[$1.id, default: 0] += 1 }
         let missing = checks
             .filter { $0.enabled }
             .map { result(kind: $0.kind, name: $0.label, token: "", code: nil) }
-            .filter { !answered.contains($0.id) }
+            .filter { check in
+                guard let count = unclaimed[check.id], count > 0 else { return true }
+                unclaimed[check.id] = count - 1
+                return false
+            }
         return (results + missing).map(\.line).joined(separator: "\n")
     }
 

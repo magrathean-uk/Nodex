@@ -127,6 +127,42 @@ struct LogAndUptimeToolTests {
         #expect(report == "TCP SSH (127.0.0.1:22): not checked (the server gave no result)")
     }
 
+    @Test(arguments: [
+        ([], [String](repeating: "not checked (the server gave no result)", count: 2)),
+        (["200\tok"], ["up (200)", "not checked (the server gave no result)"]),
+        (["200\tok", "200\tfail"], ["up (200)", "down (200)"]),
+    ])
+    func checksOfOneTargetEachNeedTheirOwnAnswer(answers: [String], outcomes: [String]) {
+        let url = "https://one.invalid/"
+        let checks = [200, 204].map {
+            UptimeCheck.http(id: UUID(), name: url, url: url, expectedStatus: $0, enabled: true)
+        }
+        let raw = (["[HTTP]"] + answers.map { "\(url)\t\($0)" }).joined(separator: "\n")
+        let report = UptimeCheckPolicy.report(UptimeCheckPolicy.parse(raw), for: checks)
+        #expect(report == outcomes.map { "HTTP \(url): \($0)" }.joined(separator: "\n"))
+    }
+
+    @Test func anAnswerCountsOnlyForAnEnabledCheckOfItsKind() {
+        func ping(enabled: Bool) -> UptimeCheck {
+            .ping(id: UUID(), name: "one.invalid", host: "one.invalid", enabled: enabled)
+        }
+        let dns = UptimeCheck.dns(id: UUID(), name: "one.invalid", host: "one.invalid", resolver: nil, enabled: true)
+        let answer = UptimeCheckPolicy.parse("[PING]\none.invalid\tok")
+
+        // A disabled check neither takes the answer nor gets a line.
+        #expect(
+            UptimeCheckPolicy.report(answer, for: [ping(enabled: false), dns, ping(enabled: true)]) == """
+            Ping one.invalid: up
+            DNS one.invalid: not checked (the server gave no result)
+            """)
+        #expect(
+            UptimeCheckPolicy.report(answer, for: [ping(enabled: true), dns, ping(enabled: true)]) == """
+            Ping one.invalid: up
+            DNS one.invalid: not checked (the server gave no result)
+            Ping one.invalid: not checked (the server gave no result)
+            """)
+    }
+
     @Test func uptimeInputIsValidated() throws {
         func input(_ kind: UptimeCheckKind, _ target: String, _ number: String = "") throws -> String {
             try UptimeCheckPolicy.makeCheck(kind: kind, target: target, number: number).target
