@@ -1144,6 +1144,16 @@ struct ConnectionLifecycleRuntimeTests {
         return features.isEmpty ? "none" : features.joined(separator: ",")
     }
     @MainActor func attempts(_ model: AppViewModel) async -> Int { await model.sshClient.base.directTargets.count }
+    func runtime(_ capabilities: ServerCapabilities?) -> String {
+        guard let capabilities else { return "missing" }
+        guard capabilities.hasDocker else { return "unavailable" }
+        return capabilities.isPodman ? "podman" : "docker"
+    }
+    /// The runtime in the saved row, in the selected server's row and on screen.
+    @MainActor func runtimes(_ model: AppViewModel) -> String {
+        [model.serverStore.servers[0].capabilities, model.hostConfig.capabilities, model.capabilities]
+            .map(runtime).joined(separator: ",")
+    }
     /// Commands that reached a host (all, or one kind).
     @MainActor func contacts(_ model: AppViewModel, _ command: String? = nil) async -> Int {
         await model.sshClient.base.contacts.filter { command == nil || $0.hasSuffix(":" + command!) }.count
@@ -1302,17 +1312,6 @@ struct ConnectionLifecycleRuntimeTests {
         model.sceneDidBecomeActive()
         await pause()
         print("p16-after-leaving=\(polls(model))")
-    }
-
-    func runtime(_ capabilities: ServerCapabilities?) -> String {
-        guard let capabilities else { return "missing" }
-        guard capabilities.hasDocker else { return "unavailable" }
-        return capabilities.isPodman ? "podman" : "docker"
-    }
-    /// The runtime in the saved row, in the selected server's row and on screen.
-    @MainActor func runtimes(_ model: AppViewModel) -> String {
-        [model.serverStore.servers[0].capabilities, model.hostConfig.capabilities, model.capabilities]
-            .map(runtime).joined(separator: ",")
     }
 
     @MainActor func hostnameChange() async {
