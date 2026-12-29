@@ -312,7 +312,7 @@ extension AppViewModel {
                     duration: Date().timeIntervalSince(startedAt)
                 )
             )
-            await refreshDockerNow()
+            if mayApplyResult(for: expectedServerID) { await refreshDockerNow() }
             return .success("Simulated \(action.rawValue)")
         }
         let running = RunningAction(
@@ -352,9 +352,10 @@ extension AppViewModel {
                 )
             )
             triggerHaptic(.success)
-            // Optimistic refresh after a short delay to let the daemon settle
+            // Optimistic refresh after a short delay to let the daemon settle. Another server may be selected by then,
+            // and its containers did not change.
             try? await Task.sleep(for: .milliseconds(800))
-            await refreshDockerNow()
+            if mayApplyResult(for: expectedServerID) { await refreshDockerNow() }
             return .success(trimmed.isEmpty ? "Done" : trimmed)
         } catch {
             runningActions.end(running)
@@ -376,7 +377,7 @@ extension AppViewModel {
             triggerHaptic(result.transcriptOutcome == .unknown ? .warning : .error)
             if case .sudoRefused = result { return result }
             // The command was sent and may have changed the container. The message does not wait for the list.
-            Task { await refreshDockerNow() }
+            Task { if mayApplyResult(for: expectedServerID) { await refreshDockerNow() } }
             return result
         }
     }
@@ -404,6 +405,8 @@ extension AppViewModel {
                         window: window)))
         }
         let access = await containerAccess(for: containerID, on: host)
+        // A server switch makes the result foreign to the screen that asked, so nothing more is read for it either.
+        guard mayApplyResult(for: host.id) else { return DockerActivityResult(events: [], outcome: .interrupted) }
         let minutes = Int((window.end.timeIntervalSince(window.start) / 60).rounded())
 
         let events: [DockerContainerEvent]
@@ -416,6 +419,7 @@ extension AppViewModel {
                 windowEnd: window.end,
                 access: access
             )
+            guard mayApplyResult(for: host.id) else { return DockerActivityResult(events: [], outcome: .interrupted) }
             logText = try await monitoringService.fetchDockerLogExplorer(
                 host: host,
                 containerID: containerID,
@@ -428,8 +432,7 @@ extension AppViewModel {
         } catch {
             return DockerActivityResult(events: [], outcome: .interrupted)
         }
-        // A server switch during the read makes the result foreign to the screen that asked.
-        guard host.id == hostConfig.id else { return DockerActivityResult(events: [], outcome: .interrupted) }
+        guard mayApplyResult(for: host.id) else { return DockerActivityResult(events: [], outcome: .interrupted) }
 
         let inWindow = events.filter { window.contains($0.timestamp) }
         let actionEntries = recentActionTranscripts(for: containerID, serverID: host.id, window: window, limit: 12)

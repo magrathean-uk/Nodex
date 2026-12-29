@@ -533,12 +533,14 @@ struct DockerContainerDetailView: View {
         case .unknown(let message):
             actionFailure = ActionFailure(title: "Container action: outcome unknown", message: message)
         }
-        if case .success = result, action != .remove {
+        if case .success = result {
+            // The container is gone and the page closes, so there is no activity left to read.
+            if action == .remove { return }
             // Show the refreshed state; if the list does not show the change yet, look once more.
             lastSucceededAction = action
             if verification != .confirmed {
                 try? await Task.sleep(for: .seconds(2))
-                await viewModel.refreshDockerNow()
+                if viewModel.mayApplyResult(for: serverID) { await viewModel.refreshDockerNow() }
             }
         }
         await loadActivity()
@@ -580,6 +582,8 @@ struct DockerContainerDetailView: View {
     }
 
     private func loadActivity() async {
+        // An action outlives the page, and the next server can be selected by the time it ends.
+        guard viewModel.hostConfig.id == serverID else { return }
         let window = activitySelection.window(now: Date())
         let request = activityModel.begin(window: window)
         let result = await viewModel.fetchDockerTimeline(containerID: container.id, window: window)
