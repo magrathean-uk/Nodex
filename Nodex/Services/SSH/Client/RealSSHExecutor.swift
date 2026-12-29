@@ -450,18 +450,12 @@ actor SSHClient {
         error: Error?,
         fallbackUsed: Bool
     ) {
-        let timedOut: Bool
-        if let sshError = error as? SSHError, case .timeout = sshError {
-            timedOut = true
-        } else {
-            timedOut = error?.localizedDescription.localizedCaseInsensitiveContains("timed out") == true
-        }
         commandMetricsRecorder.record(
             CommandMetricSample(
                 serverID: server.id, label: label,
                 duration: Date().timeIntervalSince(started),
                 outputBytes: output?.utf8.count ?? 0,
-                timedOut: timedOut,
+                timedOut: error.map(SSHRuntimePolicy.isTimeout) ?? false,
                 fallbackUsed: fallbackUsed,
                 timestamp: Date()
             )
@@ -474,8 +468,9 @@ actor SSHClient {
         group: MultiThreadedEventLoopGroup,
         authTracker: AuthAttemptTracker?
     ) async throws -> Channel {
-        // This server's lines only: another server's connect keeps its own (D74).
+        // This attempt's lines only: any other connect, also one to the same server, keeps its own (D74).
         let diagnostics = SSHDiagnosticLog.shared.begin(for: server)
+        defer { diagnostics.finish() }
         diagnostics.log("performConnect: \(server.hostname):\(server.port) auth=\(server.authMethod.diagnosticDescription)")
         let authAttempts = SSHAuthPromiseBox()
         let timing = SSHConnectTimingRecorder.makeIfRequested()

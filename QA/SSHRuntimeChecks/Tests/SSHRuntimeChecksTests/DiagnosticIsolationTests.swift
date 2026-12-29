@@ -67,4 +67,36 @@ struct DiagnosticIsolationTests {
         #expect(!"\(error)".contains("alpha-connect"))
         #expect(!"\(error)".contains("beta-connect"))
     }
+
+    /// Issue #273: a saved server's session and the connection test of the same account can connect at once. Neither
+    /// clears the other's lines nor writes between them, and a log screen shows both.
+    @Test
+    func twoConnectsToOneServerKeepTheirOwnLines() {
+        let log = SSHDiagnosticLog.shared
+        let server = HostConfig(hostname: "twice-\(UUID().uuidString).example", authMethod: .none)
+        let pooled = log.begin(for: server)
+        pooled.log("pooled-1")
+        let test = log.begin(for: server)
+        test.log("test-1")
+        pooled.log("pooled-2")
+        SSHDiagnosticLog.$current.withValue(test) { log.log("test-2") }
+        let both = "Connection attempt 1 of 2:\npooled-1\npooled-2\n\nConnection attempt 2 of 2:\ntest-1\ntest-2"
+        #expect(log.dump(for: server) == both)
+
+        // The next connect clears a finished attempt, never one that still runs, and a late line brings nothing back.
+        test.finish()
+        #expect(log.dump(for: server) == both, "a failed connect is read after its end")
+        let next = log.begin(for: server)
+        test.log("test-late")
+        next.log("next-1")
+        pooled.log("pooled-3")
+        #expect(log.dump(for: server) ==
+            "Connection attempt 1 of 2:\npooled-1\npooled-2\npooled-3\n\nConnection attempt 2 of 2:\nnext-1")
+
+        // One attempt alone reads as it always did, without a heading.
+        pooled.finish()
+        next.finish()
+        log.begin(for: server).log("alone")
+        #expect(log.dump(for: server) == "alone")
+    }
 }
