@@ -3,18 +3,10 @@ import NodexCore
 
 // MARK: - Logs View
 
-/// The window and search one log was read with. A log is labelled with these, never with controls changed since.
-struct LogReadScope: Equatable {
-    let minutes: Int
-    let end: Date
-    let search: String?
-
-    var window: String {
-        let start = end.addingTimeInterval(-Double(minutes * 60))
-        return "\(Self.time(start)) to \(Self.time(end))"
-    }
-
-    var summary: String {
+private extension ContainerLogPager.Read {
+    /// `start` is where the lines begin: a page that the line limit cut begins later than its window.
+    func summary(from start: Date?) -> String {
+        let window = "\(Self.time(start ?? self.start)) to \(Self.time(end))"
         guard let search else { return window }
         return "\(window), matching “\(search)”"
     }
@@ -30,11 +22,10 @@ struct DockerLogsView: View {
     @State private var logs: String = ""
     /// Why the newest load brought no log.
     @State private var loadFailure: String?
-    /// What the newest load asked for: the log shown, or the one being fetched in its place.
-    @State private var readScope: LogReadScope?
+    /// What the newest load asked for, and where Older and Newer lead from it.
+    @State private var pager = ContainerLogPager()
     @State private var search = ""
     @State private var windowMinutes = 180
-    @State private var windowEnd: Date?
     @State private var isLoading = true
     @State private var loadGeneration = 0
 
@@ -48,7 +39,7 @@ struct DockerLogsView: View {
                     Card {
                         CardRow(
                             title: "Fetching logs…",
-                            subtitle: readScope?.summary,
+                            subtitle: summary,
                             leadingIcon: "arrow.triangle.2.circlepath",
                             leadingIconColor: DS.textSecondary,
                             accessory: { ProgressView() }
@@ -85,8 +76,21 @@ struct DockerLogsView: View {
     }
 
     private var isWindowUnread: Bool {
-        guard let readScope else { return false }
-        return readScope.minutes != windowMinutes
+        guard let read = pager.read else { return false }
+        return read.minutes != windowMinutes
+    }
+
+    private var summary: String? { pager.read?.summary(from: pager.start) }
+
+    /// Says what the line limit leaves out of the window.
+    private var cutNotice: String? {
+        guard loadFailure == nil, let cut = pager.cut else { return nil }
+        let what = pager.read?.search == nil ? "lines" : "matches"
+        let shown = "Only the newest \(ContainerLogPager.lineLimit.formatted()) \(what) of this window are shown."
+        switch cut {
+        case .continues: return "\(shown) Older continues before them."
+        case .skips: return "\(shown) Older cannot reach all of the others: too many have the same time."
+        }
     }
 
     private func loadLogs() async {
@@ -94,21 +98,22 @@ struct DockerLogsView: View {
         loadGeneration += 1
         let generation = loadGeneration
         isLoading = true
-        let scope = LogReadScope(minutes: windowMinutes, end: effectiveWindowEnd, search: trimmedSearch)
-        readScope = scope
+        let read = pager.begin(minutes: windowMinutes, search: trimmedSearch, at: Date())
         let loaded = await viewModel.fetchDockerLogExplorer(
             containerID: container.id,
-            lines: 1_000,
-            sinceMinutes: scope.minutes,
-            search: scope.search,
-            windowEnd: windowEnd
+            lines: ContainerLogPager.lineLimit,
+            sinceMinutes: read.minutes,
+            search: read.search,
+            windowEnd: read.windowEnd
         )
         guard generation == loadGeneration else { return }
         switch loaded {
         case .success(let text):
+            pager.finish(text, at: Date())
             logs = text
             loadFailure = nil
         case .failure(let message), .unknown(let message), .sudoRefused(_, let message):
+            pager.finish(nil, at: Date())
             logs = ""
             loadFailure = message
         }
@@ -136,22 +141,22 @@ struct DockerLogsView: View {
 
             HStack(spacing: AppSpacing.s) {
                 Button("Older") {
-                    shiftOlder()
+                    pager.showOlder()
                     Task { await loadLogs() }
                 }
                 .disabled(isLoading)
 
                 Button("Latest") {
-                    windowEnd = nil
+                    pager.showLatest()
                     Task { await loadLogs() }
                 }
-                .disabled(isLoading || windowEnd == nil)
+                .disabled(isLoading || pager.isLatest)
 
                 Button("Newer") {
-                    shiftNewer()
+                    pager.showNewer(now: Date())
                     Task { await loadLogs() }
                 }
-                .disabled(isLoading || windowEnd == nil)
+                .disabled(isLoading || pager.isLatest)
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
@@ -202,7 +207,7 @@ struct DockerLogsView: View {
     }
 
     private var logsCard: some View {
-        Card(title: readScope?.summary) {
+        Card(title: summary, footer: cutNotice) {
             if let loadFailure {
                 CardRow(
                     title: "Logs not loaded",
@@ -233,20 +238,6 @@ struct DockerLogsView: View {
         return value.isEmpty ? nil : value
     }
 
-    private var effectiveWindowEnd: Date {
-        windowEnd ?? Date()
-    }
-
-    private func shiftOlder() {
-        windowEnd = effectiveWindowEnd.addingTimeInterval(-Double(windowMinutes * 60))
-    }
-
-    private func shiftNewer() {
-        guard let windowEnd else { return }
-        let candidate = windowEnd.addingTimeInterval(Double(windowMinutes * 60))
-        self.windowEnd = candidate >= Date() ? nil : candidate
-    }
-
     private func saveCurrentSearch() {
         guard
             let savedSearch = try? SavedLogSearchPolicy.makeDocker(
@@ -262,7 +253,7 @@ struct DockerLogsView: View {
     private func apply(_ savedSearch: SavedLogSearch) {
         search = savedSearch.search ?? ""
         windowMinutes = savedSearch.minutesBack
-        windowEnd = nil
+        pager.showLatest()
         Task { await loadLogs() }
     }
 }
