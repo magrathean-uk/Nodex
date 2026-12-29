@@ -69,15 +69,12 @@ public struct NetworkStreamRateMeter: Sendable {
         var current: [String: Sample] = [:]
         var rates: [String: (rx: Int64, tx: Int64)] = [:]
         for line in frame.split(whereSeparator: \.isNewline) {
-            guard let colon = line.firstIndex(of: ":") else {
+            guard line.contains(":") else {
                 if uptime == nil, current.isEmpty { uptime = Self.uptime(in: line) }
                 continue
             }
-            let name = line[..<colon].trimmingCharacters(in: .whitespaces)
-            let counters = line[line.index(after: colon)...].split(whereSeparator: \.isWhitespace)
-            // Never negative: the difference of two such counters cannot overflow.
-            guard counters.count >= 9, let rx = Int64(counters[0]), let tx = Int64(counters[8]), rx >= 0, tx >= 0
-            else { continue }
+            guard let row = NetworkCounterRow(line: line) else { continue }
+            let (name, rx, tx) = (row.name, row.rxBytes, row.txBytes)
             let sample = Sample(rx: rx, tx: tx, uptime: uptime, receivedAt: receivedAt)
             current[name] = sample
             guard let before = previous[name] else { continue }
