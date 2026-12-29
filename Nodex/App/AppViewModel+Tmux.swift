@@ -33,15 +33,19 @@ extension AppViewModel {
                 // The shared facts describe the session on screen, so an answer of an earlier one stays out of them.
                 // The save below goes to the row of the server that was asked, whichever is selected.
                 let isCurrent = pendingDisconnectTeardownToken == session && mayApplyResult(for: server.id)
-                    && connectionState == .connected
-                if isCurrent { capabilities = caps }
+                if isCurrent {
+                    switch connectionState {
+                    case .connected, .error: capabilities = caps
+                    case .disconnected, .connecting: break
+                    }
+                }
                 guard caps.tmuxWorks else {
                     updateServerFields(server.id, [.capabilities(caps), .tmuxEnabled(false)])
                     return .failure("tmux is not available. Install tmux, then try again.")
                 }
                 // After a disconnect, a switch or an edit of the sign-in, a command would open a connection to the
                 // server the user has left.
-                guard isCurrent else {
+                guard isCurrent, connectionState == .connected else {
                     return .failure("The connection changed. The tmux workspace was not enabled.")
                 }
                 let session = tmuxSessionName(for: server)
