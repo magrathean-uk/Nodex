@@ -77,6 +77,8 @@ struct ConnectionLifecycleRuntimeTests {
         ("Nodex/App/AppViewModel+Services.swift", "func startServicesPolling()"),
         ("Nodex/App/AppViewModel+Services.swift", "func featurePollMayContinue("),
         ("Nodex/App/AppViewModel+Services.swift", "func stopServicesPolling()"),
+        ("Nodex/App/AppViewModel+Services.swift", "func requestServicesPolling("),
+        ("Nodex/App/AppViewModel+Services.swift", "func releaseServicesPolling("),
         ("Nodex/App/AppViewModel+Services.swift", "func startAlertsPolling()"),
         ("Nodex/App/AppViewModel+Services.swift", "func stopAlertsPolling()"),
         ("Nodex/App/AppViewModel+Services.swift", "func refreshServices()"),
@@ -84,6 +86,8 @@ struct ConnectionLifecycleRuntimeTests {
         ("Nodex/App/AppViewModel+Services.swift", "func forgetSudoPassword("),
         ("Nodex/App/AppViewModel+Docker.swift", "func startDockerPolling()"),
         ("Nodex/App/AppViewModel+Docker.swift", "func stopDockerPolling()"),
+        ("Nodex/App/AppViewModel+Docker.swift", "func requestDockerPolling("),
+        ("Nodex/App/AppViewModel+Docker.swift", "func releaseDockerPolling("),
     ]
 
     static let types: [(String, String)] = [
@@ -283,6 +287,15 @@ struct ConnectionLifecycleRuntimeTests {
             "p16-after-retry=docker,services",
             "p16-after-switch=docker,services",
             "p16-after-leaving=none",
+        ])
+    }
+
+    /// The services and containers polls run while any window shows them, and end with the last one.
+    @Test(.timeLimit(.minutes(5)))
+    func featurePollsLastUntilTheLastScreenLeaves() throws {
+        try Self.expectLines([
+            "owners one one-left=docker,services repeated=docker,services both-left=none",
+            "owners two one-left=docker,services repeated=docker,services both-left=none",
         ])
     }
 
@@ -961,6 +974,8 @@ struct ConnectionLifecycleRuntimeTests {
         let pollingService = PollingState()
         let featurePollCoordinator = FeaturePollCoordinator()
         let monitorSession = ServerMonitorSession()
+        var servicesPollOwners = PollOwnerSet()
+        var dockerPollOwners = PollOwnerSet()
         let serverStore = FakeServerStore()
         let metricsStore = FakeMetricsStore()
         var favoriteServerIDs: Set<UUID> = []
@@ -1236,6 +1251,35 @@ struct ConnectionLifecycleRuntimeTests {
         model.sceneDidBecomeActive()
         await pause()
         print("p16-after-leaving=\(polls(model))")
+    }
+
+    /// Two windows show the same tab, then leave it in either order.
+    @MainActor func overlappingScreens() async {
+        for order in [["one", "two"], ["two", "one"]] {
+            let model = makeModel("windows-\(order[0])")
+            await model.connect()
+            for owner in order {
+                model.requestServicesPolling(owner: owner)
+                model.requestDockerPolling(owner: owner)
+            }
+            await pause()
+            model.releaseServicesPolling(owner: order[0])
+            model.releaseDockerPolling(owner: order[0])
+            // A return from the background restarts only what is still asked for.
+            model.sceneDidEnterBackground()
+            model.sceneDidBecomeActive()
+            await pause()
+            let one = polls(model)
+            model.releaseServicesPolling(owner: order[0])  // it held nothing any more
+            model.releaseDockerPolling(owner: "never asked")
+            let again = polls(model)
+            model.releaseServicesPolling(owner: order[1])
+            model.releaseDockerPolling(owner: order[1])
+            model.sceneDidEnterBackground()
+            model.sceneDidBecomeActive()
+            await pause()
+            print("owners \(order[0]) one-left=\(one) repeated=\(again) both-left=\(polls(model))")
+        }
     }
 
     @MainActor func hostnameChange() async {
@@ -2052,6 +2096,7 @@ struct ConnectionLifecycleRuntimeTests {
             group.addTask { await rejectedKeyThenReturn() }
             group.addTask { await changedKeyDuringReconnect() }
             group.addTask { await featurePollsResume() }
+            group.addTask { await overlappingScreens() }
             group.addTask { await hostnameChange() }
             group.addTask { await unchangedDistro() }
             group.addTask { await capabilityCheckIsShared() }

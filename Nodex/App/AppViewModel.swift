@@ -92,7 +92,9 @@ final class AppViewModel {
 
     var dockerContainers: [DockerContainer] = []
     var dockerStats: [String: DockerContainerStats] = [:]
-    var dockerTabActive: Bool = false
+    /// The screens, one per window, that hold the containers poll and its statistics.
+    var dockerPollOwners = PollOwnerSet()
+    var dockerTabActive: Bool { !dockerPollOwners.isEmpty }
     var isRefreshingDocker: Bool = false
     var dockerRefreshToken = UUID()
     var dockerError: String? = nil
@@ -124,7 +126,7 @@ final class AppViewModel {
     var lastNetworkFrameAt: Date?
     /// When the live stream was switched on, so a start that brings nothing is told from a slow one.
     var networkStreamRequestedAt: Date?
-    /// The screens that show the live stream: the Network list and an interface's detail.
+    /// The screens that show the live stream: the Network list and an interface's detail, in each window.
     @ObservationIgnored var networkStreamScreens = PollOwnerSet()
     /// The last public address lookups: the cached address, its age, and whether the newest attempt failed.
     var publicIPRecord = PublicIPRecord()

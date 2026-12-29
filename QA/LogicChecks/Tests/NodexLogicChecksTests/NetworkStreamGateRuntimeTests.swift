@@ -71,6 +71,7 @@ struct NetworkStreamGateRuntimeTests {
             var network: [NetworkInterfaceSample] = []
             var isNetworkStreaming = false
             var networkStreamServerID: UUID?
+            var networkStreamScreens = PollOwnerSet()
             var lastNetworkFrameAt: Date?
             var networkStreamRequestedAt: Date?
             var isDemoMode = false
@@ -168,6 +169,27 @@ struct NetworkStreamGateRuntimeTests {
         await kept.vm.endNetworkStreaming()
         kept.vm.resumeNetworkStreaming()
         print("kept interrupted=\(interrupted) resumed=\(resumed) other-server=\(onOtherServer) after-end=\(kept.vm.isNetworkStreaming)")
+        // Two windows show the Network tab. One changes its tab and then the other does, in either order; the root
+        // view of the window that leaves asks before its screen has let go.
+        for order in [["one", "two"], ["two", "one"]] {
+            let shared = await start("windows", streamFails: nil, demo: true)
+            for screen in order { shared.vm.networkStreamScreenAppeared(screen) }
+            var states: [Bool] = []
+            for screen in order {
+                await shared.vm.endUnseenNetworkStreaming()
+                await shared.vm.networkStreamScreenDisappeared(screen)
+                states.append(shared.vm.isNetworkStreaming)
+            }
+            shared.vm.resumeNetworkStreaming()
+            print("windows \(order[0]) first=\(states[0]) last=\(states[1]) resumed=\(shared.vm.isNetworkStreaming)")
+        }
+        // Stop ends the stream for both windows. A connection that comes back does not turn it on again.
+        let stopped = await start("stopped", streamFails: nil, demo: true)
+        stopped.vm.networkStreamScreenAppeared("one")
+        stopped.vm.networkStreamScreenAppeared("two")
+        await stopped.vm.endNetworkStreaming()
+        stopped.vm.resumeNetworkStreaming()
+        print("windows stop=\(stopped.vm.isNetworkStreaming)")
         // A demo screen that forgot to simulate its reading asks for the made-up host.
         let demoBase = SSHClient()
         var demoRefused = false
@@ -189,6 +211,7 @@ struct NetworkStreamGateRuntimeTests {
             "func startNetworkStreaming() {", "func stopNetworkStreaming() async {",
             "func runDemoNetworkStream(", "func applyNetworkStreamRates(",
             "func endNetworkStreaming() async {", "func resumeNetworkStreaming() {",
+            "func networkStreamScreenAppeared(", "func networkStreamScreenDisappeared(", "func endUnseenNetworkStreaming()",
         ].map {
             try ConnectionLifecycleRuntimeTests.declaration($0, in: "Nodex/App/AppViewModel+Helpers.swift")
         }
@@ -275,6 +298,16 @@ struct NetworkStreamGateRuntimeTests {
     @Test(.timeLimit(.minutes(5)))
     func interruptedStreamGoesOnForItsServer() throws {
         try Self.expectLines(["kept interrupted=false resumed=true other-server=false after-end=false"])
+    }
+
+    /// The stream goes on until the last window has left the Network tab, and the user's Stop ends it at once.
+    @Test(.timeLimit(.minutes(5)))
+    func theStreamLastsUntilTheLastWindowLeaves() throws {
+        try Self.expectLines([
+            "windows one first=true last=false resumed=false",
+            "windows two first=true last=false resumed=false",
+            "windows stop=false",
+        ])
     }
 
     /// A server held for a rejected credential or a changed key: starting the live stream opens no connection,

@@ -6,6 +6,19 @@ import SwiftUI
 
 extension AppViewModel {
 
+    /// The container list of one window wants live containers. As for the services, the poll runs while any owner
+    /// holds it, so a window that leaves cannot stop it for another.
+    func requestDockerPolling(owner: String) {
+        _ = dockerPollOwners.add(owner)
+        startDockerPolling()
+    }
+
+    func releaseDockerPolling(owner: String) {
+        if dockerPollOwners.remove(owner) {
+            stopDockerPolling()
+        }
+    }
+
     func startDockerPolling() {
         monitorSession.requestFeature(.docker)
         let serverID = hostConfig.id
