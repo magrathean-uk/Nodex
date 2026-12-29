@@ -20,12 +20,17 @@ struct OnboardingPrefetchRuntimeTests {
         else { throw SourceHarnessError.compileFailed("the value types moved in Models.swift") }
         let polling = "Nodex/App/AppViewModel+Polling.swift"
         let onboarding = "Nodex/UI/Screens/Onboarding/OnboardingView.swift"
+        let coordinator = "Nodex/UI/Screens/Onboarding/ServerSetupCoordinator.swift"
+        let draft = "Nodex/UI/Screens/Onboarding/ServerDraft.swift"
         let program = """
             import Foundation
             import NodexCore
             \(allModels[start.lowerBound..<end.lowerBound])
             \(parsers)
-            \(try decl("enum ServerInputNormalizer {", in: "Nodex/UI/Screens/Onboarding/ServerDraft.swift"))
+            \(try decl("struct ServerDraft {", in: draft))
+            \(try decl("enum ServerInputNormalizer {", in: draft))
+            @MainActor
+            \(try decl("final class ServerSetupPrefetch<", in: coordinator))
             \(standIns)
             \(SourceHarness.waitUntil)
             extension PollingService {
@@ -44,7 +49,7 @@ struct OnboardingPrefetchRuntimeTests {
             \(try decl("func applyOnboardingPrefetch(", in: polling))
             }
             extension OnboardingFlow {
-            \(try decl("private func prefetchKey(", in: onboarding))
+            \(try decl("private func apply(_ prefetch:", in: onboarding))
             \(try decl("private func startPrefetch(", in: onboarding).replacingOccurrences(of: "private func", with: "func"))
             \(try decl("private func completeOnboarding(", in: onboarding).replacingOccurrences(of: "private func", with: "func"))
             }
@@ -61,6 +66,19 @@ struct OnboardingPrefetchRuntimeTests {
         func warning(_ message: String) {}
     }
     struct ServerSetupResult { let server: HostConfig }
+    // Only the credentialless identity is used here. Credential digests are covered by OnboardingTestedCapabilitiesTests.
+    struct ServerSetupTestIdentity: Equatable {
+        let host: String
+        let port: Int
+        let username: Data
+
+        init(draft: ServerDraft) {
+            precondition(draft.authChoice == .none)
+            host = draft.normalizedHost
+            port = ServerInputNormalizer.clampedPort(draft.port)
+            username = Data(draft.normalizedUsername.utf8)
+        }
+    }
     struct PrivateSSHSession { func close() {} }
     /// Holds a prefetch open until `release`, once closed.
     @MainActor final class Gate {
@@ -78,7 +96,7 @@ struct OnboardingPrefetchRuntimeTests {
         let gate: Gate
         func fetchFastPollDirect(
             host: HostConfig, previousCPUSummary: CPUSummary?, previousNetDevRaw: String?
-        ) async throws -> (SystemSnapshot, CPUSummary, Double?, String, String) {
+        ) async throws -> (SystemSnapshot, CPUSummary, Double?, String) {
             await gate.pass()
             return parseFastPoll(
                 raw: raw, previousCPUSummary: previousCPUSummary, previousNetDevRaw: previousNetDevRaw, interval: 1)
@@ -114,8 +132,8 @@ struct OnboardingPrefetchRuntimeTests {
     }
     @MainActor final class OnboardingFlow {
         let viewModel: AppViewModel
-        var onboardingPrefetch: AppViewModel.OnboardingPrefetch?
-        var onboardingPrefetchKey: String?
+        var draft = ServerDraft.prefilled()
+        var onboardingPrefetch: ServerSetupPrefetch<AppViewModel.OnboardingPrefetch>?
         var onboardingPrefetchTask: Task<Void, Never>?
         var didCompleteOnboarding = false
         /// The view adds and selects the server here.
@@ -149,11 +167,17 @@ struct OnboardingPrefetchRuntimeTests {
             .parseFastPoll(raw: answer(zones), previousCPUSummary: nil, previousNetDevRaw: nil, interval: 1)
         await model.applyFastPollResult(
             for: model.selectedServerID!, snapshot: read.0, cpuSummary: read.1, tempReading: read.2,
-            netDevRaw: read.4, fastStart: date)
+            netDevRaw: read.3, fastStart: date)
     }
     @MainActor func start(_ flow: OnboardingFlow, _ server: HostConfig, _ zones: String, _ gate: Gate) {
+        flow.draft.host = server.hostname
+        flow.draft.port = server.port
+        flow.draft.username = server.username
+        flow.draft.authChoice = .none
+        let prefetch = ServerSetupPrefetch<AppViewModel.OnboardingPrefetch>(testedFor: ServerSetupTestIdentity(draft: flow.draft))
+        flow.onboardingPrefetch = prefetch
         flow.startPrefetch(
-            for: server, on: PrivateSSHSession(), using: MonitoringService(raw: answer(zones), gate: gate),
+            prefetch, for: server, on: PrivateSSHSession(), using: MonitoringService(raw: answer(zones), gate: gate),
             capabilities: ServerCapabilities())
     }
 
@@ -212,7 +236,7 @@ struct OnboardingPrefetchRuntimeTests {
             if label == "cancelled" {
                 flow.onboardingPrefetchTask!.cancel()
             } else {
-                let other = host("other.example")
+                let other = host(server.hostname)
                 model.servers.append(other)
                 model.selectedServerID = other.id
                 model.temperatures.cpu = old(77)
