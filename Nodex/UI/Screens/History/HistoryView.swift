@@ -19,6 +19,7 @@ struct HistoryView: View {
     @State private var selectedPeriod: HistoryPeriod = .day
     @State private var showingExport = false
     @State private var exportState: ExportState = .idle
+    @State private var exportTask: Task<Void, Never>?
     @State private var pendingClearConfirmation: PendingClearHistory?
     /// The name of the server whose history could not be cleared.
     @State private var clearFailedFor: String?
@@ -163,8 +164,13 @@ struct HistoryView: View {
         }
         .onChange(of: currentRequest) { _, _ in
             // A changed server or period must not leave an earlier file looking like the new export.
+            exportTask?.cancel()
             exportState = .idle
             showingExport = false
+        }
+        .onChange(of: showingExport) { _, isShown in
+            // Nobody waits for the file any more, and a later export of this period has the same name.
+            if !isShown { exportTask?.cancel() }
         }
         .sheet(isPresented: $showingExport) {
             NavigationStack {
@@ -292,24 +298,22 @@ struct HistoryView: View {
         let hostNameComponent = sanitizedHostName.isEmpty ? "server" : sanitizedHostName
         let fileName = "nodex-history-\(hostNameComponent)-\(HistoryPeriodPolicy.shortLabel(hours: request.hours)).csv"
 
-        Task {
+        exportTask?.cancel()
+        exportTask = Task {
+            let outcome: ExportState
             do {
-                let fileURL = try await Task.detached(priority: .userInitiated) {
-                    let csv = HistoryCSVFormatter.render(observations)
-                    return try ExportFolder.temporary.write(
-                        Data(csv.utf8), named: fileName, serverID: request.serverID)
-                }.value
-                await MainActor.run {
-                    guard request == currentRequest else { return }
-                    exportState = .ready(fileURL, request)
-                }
+                let fileURL = try await HistoryExporter.shared.export(
+                    observations, named: fileName, serverID: request.serverID)
+                outcome = .ready(fileURL, request)
+            } catch is CancellationError {
+                // Only shown when another window took over: an export given up here is cancelled itself.
+                outcome = .failed("Another export of this history was started.")
             } catch {
-                await MainActor.run {
-                    Logger.ui.error("Failed to export CSV: \(error.localizedDescription)")
-                    guard request == currentRequest else { return }
-                    exportState = .failed(error.localizedDescription)
-                }
+                Logger.ui.error("Failed to export CSV: \(error.localizedDescription)")
+                outcome = .failed(error.localizedDescription)
             }
+            guard !Task.isCancelled, request == currentRequest else { return }
+            exportState = outcome
         }
     }
 
