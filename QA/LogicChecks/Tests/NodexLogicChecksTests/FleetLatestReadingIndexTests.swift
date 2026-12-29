@@ -35,15 +35,26 @@ struct FleetLatestReadingIndexTests {
                         networkRx: nil, networkTx: nil, timestamp: base.addingTimeInterval(60))
                     store.flush()
                     store.setModelContext(ModelContext(container))
+                    var historyReads = 0
+                    store.fetchRows = { context, descriptor in
+                        historyReads += 1
+                        return try context.fetch(descriptor)
+                    }
                     print("beforeLoad", store.latestReadings[serverID] == nil)
 
-                    store.loadLatestReadings(for: [serverID, emptyID])
+                    store.loadLatestReadings(for: [serverID, emptyID, serverID])
+                    print("coldHistoryReads", historyReads)
                     let latest = store.latestReadings[serverID]
                     print("cpu", latest?.cpu?.value as Any)
                     print("memory", latest?.memory?.value as Any)
                     print("disk", latest?.disk?.value as Any)
                     print("lastSample", latest?.lastSampleAt == base.addingTimeInterval(60))
                     print("neverObserved", store.latestReadings[emptyID] == nil || store.latestReadings[emptyID]?.lastSampleAt == nil)
+
+                    store.loadLatestReadings(for: [serverID, emptyID])
+                    print("secondLoad", store.latestReadings[serverID] == latest, historyReads)
+                    // The counter sees a read of the history when there is one.
+                    print("history", store.records(for: serverID, since: base).count, historyReads)
 
                     store.clearRecords(for: serverID)
                     print("afterClear", store.latestReadings[serverID] == nil)
@@ -64,6 +75,9 @@ struct FleetLatestReadingIndexTests {
         #expect(lines.contains("disk Optional(91.0)"))
         #expect(lines.contains("lastSample true"))
         #expect(lines.contains("neverObserved true"))
+        #expect(lines.contains("coldHistoryReads 0"), "\(lines)")
+        #expect(lines.contains("secondLoad true 0"), "\(lines)")
+        #expect(lines.contains("history 2 1"), "\(lines)")
         #expect(lines.contains("afterClear true"))
     }
 }

@@ -37,8 +37,9 @@ struct FleetCheckRuntimeTests {
         return output.split(whereSeparator: \.isNewline).map(String.init)
     }
 
-    /// The host name says how a server behaves: "ok" answers, "wrong" refuses the credential, "silent" never
-    /// answers it and "off" is not there.
+    /// The host name says how a server behaves: "ok" answers with the CPU alone, which counts up with every contact,
+    /// "full" with three readings, "zero" with zeros and no memory, and "empty" with none at all. "wrong" refuses the
+    /// credential, "silent" never answers it and "off" is not there.
     private static let standIns = #"""
         enum SSHError: Error, Sendable {
             case connectionFailed(String), authenticationFailed(String), hostKeyStoreFailed(String)
@@ -101,7 +102,10 @@ struct FleetCheckRuntimeTests {
             func backgroundReading(
                 of host: HostConfig, rules: [HealthRule], commandTimeout: TimeInterval, tracker: AuthAttemptTracker?
             ) async -> BackgroundServerReading {
-                locked { contacted.append(host.hostname) }
+                let contact = locked {
+                    contacted.append(host.hostname)
+                    return contacted.filter { $0 == host.hostname }.count
+                }
                 let kind = host.hostname.prefix { $0 != "-" }
                 guard kind != "off" else {
                     return BackgroundServerReading(signInFailure: .connectionFailed("refused"))
@@ -119,7 +123,12 @@ struct FleetCheckRuntimeTests {
                 }
                 tracker?.markAccepted()
                 var facts = HealthFacts()
-                facts.cpuUsage = 12
+                switch kind {
+                case "full": (facts.cpuUsage, facts.memoryUsage, facts.diskUsage) = (21, 34, 56)
+                case "zero": (facts.cpuUsage, facts.diskUsage) = (0, 0)
+                case "empty": break
+                default: facts.cpuUsage = 11 + Double(contact)
+                }
                 return BackgroundServerReading(onHostFacts: facts, signIn: .accepted)
             }
         }
@@ -129,10 +138,22 @@ struct FleetCheckRuntimeTests {
             let applicationState = State.active
         }
         @MainActor final class Metrics {
-            var readings: [UUID: Date] = [:]
+            struct Write {
+                let serverId: UUID
+                let cpu: Double?, memory: Double?, disk: Double?
+                let diskObservedAt: Date?
+                let timestamp: Date
+            }
+            /// Every call with all it was given.
+            private(set) var writes: [Write] = []
+            var readings: [UUID: Date] { Dictionary(writes.map { ($0.serverId, $0.timestamp) }) { $1 } }
             func recordLatestReading(
                 serverId: UUID, cpu: Double?, memory: Double?, disk: Double?, diskObservedAt: Date?, timestamp: Date
-            ) { readings[serverId] = timestamp }
+            ) {
+                writes.append(Write(
+                    serverId: serverId, cpu: cpu, memory: memory, disk: disk, diskObservedAt: diskObservedAt,
+                    timestamp: timestamp))
+            }
         }
         @MainActor final class AppViewModel {
             let sshClient = HostKeyGatedSSHClient()
@@ -164,6 +185,15 @@ struct FleetCheckRuntimeTests {
             }
             /// Sorted, because servers are read side by side.
             var contacts: String { sshClient.contacts.sorted().joined(separator: ",") }
+            /// Each stored reading: server, CPU, memory and disk, with "-" for one that was not measured.
+            var stored: String {
+                metricsStore.writes.map { write in
+                    let name = servers.first { $0.id == write.serverId }?.hostname ?? "unknown"
+                    let values = [write.cpu, write.memory, write.disk].map { $0.map { "\($0)" } ?? "-" }
+                    return ([name] + values).joined(separator: " ")
+                }
+                .sorted().joined(separator: ",")
+            }
             func reason(_ index: Int) -> String {
                 fleetCheck.failure(of: servers[index].id, lastSampleAt: metricsStore.readings[servers[index].id])?
                     .message ?? "none"
@@ -210,6 +240,59 @@ struct FleetCheckRuntimeTests {
         #expect(lines.contains("alerts 0 0"), "\(lines)")
         #expect(lines.contains("saved none"), "\(lines)")
         #expect(lines.contains("again ok,wrong"), "\(lines)")
+    }
+
+    /// Each answer is stored once, for the server that gave it. What a server did not measure stays absent, a zero
+    /// stays a zero, and an answer without a reading is not stored at all.
+    @Test(.timeLimit(.minutes(5)))
+    func aReadingIsStoredOnceForItsServerWithWhatWasMeasured() throws {
+        let lines = try run("""
+            let model = AppViewModel(["ok", "full", "zero", "empty", "wrong"])
+            let began = Date()
+            await model.check()
+            let ended = Date()
+            print("stored", model.stored)
+            print("times", model.metricsStore.writes.allSatisfy {
+                $0.timestamp >= began && $0.timestamp <= ended && $0.diskObservedAt == ($0.disk == nil ? nil : $0.timestamp)
+            })
+            print("reasons", (0..<5).map(model.reason).joined(separator: ","))
+            """)
+        #expect(lines.contains("stored full 21.0 34.0 56.0,ok 12.0 - -,zero 0.0 - 0.0"), "\(lines)")
+        #expect(lines.contains("times true"), "\(lines)")
+        #expect(lines.contains("reasons none,none,none,No answer,Sign-in rejected"), "\(lines)")
+    }
+
+    /// An answer that comes after its server was deleted, edited or opened is dropped, and one that a newer turn
+    /// replaced does not stand beside the answer of that turn.
+    @Test(.timeLimit(.minutes(5)))
+    func aLateReadingIsNotStored() throws {
+        let lines = try run("""
+            func late(_ change: (AppViewModel) -> Void) async -> String {
+                let model = AppViewModel(["ok"])
+                model.sshClient.isAnswering = false
+                model.refreshFleetReadings()
+                await waitUntil("it is asked") { model.sshClient.offered.count == 1 }
+                change(model)
+                model.sshClient.isAnswering = true
+                await model.fleetCheckTask?.value
+                return "\\(model.contacts) [\\(model.stored)]"
+            }
+            print("unchanged", await late { _ in })
+            print("deleted", await late { $0.servers = [] })
+            print("address", await late { $0.servers[0].hostname = "ok-new" })
+            print("credential", await late { $0.servers[0].authMethod = .password("slot-b") })
+            print("opened", await late { $0.selectedServerID = $0.servers[0].id })
+            print("forgotten", await late { $0.forgetRefusedSignIn(of: $0.servers[0].id, addressChanged: false) })
+            print("superseded", await late {
+                $0.forgetRefusedSignIn(of: $0.servers[0].id, addressChanged: false)
+                $0.refreshFleetReadings(userAsked: true)
+            })
+            """)
+        #expect(lines.contains("unchanged ok [ok 12.0 - -]"), "\(lines)")
+        for change in ["deleted", "address", "credential", "opened", "forgotten"] {
+            #expect(lines.contains("\(change) ok []"), "\(lines)")
+        }
+        #expect(lines.contains("superseded ok,ok [ok 13.0 - -]"), "\(lines)")
     }
 
     /// A sign-in that waits for an approval: the limit of the check ends it, and nothing offers it again.
