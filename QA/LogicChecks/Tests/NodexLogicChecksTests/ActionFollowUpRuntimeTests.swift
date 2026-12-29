@@ -59,7 +59,7 @@ struct ActionFollowUpRuntimeTests {
             }
         }
 
-        struct Container { var id = "web1", isRunning = true }
+        struct DockerContainer { var id = "web1", isRunning = true }
         enum NodexTelemetry { static func recordServiceAction(_ action: ServiceAction) {} }
 
         @MainActor
@@ -74,7 +74,7 @@ struct ActionFollowUpRuntimeTests {
             var isDemoMode = false
             var runningActions = RunningActions()
             var actionTranscripts: [ActionTranscriptEntry] = []
-            var container = Container()
+            var container = DockerContainer()
             var dockerListedAt: Date?
             /// The first list that shows the container stopped.
             var listsUntilStopped = 1
@@ -141,6 +141,7 @@ struct ActionFollowUpRuntimeTests {
             let service = Service()
             var details: String?, detailsReadAt: Date?, detailsError: String?
             var isLoadingDetails = false, detailsRequest = 0
+            var hasLeftScreen = false
             var isPerformingAction = false, selectedAction: ServiceAction?
             var showPasswordPrompt = false, passwordPromptNotice: String?
             var timelineSelection = ActivitySelection(), timelineModel = ActivityTimelineModel()
@@ -159,7 +160,14 @@ struct ActionFollowUpRuntimeTests {
         final class ContainerPage {
             let viewModel: AppViewModel
             let serverID: UUID
-            var container: Container { viewModel.container }
+            let initialContainer = DockerContainer()
+            struct Presentation { let container: DockerContainer; let binding: ContainerDetailBinding }
+            var current: Presentation {
+                Presentation(container: viewModel.container, binding: .resolve(
+                    boundServerID: serverID, selectedServerID: viewModel.selectedServerID, containerListed: true))
+            }
+            var detailLifetime: UUID? = UUID()
+            var actionFollowUp: Task<Void, Never>?
             var lastSucceededAction: DockerCommandAction?, actionInProgress: DockerCommandAction?
             var actionFailure: ActionFailure?
             var recentEvents: [DockerContainerEvent] = []
@@ -177,7 +185,7 @@ struct ActionFollowUpRuntimeTests {
         func cut(_ starts: [String], _ path: String) throws -> String {
             try starts.map { try ConnectionLifecycleRuntimeTests.declaration($0, in: path) }.joined(separator: "\n\n") + "\n\n"
         }
-        let docker = "Nodex/App/AppViewModel+Docker.swift", services = "Nodex/App/AppViewModel+Services.swift"
+        let docker = "Nodex/App/AppViewModel+Docker.swift", services = "Nodex/App/AppViewModel+ServiceActions.swift"
         let types =
             try cut(
                 ["enum ConnectionState: Equatable, Sendable {", "enum ServiceAction: String", "struct DockerContainerEvent: "],
@@ -191,7 +199,7 @@ struct ActionFollowUpRuntimeTests {
             try cut(["func performDockerAction(", "func containerActionEnd(", "func fetchDockerTimeline("], docker)
             + cut(["func manageService("], services)
             + cut(["func mayApplyResult("], "Nodex/App/AppViewModel+Connection.swift")
-            + cut(["func recentActionTranscripts("], "Nodex/App/AppViewModel+Helpers.swift")
+            + cut(["func recentActionTranscripts("], "Nodex/App/AppViewModel+Diagnostics.swift")
         let program =
             try prelude + types + "extension AppViewModel {\n" + handlers + "}\n\n" + page + cut(functions, view) + "}\n\n"
             + scenarios
@@ -212,7 +220,7 @@ struct ActionFollowUpRuntimeTests {
             if let switchDuring { vm.recorder.during[switchDuring] = { vm.switchServer() } }
             if poll { vm.recorder.during["answer"] = { await vm.refreshServices() } }
             page?.performAction(action, expectedServerID: first, sudoPassword: "pw", passwordIsTyped: false)
-            if dismissed { page = nil }
+            if dismissed { page?.hasLeftScreen = true; page = nil }
             await waitUntil("\(label) ended") { !vm.actionTranscripts.isEmpty && page?.isPerformingAction != true }
             // The reads follow at once, and one too many would be among them.
             try? await Task.sleep(for: .milliseconds(200))
@@ -255,7 +263,7 @@ struct ActionFollowUpRuntimeTests {
             "failure \(whole) shown=failure transcript=failure sheet=false",
             "unknown \(whole) shown=unknown transcript=unknown sheet=false",
             "refused \(whole) shown=refused transcript=failure sheet=true",
-            "dismissed \(whole) shown=closed transcript=success sheet=false",
+            "dismissed sends=1 reads=a:answer,a:list shown=closed transcript=success sheet=false",
             "demo sends=0 reads=a:list,a:detail,a:timeline shown=success transcript=success sheet=false",
             // The poll's own list was asked for before the answer, so it does not replace the one after it.
             "polled sends=1 reads=a:answer,a:list,a:list,a:detail,a:timeline shown=success transcript=success sheet=false",
@@ -270,7 +278,7 @@ struct ActionFollowUpRuntimeTests {
     }
 
     private static let containerScenarios = #"""
-        enum End { case none, switched(String), switchedAfterOutcome, cancelled(String) }
+        enum End { case none, switched(String), switchedAfterOutcome, cancelled, dismissed(String) }
 
         /// The reads in order; those after a failure sorted, because its list has a task of its own.
         @MainActor func container(
@@ -287,9 +295,11 @@ struct ActionFollowUpRuntimeTests {
             case .none: break
             case .switched(let read): vm.recorder.during[read] = { vm.switchServer() }
             case .switchedAfterOutcome: vm.onOutcome = { vm.switchServer() }
-            case .cancelled(let read): vm.recorder.during[read] = { task.cancel() }
+            case .cancelled: vm.recorder.during["answer"] = { task.cancel() }
+            case .dismissed(let read): vm.recorder.during[read] = { page.closeDetail() }
             }
             await task.value
+            await page.actionFollowUp?.value
             // The list after a failure is read in a task of its own.
             try? await Task.sleep(for: .milliseconds(200))
             var reads = vm.recorder.reads
@@ -317,8 +327,9 @@ struct ActionFollowUpRuntimeTests {
             container("switched-in-second-delay", .stop, .success(""), .switched("list"), listsUntilStopped: 2),
             container("switched-in-events", .stop, .success(""), .switched("events")),
             container("switched-in-demo", .stop, .success(""), .switchedAfterOutcome, demo: true),
-            container("cancelled-before-success", .stop, .success(""), .cancelled("answer")),
-            container("cancelled-in-events", .stop, .success(""), .cancelled("events")),
+            container("cancelled-before-success", .stop, .success(""), .cancelled),
+            container("dismissed-before-success", .stop, .success(""), .dismissed("answer")),
+            container("dismissed-in-events", .stop, .success(""), .dismissed("events")),
         ]
         for line in await lines { print(line) }
         """#
@@ -328,11 +339,12 @@ struct ActionFollowUpRuntimeTests {
     func containerReadsStayOnTheServerOfTheAction() throws {
         let lines = try Self.run(
             page: Self.containerPage,
-            functions: ["var verification: ContainerActionVerification {", "func runAction(", "func loadActivity()"],
+            functions: ["func verification(of", "func runAction(", "func loadActivity()", "func closeDetail()", "func endDetailLifetime()"],
             in: "Nodex/UI/Screens/Docker/DockerContainerDetailView.swift", scenarios: Self.containerScenarios)
         let failure = "shown=Container action failed transcript=failure dismissed=false"
         let unknown = "shown=Container action: outcome unknown transcript=unknown dismissed=false"
         let done = "shown=done transcript=success dismissed=false"
+        let stale = "shown=none transcript=success dismissed=false"
         let removed = "shown=none transcript=success dismissed=true"
         #expect(lines == [
             "success sends=1 reads=a:answer,a:list,a:events,a:logs \(done)",
@@ -342,17 +354,18 @@ struct ActionFollowUpRuntimeTests {
             "unknown sends=1 reads=a:answer,a:events,a:list,a:logs \(unknown)",
             "refused sends=1 reads=a:answer,a:events,a:logs \(failure)",
             "demo sends=0 reads=a:list \(done)",
-            "switched-before-success sends=1 reads=a:answer \(done)",
+            "switched-before-success sends=1 reads=a:answer \(stale)",
             "switched-before-removal sends=1 reads=a:answer \(removed)",
-            "switched-before-failure sends=1 reads=a:answer \(failure)",
-            "switched-before-unknown sends=1 reads=a:answer \(unknown)",
-            "switched-in-first-delay sends=1 reads=a:answer \(done)",
-            "switched-before-task sends=1 reads=a:answer \(unknown)",
-            "switched-in-second-delay sends=1 reads=a:answer,a:list \(done)",
+            "switched-before-failure sends=1 reads=a:answer shown=none transcript=failure dismissed=false",
+            "switched-before-unknown sends=1 reads=a:answer shown=none transcript=unknown dismissed=false",
+            "switched-in-first-delay sends=1 reads=a:answer \(stale)",
+            "switched-before-task sends=1 reads=a:answer shown=none transcript=unknown dismissed=false",
+            "switched-in-second-delay sends=1 reads=a:answer,a:list \(stale)",
             "switched-in-events sends=1 reads=a:answer,a:list,a:events \(done)",
-            "switched-in-demo sends=0 reads= \(done)",
+            "switched-in-demo sends=0 reads= \(stale)",
             "cancelled-before-success sends=1 reads=a:answer \(done)",
-            "cancelled-in-events sends=1 reads=a:answer,a:list,a:events \(done)",
+            "dismissed-before-success sends=1 reads=a:answer,a:list \(removed)",
+            "dismissed-in-events sends=1 reads=a:answer,a:list,a:events shown=done transcript=success dismissed=true",
         ])
     }
 }

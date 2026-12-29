@@ -338,8 +338,11 @@ struct DestructiveActionConfirmationSourceTests {
         #expect(Self.matches(run, #"let result = await viewModel\.performDockerAction\("#))
         #expect(Self.matches(run, #"case \.failure\(let message\), \.sudoRefused\(_, let message\):\s*actionFailure = ActionFailure\("#))
         #expect(Self.matches(run, #"case \.unknown\(let message\):\s*actionFailure = ActionFailure\("#))
-        #expect(Self.matches(run, #"case \.success:\s*if action == \.remove \{ dismiss\(\) \}"#))
-        #expect(Self.occurrences(run, "dismiss()") == 1)
+        #expect(Self.matches(run, #"if case \.success = result, action == \.remove \{\s*closeDetail\(\)\s*return\s*\}"#))
+        #expect(Self.occurrences(run, "closeDetail()") == 1)
+        #expect(Self.matches(run, #"guard let lifetime, detailLifetime == lifetime else \{ return \}"#))
+        #expect(code.contains(".onDisappear(perform: endDetailLifetime)"))
+        #expect(Self.functionBody(code, "endDetailLifetime").contains("actionFollowUp?.cancel()"))
         #expect(Self.matches(code, #"\.alert\(\s*actionFailureTitle,\s*isPresented: Binding\(\s*get: \{ actionFailure != nil \}"#))
         // 32: only the newest load assigns logs and clears loading; refresh is disabled while loading.
         let load = Self.functionBody(code, "loadLogs")

@@ -23,7 +23,8 @@ struct TmuxWorkspaceServerSwitchTests {
         #expect(source.contains("guard pending.serverID == settings.selectedServerID else { return }"))
         // The task can start after a switch: each action carries the server that was on screen at the tap.
         for call in ["killTmuxWorkspace(expectedServerID: pending.serverID)", "interruptTmuxWorkspace(expectedServerID: serverID)",
-                     "sendCommand(to: serverID)", "pressEnterInTmuxWorkspace(expectedServerID: serverID)",
+                     "sendCommand(to: serverID, captureGeneration: generation)",
+                     "pressEnterInTmuxWorkspace(expectedServerID: serverID)",
                      "sendToTmuxWorkspace(command, expectedServerID: serverID)",
                      "toggleWorkspace(enabled: !server.tmuxEnabled, on: server.id)",
                      "setTmuxWorkspaceEnabled(enabled, expectedServerID: serverID)"] {
@@ -142,6 +143,18 @@ struct TmuxWorkspaceServerSwitchTests {
         #expect(source.components(separatedBy: "settings.captureTmuxWorkspace(").count == 2)
     }
 
+    @Test
+    func delayedInputCaptureEndsWithTheViewOrSession() throws {
+        let source = try workspaceSource()
+        let body = DestructiveActionConfirmationSourceTests.functionBody
+        #expect(source.contains(".onDisappear(perform: cancelInputCapture)"))
+        #expect(body(source, "kill").contains("cancelInputCapture()"))
+        #expect(body(source, "cancelInputCapture").contains("delayedInputCapture?.cancel()"))
+        let schedule = body(source, "captureAfterInput")
+        #expect(schedule.contains("guard inputCaptureGeneration == generation"))
+        #expect(schedule.contains("guard !Task.isCancelled"))
+    }
+
     /// Only a capture replaces the shown screen, whatever its length, and one that ran by itself after a failed
     /// send leaves the failure and the typed command in place.
     @Test
@@ -170,7 +183,8 @@ struct TmuxWorkspaceServerSwitchTests {
         let onSwitch = try cut(".onChange(of: settings.selectedServerID)")
         let bodyStart = try #require(onSwitch.range(of: "{ _, _ in"))
         let members = try [
-            "private func captureIfNothingShown(", "private func sendCommand(", "private func captureAfterInput(",
+            "private func captureIfNothingShown(", "private func sendCommand(", "private func cancelInputCapture(",
+            "private func captureAfterInput(",
             "private func capture(", "@discardableResult\n    private func runAction(", "private func resultForShownServer(",
         ].map { try cut($0).replacingOccurrences(of: "private func", with: "func") }
         return try """
@@ -200,7 +214,8 @@ struct TmuxWorkspaceServerSwitchTests {
                 var status: ToolStatusMessage?
                 var isWorking = false
                 private var pendingKill: PendingTmuxKill?
-                var serverGeneration = 0
+                var serverGeneration = 0, inputCaptureGeneration = 0
+                var delayedInputCapture: Task<Void, Never>?
 
                 func select(_ id: UUID) {
                     settings.selectedServerID = id
@@ -221,7 +236,8 @@ struct TmuxWorkspaceServerSwitchTests {
                 let workspace = Workspace()
                 workspace.select(a)
                 workspace.draft.text = composed
-                let send = Task { await workspace.sendCommand(to: a) }
+                let generation = workspace.inputCaptureGeneration
+                let send = Task { await workspace.sendCommand(to: a, captureGeneration: generation) }
                 await waitUntil("the send is on its way") { workspace.settings.answer != nil }
                 if route != "A" { workspace.select(b) }
                 if route == "ABA" { workspace.select(a) }

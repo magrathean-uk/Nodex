@@ -99,6 +99,7 @@ struct MonitorToolView: View {
     @State private var outputAt: Date?
     @State private var outputServerName: String?
     @State private var requests = ShareRequestTracker()
+    @State private var runTask: Task<Void, Never>?
     @State private var isWorking = false
     /// What the newest log run asked for: the log shown, or the one being fetched in its place.
     @State private var logScope: LogReadScope?
@@ -145,34 +146,34 @@ struct MonitorToolView: View {
         }
         .task {
             loadUptimeList()
-            guard let autoRunServerID, !didAutoRun else { return }
+            guard let autoRunServerID, !didAutoRun, !Task.isCancelled else { return }
             didAutoRun = true
             guard autoRunServerID == settings.selectedServerID else { return }
-            await run()
+            startRun()
         }
         // A stepped window reads the log again once the stepping stops; the first run stays on demand.
         .task(id: logWindowMinutes) {
             guard isLogWindowUnread else { return }
+            let serverID = settings.selectedServerID
             try? await Task.sleep(for: .milliseconds(600))
-            guard !Task.isCancelled, isLogWindowUnread else { return }
-            // Its own task, so a further step never cancels a run that has started.
-            Task { await run() }
+            guard !Task.isCancelled, serverID == settings.selectedServerID, isLogWindowUnread else { return }
+            startRun()
         }
-        .onChange(of: settings.selectedServerID) { _, serverID in
+        .onChange(of: settings.selectedServerID) { _, _ in
             // A result, shown or still on its way, belongs to the server it was read from.
-            _ = requests.begin(serverID: serverID)
+            cancelRun()
             output = ""
             failure = nil
             outputAt = nil
             logScope = nil
-            isWorking = false
             saveProblem = nil
             loadUptimeList()
         }
+        .onDisappear(perform: cancelRun)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
-                    Task { await run() }
+                    startRun()
                 } label: {
                     if isWorking {
                         ProgressView().controlSize(.small)
@@ -200,7 +201,7 @@ struct MonitorToolView: View {
                     .autocorrectionDisabled()
                     .dsInputField()
                     .submitLabel(.search)
-                    .onSubmit { Task { await run() } }
+                    .onSubmit { startRun() }
                 AppSegmentedControl(
                     selection: $logSeverity,
                     options: LogSeverityFilter.allCases
@@ -211,7 +212,7 @@ struct MonitorToolView: View {
                 HStack(spacing: AppSpacing.s) {
                     Button("Older") {
                         shiftLogWindowOlder()
-                        Task { await run() }
+                        startRun()
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
@@ -219,7 +220,7 @@ struct MonitorToolView: View {
 
                     Button("Latest") {
                         logWindowEnd = nil
-                        Task { await run() }
+                        startRun()
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
@@ -227,7 +228,7 @@ struct MonitorToolView: View {
 
                     Button("Newer") {
                         shiftLogWindowNewer()
-                        Task { await run() }
+                        startRun()
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
@@ -265,7 +266,7 @@ struct MonitorToolView: View {
                     subtitle: kind.subtitle,
                     leadingIcon: kind.icon,
                     leadingIconColor: DS.accentPrimary,
-                    action: { Task { await run() } },
+                    action: { startRun() },
                     accessory: { if isWorking { ProgressView().controlSize(.small) } }
                 )
                 .disabled(isWorking)
@@ -318,7 +319,7 @@ struct MonitorToolView: View {
 
     private var runButton: some View {
         Button {
-            Task { await run() }
+            startRun()
         } label: {
             LabeledContent {
                 if isWorking {
@@ -336,6 +337,21 @@ struct MonitorToolView: View {
         var title = outputServerName.map { "\(result) for \($0)" } ?? result
         if let logScope { title += ", \(logScope.summary)" }
         return title
+    }
+
+    private func startRun() {
+        cancelRun()
+        let serverID = settings.selectedServerID
+        runTask = Task {
+            guard !Task.isCancelled, serverID == settings.selectedServerID else { return }
+            await run()
+        }
+    }
+
+    private func cancelRun() {
+        runTask?.cancel()
+        runTask = nil
+        isWorking = false
     }
 
     private func run() async {
@@ -376,7 +392,7 @@ struct MonitorToolView: View {
         case .integrations:
             result = await settings.fetchIntegrationMetrics()
         }
-        guard requests.isCurrent(token), token.serverID == settings.selectedServerID else { return }
+        guard requests.isCurrent(token), !Task.isCancelled, token.serverID == settings.selectedServerID else { return }
         isWorking = false
         switch result {
         case .success(let text):
@@ -458,6 +474,6 @@ struct MonitorToolView: View {
         logSeverity = savedSearch.severity.map(LogSeverityFilter.init) ?? .all
         logWindowEnd = nil
         saveProblem = nil
-        Task { await run() }
+        startRun()
     }
 }

@@ -1120,5 +1120,12 @@ struct ServerBoundStateWiringTests {
         #expect(try isOrdered("requests.begin(serverID: settings.selectedServerID)", "switch kind", in: run))
         #expect(try isOrdered("guard requests.isCurrent(token)", "output = text", in: run))
         #expect(try isOrdered("guard requests.isCurrent(token)", "failure = message", in: run))
+        #expect(run.contains("!Task.isCancelled"))
+        let monitor = try code("struct MonitorToolView: View", in: Self.tools)
+        #expect(monitor.contains(".onDisappear(perform: cancelRun)"))
+        let start = try code("private func startRun()", in: Self.tools)
+        #expect(try isOrdered("cancelRun()", "runTask = Task", in: start))
+        let cancel = try code("private func cancelRun()", in: Self.tools)
+        #expect(cancel.contains("runTask?.cancel()"))
     }
 }

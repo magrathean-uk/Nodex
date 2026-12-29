@@ -29,7 +29,8 @@ struct SettingsToolAutoRunTests {
                 var runs: [UUID?] = []
                 init(_ id: UUID?) { autoRunServerID = id }
                 func appear() async {}
-                func run() async { runs.append(settings.selectedServerID) }
+                func startRun() { runs.append(settings.selectedServerID) }
+                func run() async { startRun() }
                 func evaluate() async { await run() }
                 func reloadRules() {}
                 func loadUptimeChecks() {}

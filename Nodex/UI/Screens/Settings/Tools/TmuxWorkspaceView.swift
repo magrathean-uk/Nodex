@@ -18,6 +18,8 @@ struct TmuxWorkspaceView: View {
     @State private var isWorking = false
     @State private var pendingKill: PendingTmuxKill?
     @State private var serverGeneration = 0
+    @State private var delayedInputCapture: Task<Void, Never>?
+    @State private var inputCaptureGeneration = 0
 
     private var selectedServer: HostConfig? {
         guard let id = settings.selectedServerID else { return nil }
@@ -58,6 +60,7 @@ struct TmuxWorkspaceView: View {
         .onChange(of: settings.selectedServerID) { _, _ in
             // One server's scrollback, status or open Kill alert must not stay on screen for another.
             serverGeneration += 1
+            cancelInputCapture()
             output = ""
             outputAt = nil
             latestAttemptFailed = false
@@ -69,6 +72,7 @@ struct TmuxWorkspaceView: View {
         .onChange(of: settings.connectionState) { _, _ in
             captureIfNothingShown()
         }
+        .onDisappear(perform: cancelInputCapture)
         .alert(
             "Kill tmux session?",
             isPresented: Binding(
@@ -123,14 +127,16 @@ struct TmuxWorkspaceView: View {
             HStack {
                 Button("Send") {
                     guard let serverID = settings.selectedServerID else { return }
-                    Task { await sendCommand(to: serverID) }
+                    let generation = inputCaptureGeneration
+                    Task { await sendCommand(to: serverID, captureGeneration: generation) }
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(isWorking || !isReachable || draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                 Button("Enter") {
                     guard let serverID = settings.selectedServerID else { return }
-                    Task { await pressEnter(on: serverID) }
+                    let generation = inputCaptureGeneration
+                    Task { await pressEnter(on: serverID, captureGeneration: generation) }
                 }
                 .buttonStyle(.bordered)
                 .disabled(isWorking || !isReachable)
@@ -219,29 +225,43 @@ struct TmuxWorkspaceView: View {
         }
     }
 
-    private func sendCommand(to serverID: UUID) async {
+    private func sendCommand(to serverID: UUID, captureGeneration: Int) async {
         let sent = draft
         let command = sent.text
         let result = await runAction { await settings.sendToTmuxWorkspace(command, expectedServerID: serverID) }
         // Without a success, or after a switch, the text stays: it was not sent, or it may be meant for another server.
         if case .success? = result { draft.clear(afterSending: sent) }
-        await captureAfterInput(to: serverID)
+        await captureAfterInput(to: serverID, generation: captureGeneration)
     }
 
-    private func pressEnter(on serverID: UUID) async {
+    private func pressEnter(on serverID: UUID, captureGeneration: Int) async {
         await runAction { await settings.pressEnterInTmuxWorkspace(expectedServerID: serverID) }
-        await captureAfterInput(to: serverID)
+        await captureAfterInput(to: serverID, generation: captureGeneration)
     }
 
     private func kill(_ pending: PendingTmuxKill) {
         guard pending.serverID == settings.selectedServerID else { return }
+        cancelInputCapture()
         Task { await runAction { await settings.killTmuxWorkspace(expectedServerID: pending.serverID) } }
     }
 
-    private func captureAfterInput(to serverID: UUID) async {
-        try? await Task.sleep(nanoseconds: 300_000_000)
-        guard settings.selectedServerID == serverID, isReachable else { return }
-        await capture(automatic: true)
+    private func cancelInputCapture() {
+        inputCaptureGeneration += 1
+        delayedInputCapture?.cancel()
+        delayedInputCapture = nil
+    }
+
+    private func captureAfterInput(to serverID: UUID, generation: Int) async {
+        // A send already submitted may finish after Kill or the detail has gone. Its capture would ensure a session.
+        guard inputCaptureGeneration == generation, settings.selectedServerID == serverID, isReachable else { return }
+        delayedInputCapture?.cancel()
+        let captureTask = Task {
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled, settings.selectedServerID == serverID, isReachable else { return }
+            await capture(automatic: true)
+        }
+        delayedInputCapture = captureTask
+        await captureTask.value
     }
 
     /// Every capture that worked replaces the shown screen, also an empty one. One that ran by itself leaves the
@@ -282,6 +302,6 @@ struct TmuxWorkspaceView: View {
         // A result that arrives after a switch belongs to the previous server.
         guard generation == serverGeneration, serverID == settings.selectedServerID else { return nil }
         isWorking = false
-        return result
+        return Task.isCancelled ? nil : result
     }
 }

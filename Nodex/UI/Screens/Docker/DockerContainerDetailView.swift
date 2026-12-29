@@ -40,6 +40,8 @@ struct DockerContainerDetailView: View {
     @State private var activityModel = ActivityTimelineModel()
     @State private var shortcutActionConfirmation: DockerCommandAction?
     @State private var actionFailure: ActionFailure?
+    @State private var detailLifetime: UUID?
+    @State private var actionFollowUp: Task<Void, Never>?
     @Environment(\.dismiss) private var dismiss
 
     init(container: DockerContainer, serverID: UUID, onConfirmationCancelled: @escaping (String) -> Void) {
@@ -93,7 +95,7 @@ struct DockerContainerDetailView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(role: .close) { dismiss() }
+                    Button(role: .close) { closeDetail() }
                 }
             }
             // Logs push onto this detail's stack, so Back returns to the same activity selection.
@@ -106,7 +108,7 @@ struct DockerContainerDetailView: View {
                 reportCancelledConfirmation(state)
                 pendingDestructiveAction = nil
                 shortcutActionConfirmation = nil
-                dismiss()
+                closeDetail()
             }
             .task(id: container.id) {
                 armPendingShortcutActionIfNeeded()
@@ -161,6 +163,19 @@ struct DockerContainerDetailView: View {
                 Text(shortcutConfirmation(for: container)?.message ?? "")
             }
         }
+        .onAppear { detailLifetime = UUID() }
+        .onDisappear(perform: endDetailLifetime)
+    }
+
+    private func closeDetail() {
+        endDetailLifetime()
+        dismiss()
+    }
+
+    private func endDetailLifetime() {
+        detailLifetime = nil
+        actionFollowUp?.cancel()
+        actionFollowUp = nil
     }
 
     private func reportCancelledConfirmation(_ state: ContainerDetailBinding) {
@@ -530,31 +545,40 @@ struct DockerContainerDetailView: View {
     }
 
     private func runAction(_ action: DockerCommandAction, serverID: UUID, containerID: String) async {
+        let lifetime = detailLifetime
+        actionFollowUp?.cancel()
+        actionFollowUp = nil
         actionInProgress = action
         actionFailure = nil
         lastSucceededAction = nil
         let result = await viewModel.performDockerAction(action, containerID: containerID, expectedServerID: serverID)
+        guard let lifetime, detailLifetime == lifetime else { return }
+        if case .success = result, action == .remove {
+            closeDetail()
+            return
+        }
+        guard current.binding.allowsAction else { return }
         // The result shows now; the activity read below can take up to a minute on a slow host.
         actionInProgress = nil
         switch result {
         case .success:
-            if action == .remove { dismiss() }
+            lastSucceededAction = action
         case .failure(let message), .sudoRefused(_, let message):
             actionFailure = ActionFailure(title: "Container action failed", message: message)
         case .unknown(let message):
             actionFailure = ActionFailure(title: "Container action: outcome unknown", message: message)
         }
-        if case .success = result {
-            // The container is gone and the page closes, so there is no activity left to read.
-            if action == .remove { return }
-            // Show the refreshed state; if the list does not show the change yet, look once more.
-            lastSucceededAction = action
-            if verification(of: current.container) != .confirmed {
+        guard !Task.isCancelled else { return }
+        actionFollowUp = Task {
+            guard !Task.isCancelled, detailLifetime == lifetime, current.binding.allowsAction else { return }
+            if case .success = result, verification(of: current.container) != .confirmed {
+                // If the refreshed list does not show the change yet, look once more while the detail is open.
                 try? await Task.sleep(for: .seconds(2))
-                if viewModel.mayApplyResult(for: serverID) { await viewModel.refreshDockerNow() }
+                guard !Task.isCancelled, current.binding.allowsAction, viewModel.mayApplyResult(for: serverID) else { return }
+                await viewModel.refreshDockerNow()
             }
+            await loadActivity()
         }
-        await loadActivity()
     }
 
     /// The dialog for an action that a tap runs at once, when it comes from a Shortcut.
@@ -574,12 +598,11 @@ struct DockerContainerDetailView: View {
     }
 
     private func loadActivity() async {
-        // An action outlives the page, and the next server can be selected by the time it ends.
-        guard viewModel.hostConfig.id == serverID else { return }
+        guard !Task.isCancelled, current.binding.allowsAction else { return }
         let window = activitySelection.window(now: Date())
         let request = activityModel.begin(window: window)
         let result = await viewModel.fetchDockerTimeline(containerID: initialContainer.id, window: window)
-        guard !Task.isCancelled else {
+        guard !Task.isCancelled, current.binding.allowsAction else {
             activityModel.abandon(request)
             return
         }
