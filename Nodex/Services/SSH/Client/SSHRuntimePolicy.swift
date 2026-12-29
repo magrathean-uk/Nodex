@@ -28,6 +28,14 @@ enum SSHRuntimePolicy {
         )
     }
 
+    /// Whether the command got no answer in time. An error from outside the app, of the network for example, has only
+    /// its text; a refusal by sudo carries what sudo printed, so it is none.
+    static func isTimeout(_ error: Error) -> Bool {
+        if let logicError = SSHRuntimeErrorLogic(error) { return SSHRuntimePolicyLogic.isTimeout(logicError) }
+        guard !(error is SSHError), !(error is SudoRefusal) else { return false }
+        return SSHRuntimePolicyLogic.saysTimedOut(error.localizedDescription)
+    }
+
     static func shouldResetRunner(for error: Error) -> Bool {
         guard let logicError = SSHRuntimeErrorLogic(error) else { return false }
         return SSHRuntimePolicyLogic.shouldResetRunner(for: logicError)

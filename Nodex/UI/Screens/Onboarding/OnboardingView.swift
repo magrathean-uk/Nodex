@@ -161,7 +161,7 @@ struct OnboardingFlow: View {
                 keyNeedsPassphrase: $keyNeedsPassphrase,
                 onEdit: clearTest,
                 onKeyChoice: { keyImportID = nil },
-                cancelledTestLog: { authTestConfig.map { SSHDiagnosticLog.shared.dump(for: $0) } ?? "" },
+                cancelledTestLog: { authTestConfig.map { SSHDiagnosticLog.shared.dumpNewest(for: $0) } ?? "" },
                 onTest: startTest,
                 onImportKey: {
                     beginKeyImport()
@@ -295,7 +295,7 @@ struct OnboardingFlow: View {
             guard isCurrent(testID, testIdentity) else { return }
             showTestFailure(
                 "Failed: \(authErrorMessage(from: error))",
-                log: SSHDiagnosticLog.shared.dump(for: config),
+                log: SSHDiagnosticLog.shared.dumpNewest(for: config),
                 haptic: .error
             )
         }
