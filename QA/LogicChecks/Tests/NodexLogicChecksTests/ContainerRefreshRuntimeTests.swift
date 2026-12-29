@@ -126,8 +126,7 @@ struct ContainerRefreshRuntimeTests {
     }
     func usage(_ id: String, _ cpu: Double) -> DockerContainerStats {
         DockerContainerStats(
-            id: id, name: id, cpuPercent: cpu, memUsageBytes: nil, memLimitBytes: nil, memPercent: nil, netRxBytes: nil,
-            netTxBytes: nil, blockReadBytes: nil, blockWriteBytes: nil, pids: nil)
+            id: id, name: id, cpuPercent: cpu, memPercent: nil, netRxBytes: nil, netTxBytes: nil, pids: nil)
     }
     let refused = SSHError.commandFailed("statistics failed")
     @MainActor func shown(_ model: AppViewModel) -> String {

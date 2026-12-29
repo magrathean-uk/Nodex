@@ -282,6 +282,7 @@ struct ShortcutCatalogueTests {
         var serversLoadFailed = false
         var isDemoMode = false
         \#(selection)
+        var serverSelections = 0
         var surfaceCatalogGate = PublishGate<SurfaceCatalogPayload>()
         var serviceCatalogGates: [UUID: PublishGate<[NodexShortcutServiceCatalogEntry]>] = [:]
         var containerCatalogGates: [UUID: PublishGate<[NodexShortcutContainerCatalogEntry]>] = [:]
