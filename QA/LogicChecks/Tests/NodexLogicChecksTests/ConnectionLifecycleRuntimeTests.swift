@@ -120,10 +120,11 @@ struct ConnectionLifecycleRuntimeTests {
     }
 
     /// The scenarios share the saved credentials. An item is found from the moment it is saved until it is removed,
-    /// whatever other tasks save, replace and remove meanwhile, and the compiler checks that the fake can be shared.
+    /// whatever other tasks save, replace and remove meanwhile. A set shared without its lock need not fail in every
+    /// run, and the harness compiles it with a warning at most, so the source is checked as well.
     @Test(.timeLimit(.minutes(5)))
     func savedCredentialsStayConsistentAcrossTasks() throws {
-        #expect(Self.prelude.contains("final class SecretIDs: Sendable {"))
+        #expect(Self.prelude.contains("final class SecretIDs: Sendable {\n    private let ids = Mutex<Set<String>>([])\n"))
         try Self.expectLines(["secrets-wrong-answers=0"])
     }
 
