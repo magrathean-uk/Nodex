@@ -65,6 +65,7 @@ struct UITestGateSourceTests {
         let outside = try Self.linesOutsideDebug(text).map(\.1).joined(separator: "\n")
         // The non-DEBUG branch still declares every call site's symbol, all inert.
         #expect(outside.contains("static var isEnabled: Bool { false }"))
+        #expect(outside.contains("static var usesWideCapacities: Bool { false }"))
         #expect(outside.contains("static var keyFixture: IdentityFixture? { nil }"))
         #expect(outside.contains("static func prepareProcess()"))
         #expect(outside.contains("static func resetPersistentStateIfNeeded(using container: ModelContainer)"))

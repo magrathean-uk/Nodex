@@ -10,6 +10,7 @@ enum UITestBootstrap {
     private static let enabledArgument = "-NODEX_UI_TESTING"
     private static let resetArgument = "-NODEX_UI_TEST_RESET"
     private static let directKeyImportArgument = "-NODEX_UI_TEST_DIRECT_KEY_IMPORT"
+    private static let wideCapacitiesArgument = "-NODEX_UI_TEST_WIDE_CAPACITIES"
     // iOS simulator keeps /tmp inside the app sandbox, so this stays process-local.
     private static let runtimeConfigPath = "/tmp/nodex-ui-test-config.plist"
 
@@ -28,6 +29,11 @@ enum UITestBootstrap {
 
     static var shouldUseDirectKeyImport: Bool {
         Foundation.ProcessInfo.processInfo.arguments.contains(directKeyImportArgument)
+    }
+
+    /// The demo volume reports the widest capacities that a server normally has, for the layout check of the volume rows.
+    static var usesWideCapacities: Bool {
+        isEnabled && Foundation.ProcessInfo.processInfo.arguments.contains(wideCapacitiesArgument)
     }
 
     static var keyFixture: IdentityFixture? {
@@ -122,6 +128,8 @@ enum UITestBootstrap {
     }
 
     static var isEnabled: Bool { false }
+
+    static var usesWideCapacities: Bool { false }
 
     static var keyFixture: IdentityFixture? { nil }
 
