@@ -115,6 +115,7 @@ extension AppViewModel {
                 sinceMinutes: sinceMinutes,
                 search: search,
                 windowEnd: windowEnd,
+                readsWholeWindow: true,
                 access: access
             ))
         } catch {
