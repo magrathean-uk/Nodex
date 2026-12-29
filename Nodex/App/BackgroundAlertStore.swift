@@ -56,6 +56,7 @@ enum BackgroundAlertStore {
             $0.serverIDs.removeAll(where: ids.contains)
             $0.alertWhenPrivateHostIsSilent?.removeAll(where: ids.contains)
         }
+        ids.forEach { id in changeChoices { $0.withdraw(serverID: id) } }
         update { state in ids.forEach { state.forget($0) } }
     }
 
@@ -92,7 +93,46 @@ enum BackgroundAlertStore {
 
         // Alerts that come back on start afresh: an old check time says nothing by then. A refused sign-in still
         // stands, because the Fleet Board must not offer the credential again either.
-        if !enabled { update { $0.forgetAlerts(of: serverID) } }
+        if !enabled {
+            changeChoices { $0.withdraw(serverID: serverID) }
+            update { $0.forgetAlerts(of: serverID) }
+        }
+    }
+
+    // MARK: - Choices that wait for the notification permission
+
+    /// For the whole process, so that a switch in another window counts as well. Never saved: a request does not
+    /// outlive the app.
+    private nonisolated(unsafe) static var choices = AlertChoices()
+
+    @discardableResult
+    private static func changeChoices<Value>(_ body: (inout AlertChoices) -> Value) -> Value {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return body(&choices)
+    }
+
+    /// Call before asking for the permission, and `endChoice` when the request is done.
+    static func beginChoice(serverID: UUID, subject: HealthRuleSwitch? = nil) -> AlertChoices.Request {
+        changeChoices { $0.begin(serverID: serverID, subject: subject) }
+    }
+
+    /// False once the user turned off what `request` asks for, or its server is gone. Nothing may be saved for it then.
+    static func choiceStands(_ request: AlertChoices.Request) -> Bool {
+        changeChoices { $0.stands(request) }
+    }
+
+    static func endChoice(_ request: AlertChoices.Request) {
+        changeChoices { $0.end(request) }
+    }
+
+    static func withdrawChoices(for subject: HealthRuleSwitch, serverID: UUID) {
+        changeChoices { $0.withdraw(subject, serverID: serverID) }
+    }
+
+    /// For Reset App, which deletes the saved configuration as a whole.
+    static func withdrawAllChoices() {
+        changeChoices { $0.withdrawAll() }
     }
 
     /// Whether a server at a private address counts as unreachable when it does not answer. Off unless the
@@ -407,6 +447,7 @@ enum BackgroundAlertStore {
     /// notifications the caller clears. Without this the next check would announce them as resolved. After a rule
     /// was added or changed the last check no longer counts as one of every rule.
     static func rulesChanged(serverID: UUID, from old: [HealthRule], to new: [HealthRule]) -> [String] {
+        changeChoices { $0.rulesChanged(serverID: serverID, from: old, to: new) }
         var outdated: Set<String> = []
         update { state in
             outdated = HealthRuleChange.outdatedFindingIDs(firing: state.knownFaults(of: serverID), from: old, to: new)

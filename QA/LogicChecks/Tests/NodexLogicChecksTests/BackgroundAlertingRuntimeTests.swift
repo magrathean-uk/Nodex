@@ -822,6 +822,7 @@ struct BackgroundAlertingRuntimeTests {
         let demo = try stripped("Nodex/App/AppViewModel+Demo.swift")
         let reset = try body(of: "resetAppData()", in: demo)
         #expect(reset.contains("ExportFolder.temporary.removeAll()"), "shared reports and exports go as well")
+        #expect(reset.contains("BackgroundAlertStore.withdrawAllChoices()"), "a late permission answer saves nothing")
         let records = try position(of: "serverStore.reset()", in: reset)
         let clear = try position(of: "HealthWidgetCacheWriter.shared.retainOnly(", in: reset)
         #expect(records < clear, "rows are cleared after the server records")
@@ -868,6 +869,7 @@ struct BackgroundAlertingRuntimeTests {
                 static let shared = MetricsStore()
                 func resetAll() -> Bool { true }
             }
+            enum BackgroundAlertStore { static func withdrawAllChoices() {} }
             @MainActor enum DataContainer { static func deleteStoresSetAside() -> Bool { true } }
             @MainActor final class SSHKeyStore {
                 static let shared = SSHKeyStore()

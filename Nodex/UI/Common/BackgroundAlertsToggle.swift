@@ -16,6 +16,8 @@ struct BackgroundAlertsToggle: View {
     /// The server `isEnabled` and `note` belong to.
     @State private var shownServerID: UUID?
     @State private var note: Note = .none
+    /// The newest choice made here for each server. iOS can answer an older one later.
+    @State private var newestChoice: [UUID?: UUID] = [:]
     /// Set while iOS allows no background check, whatever the switch says.
     @State private var refreshProblem: String?
     /// Set while iOS shows no notification from Nodex; read again on each return to the app.
@@ -73,14 +75,17 @@ struct BackgroundAlertsToggle: View {
                 note = .none
                 refreshProblem = AppViewModel.backgroundRefreshProblem
                 let changedID = serverID
+                let choice = UUID()
+                newestChoice[changedID] = choice
                 Task {
                     let result = await viewModel.setBackgroundAlerts(enabled: newValue, for: changedID)
                     let stored = viewModel.isBackgroundAlertsEnabled(for: changedID)
                     // After a server switch the switch and note belong to the new server (reload).
-                    guard shownServerID == changedID else { return }
+                    // After a newer choice made here, only the result of that one is shown.
+                    guard shownServerID == changedID, newestChoice[changedID] == choice else { return }
                     isEnabled = stored
                     switch result {
-                    case .applied: note = .none
+                    case .applied, .superseded: note = .none
                     case .notScheduled: note = .notScheduled
                     case .authorizationDenied: note = .authorizationDenied
                     case .unsupportedServer: note = .unsupportedServer

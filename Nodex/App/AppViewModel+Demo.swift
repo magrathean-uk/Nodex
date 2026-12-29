@@ -103,6 +103,8 @@ extension AppViewModel {
         if let bundleID = Bundle.main.bundleIdentifier {
             UserDefaults.standard.removePersistentDomain(forName: bundleID)
         }
+        // A permission answer that is still due must not write a server back.
+        BackgroundAlertStore.withdrawAllChoices()
         UserDefaults.standard.removeObject(forKey: userDefaultsServersKey)
         UserDefaults.standard.removeObject(forKey: userDefaultsAutoConnectKey)
         UserDefaults.standard.removeObject(forKey: userDefaultsFavoriteServersKey)
