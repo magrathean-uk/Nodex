@@ -63,13 +63,14 @@ public enum StorageHealthPolicy {
         for row in space.rows where row.percent >= 90 {
             findings.append(.init(title: "Low disk space", message: "\(row.mount) is \(row.percent)% full.", severity: row.percent >= 97 ? .critical : .warning))
         }
-        if !space.wasRead { findings.append(notChecked("Disk space", "df gave no result.")) }
+        if let gap = space.gap { findings.append(notChecked("Disk space", gap)) }
 
-        let inodes = usageRows(sections["INODES"])
+        // Btrfs and FAT have no fixed number of inodes that could run out; df prints a total of 0 for them.
+        let inodes = usageRows(sections["INODES"], zeroTotalMeansNoLimit: true)
         for row in inodes.rows where row.percent >= 90 {
             findings.append(.init(title: "Low inode headroom", message: "\(row.mount) uses \(row.percent)% of inodes.", severity: row.percent >= 97 ? .critical : .warning))
         }
-        if !inodes.wasRead { findings.append(notChecked("Inodes", "df gave no result.")) }
+        if let gap = inodes.gap { findings.append(notChecked("Inodes", gap)) }
 
         findings += smartFindings(sections["SMART"] ?? "")
 
@@ -94,8 +95,12 @@ public enum StorageHealthPolicy {
         return StorageHealthReport(findings: findings)
     }
 
-    private static func usageRows(_ section: String?) -> (rows: [(mount: String, percent: Int)], wasRead: Bool) {
+    /// The volumes that count with their use, and what is missing from them: `gap` is nil when nothing is.
+    private static func usageRows(
+        _ section: String?, zeroTotalMeansNoLimit: Bool = false
+    ) -> (rows: [(mount: String, percent: Int)], gap: String?) {
         var rows: [(mount: String, percent: Int)] = []
+        var unreadable: [String] = []
         var wasRead = false
         for line in (section ?? "").split(separator: "\n").dropFirst() {
             // `df -i` has the same columns, with inodes instead of bytes.
@@ -104,10 +109,17 @@ public enum StorageHealthPolicy {
             // The root of a container or of a system with a writable overlay is an overlay, and it can fill up.
             let type = fields.fsType.lowercased()
             let isIgnored = ignoredFilesystems.contains(type) && !(type == "overlay" && fields.mountPoint == "/")
-            guard !isIgnored, let percent = fields.usedPercent else { continue }
-            rows.append((mount: fields.mountPoint, percent: percent))
+            guard !isIgnored else { continue }
+            if let percent = fields.usedPercent {
+                rows.append((mount: fields.mountPoint, percent: percent))
+            } else if !(zeroTotalMeansNoLimit && line.split(whereSeparator: \.isWhitespace)[2] == "0") {
+                unreadable.append(fields.mountPoint)
+            }
         }
-        return (rows, wasRead)
+        guard wasRead else { return (rows, "df gave no result.") }
+        guard !unreadable.isEmpty else { return (rows, nil) }
+        let more = unreadable.count > 3 ? " and \(unreadable.count - 3) more" : ""
+        return (rows, "df gave no percentage for \(unreadable.prefix(3).joined(separator: ", "))\(more).")
     }
 
     /// Only a verdict line counts: smartctl also writes "failed" when it could not open the disk.

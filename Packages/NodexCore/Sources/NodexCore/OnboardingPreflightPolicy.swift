@@ -147,7 +147,7 @@ public enum OnboardingPreflightPolicy {
             items.append(
                 OnboardingPreflightItem(
                     severity: .info,
-                    message: "CPU temperature will stay hidden until lm-sensors is available."
+                    message: "lm-sensors is not installed. The CPU temperature then comes from the kernel, if it reports one."
                 )
             )
         }
