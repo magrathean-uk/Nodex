@@ -81,7 +81,7 @@ final class NodexUITests: XCTestCase {
 
         for (tab, placeholder, demoRow, noMatches) in [
             ("Services", "Search services", "ssh.service", "No matches"),
-            ("Containers", "Search containers", "nginx-proxy", "No matching containers"),
+            ("Containers", "Search containers", "redis-cache", "No matching containers"),
         ] {
             openRootTab(tab, in: app)
             let search = app.searchFields[placeholder]
