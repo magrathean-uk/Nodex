@@ -183,4 +183,46 @@ struct LiveSSHConfigurationSourceTests {
         let lines = output.split(separator: "\n").map(String.init)
         #expect(lines == [fixtureURL.lastPathComponent, "FAKE-KEY"])
     }
+
+    /// The live configuration reads the key once and the launch gets that value. A key that goes missing after the
+    /// check must not turn into a launch without one, and a launch that imports no key must not read one at all.
+    @Test
+    func keyIsReadOnceAndOnlyForLaunchesThatImportIt() throws {
+        let output = try SourceHarness.run(
+            sourceFiles: [
+                "NodexUITests/LiveSSHTestConfiguration.swift",
+            ],
+            program: """
+            var loads = 0
+            var settings = [
+                "NODEX_UI_TEST_LIVE_HOST": "example.com",
+                "NODEX_UI_TEST_LIVE_USERNAME": "alice",
+                "NODEX_UI_TEST_KEY_NAME": "invented",
+                "NODEX_UI_TEST_KEY_TEXT": "FAKE-KEY",
+            ]
+            let read: (String) -> String? = { key in
+                if key == "NODEX_UI_TEST_KEY_TEXT" { loads += 1 }
+                return settings[key]
+            }
+            let live = try LiveSSHTestConfiguration.load(read: read)
+            settings["NODEX_UI_TEST_KEY_TEXT"] = nil
+            let environment = live?.key.map(UITestLaunchConfiguration.environment(importing:)) ?? [:]
+            print(environment.sorted { $0.key < $1.key }.map { "\\($0.key)=\\($0.value)" }.joined(separator: "|"))
+            print("with a key: \\(loads)")
+            loads = 0
+            _ = try LiveSSHTestConfiguration.load(requiresKey: false, read: read)
+            print("without a key: \\(loads)")
+            """
+        )
+        #expect(output.split(separator: "\n").map(String.init) == [
+            "NODEX_UI_TEST_KEY_NAME=invented|NODEX_UI_TEST_KEY_TEXT=FAKE-KEY",
+            "with a key: 1",
+            "without a key: 0",
+        ])
+
+        let tests = try SourceScan.stripComments(SourceHarness.text("NodexUITests/NodexUITests.swift"))
+        let importing = tests.components(separatedBy: "configuredApp(importing: XCTUnwrap(live.key))").count - 1
+        #expect(importing == 4, "the four tests that sign in with a key hand over the one that was checked")
+        #expect(!tests.contains("UITestKeyFixture.load("), "a launch reads the key a second time")
+    }
 }
