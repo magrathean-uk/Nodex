@@ -518,8 +518,7 @@ extension AppViewModel {
         case .services:
             parts.append(await refreshServices().refreshFeedback)
         case .alerts:
-            parts.append(await refreshAlertsNow().refreshFeedback)
-            if mayReadOn() { parts.append(await refreshServices().refreshFeedback) }
+            if mayReadOn() { parts += await refreshServicesAndAlerts() }
         case .docker:
             // No known runtime: look again first, so one installed since the last check is found. A check
             // already running answers this refresh too.
@@ -531,12 +530,23 @@ extension AppViewModel {
             if mayReadOn() { parts.append(await refreshDockerNow().refreshFeedback) }
         case .all:
             parts.append(await refreshMetricsNow())
-            if mayReadOn() { parts.append(await refreshServices().refreshFeedback) }
-            if mayReadOn() { parts.append(await refreshAlertsNow().refreshFeedback) }
+            if mayReadOn() { parts += await refreshServicesAndAlerts() }
         }
         // Another server was selected meanwhile, or the refresh was given up: what is on screen now was not all refreshed.
         guard mayReadOn() else { return .skipped }
         return connectionState == .connected ? .combined(parts) : .failed
+    }
+
+    /// Reads services and alerts with one listing. The alerts are judged against the service list, so their check
+    /// reads it first, and a listing that failed or came back empty fails the check: its result covers both.
+    /// That check does not run without a connection, and in the demo it lists nothing. There the services are read
+    /// by themselves, which can also end an outage, and the alerts after them.
+    private func refreshServicesAndAlerts() async -> [RefreshFeedback] {
+        guard isDemoMode || connectionState != .connected else { return [await refreshAlertsNow().refreshFeedback] }
+        let serverID = hostConfig.id
+        let listed = await refreshServices().refreshFeedback
+        guard !Task.isCancelled, hostConfig.id == serverID else { return [listed] }
+        return [listed, await refreshAlertsNow().refreshFeedback]
     }
 
     @discardableResult
