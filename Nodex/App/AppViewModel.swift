@@ -217,6 +217,8 @@ final class AppViewModel {
     var pendingDisconnectTeardownTask: Task<Void, Never>?
     var pendingDisconnectTeardownToken = UUID()
     var backgroundDisconnectTask: Task<Void, Never>?
+    /// The one catch-up of the background alerts that a return to the app started.
+    @ObservationIgnored var alertCatchUpTask: Task<Void, Never>?
     var isSceneActive = true
 
     var consecutiveFailures = 0

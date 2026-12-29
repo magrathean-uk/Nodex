@@ -108,6 +108,13 @@ extension AppViewModel {
         fleetCheck.forget(serverID)
     }
 
+    /// The user saved another address or account for the server: the alerts of the earlier one end without a note.
+    func forgetAlertsOfEarlierEndpoint(_ serverID: UUID) {
+        let findingIDs = BackgroundAlertStore.endpointChanged(serverID: serverID)
+        guard !findingIDs.isEmpty else { return }
+        NotificationService.shared.clearDelivered(serverID: serverID, findingIDs: findingIDs)
+    }
+
     /// True when the server's address only works on its own network or VPN, so that its silence is not an outage.
     func backgroundChecksDependOnNetwork(for serverID: UUID?) -> Bool {
         guard let server = servers.first(where: { $0.id == serverID }) else { return false }
@@ -300,7 +307,10 @@ extension AppViewModel {
                 }
                 while let serverID = queue.nextMeasurement(elapsed: elapsed) {
                     Self.saveTurns(queue.turns)
-                    guard let target = answered.removeValue(forKey: serverID) else {
+                    // The server waited for a slot. What the user changed meanwhile needs no sign-in any more.
+                    guard let target = answered.removeValue(forKey: serverID), isStillChecked(target.host),
+                        hasCurrentRules(target)
+                    else {
                         queue.finishedMeasurement()
                         continue
                     }
@@ -592,10 +602,13 @@ extension AppViewModel {
         // ever scheduled then, so nothing else would create the file the widget reads.
         Task { await syncWidgetExpectedCount() }
         let serverID = hostConfig.id
+        // One catch-up at a time: a return to the app replaces the one that an earlier return started.
+        alertCatchUpTask?.cancel()
+        alertCatchUpTask = nil
         guard !isDemoMode, BackgroundAlertStore.isEnabled(serverID: serverID) else { return }
-        Task { [weak self] in
+        alertCatchUpTask = Task { [weak self] in
             for _ in 0..<30 {
-                guard let self, self.isSceneActive else { return }
+                guard let self, self.isSceneActive, !Task.isCancelled else { return }
                 if self.connectionState == .connected {
                     await self.reconcileBackgroundAlerts(for: serverID)
                     return
@@ -607,11 +620,14 @@ extension AppViewModel {
 
     func reconcileBackgroundAlerts(for serverID: UUID) async {
         guard connectionState == .connected, hostConfig.id == serverID else { return }
+        let host = hostConfig
         let rules = HealthRuleStorage.load(for: serverID).filter(\.enabled)
         guard !rules.isEmpty else { return }
 
         guard let outcome = await evaluateHealthRulesOutcome(rules) else { return }
         guard !Task.isCancelled, connectionState == .connected, hostConfig.id == serverID else { return }
+        // Alerts switched off, another address or changed rules: the reading was made for settings that are gone.
+        guard isStillChecked(host), HealthRuleStorage.load(for: serverID).filter(\.enabled) == rules else { return }
         // The state can say connected before the server has answered (the first connect after setup assumes it), so a probe
         // that failed proves nothing: not even a stored "unreachable" alert may recover from it.
         guard !outcome.unevaluated.contains(where: { $0.reason == .probeFailed || $0.reason == .notConnected })

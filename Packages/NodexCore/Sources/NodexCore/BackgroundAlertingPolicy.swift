@@ -484,12 +484,14 @@ public enum AlertDeliveryPolicy {
     }
 
     /// Whether an acknowledgement of the finding's rule covers this finding. A rule can raise one finding per
-    /// failed unit: a unit that fails while another one is acknowledged is news.
+    /// failed unit: a unit that fails while another one is acknowledged is news, also when that one recovered
+    /// meanwhile. An older acknowledgement does not name its findings; then it covers what is firing.
     public static func isCovered(
         _ finding: HealthFinding, byAcknowledgementIn override: AlertLocalOverrideState?,
         firing: [String: FiringAlert]
     ) -> Bool {
         guard AlertLocalOverridePolicy.isAcknowledged(override) else { return false }
+        if let covered = override?.acknowledgedFindingIDs { return covered.contains(finding.id) }
         return firing[finding.id] != nil || !firing.values.contains { $0.ruleID == finding.ruleID }
     }
 
@@ -505,8 +507,8 @@ public enum AlertDeliveryPolicy {
     ///   after the snooze expires if it still fires.
     /// - An acknowledged rule is suppressed but stays in firing state ("I
     ///   know, stop alerting until it clears"); the acknowledgement clears
-    ///   automatically once the rule stops firing. For a rule with one finding
-    ///   per unit it covers only what was firing (`isCovered`).
+    ///   automatically once the acknowledged findings are gone. For a rule with one
+    ///   finding per unit it covers only what was firing (`isCovered`).
     /// - `configuredRuleIDs` are the rules in force. A firing alert of any other
     ///   rule clears silently: the rule went away, not necessarily the fault.
     /// - `skippedRuleIDs` are rules this cycle could not evaluate (missing
@@ -640,7 +642,17 @@ public enum AlertDeliveryPolicy {
                 kept.snoozedUntil = until
             }
             if state.acknowledgedAt != nil, currentRuleIDs.contains(ruleID) || skippedRuleIDs.contains(ruleID) {
-                kept.acknowledgedAt = state.acknowledgedAt
+                // Each finding leaves the acknowledgement when it recovers, and the last one ends it. An older
+                // acknowledgement gets its findings here, while the ones it covers are still stored as firing.
+                var covered = state.acknowledgedFindingIDs
+                if !skippedRuleIDs.contains(ruleID) {
+                    let firing = previouslyFiring.filter { $0.value.ruleID == ruleID }.keys.sorted()
+                    covered = (covered ?? (firing.isEmpty ? nil : firing))?.filter(currentIDs.contains)
+                }
+                if covered?.isEmpty != true {
+                    kept.acknowledgedAt = state.acknowledgedAt
+                    kept.acknowledgedFindingIDs = covered
+                }
             }
             if kept != AlertLocalOverrideState() {
                 newOverrides[ruleID] = kept

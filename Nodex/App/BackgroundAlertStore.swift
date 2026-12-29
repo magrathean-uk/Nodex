@@ -113,6 +113,8 @@ enum BackgroundAlertStore {
     /// evaluation recorded.
     private nonisolated(unsafe) static var evaluationCounter: UInt64 = 0
     private nonisolated(unsafe) static var evaluationStamps: [UUID: [String: UInt64]] = [:]
+    /// Per server, the stamp of its last change of address or account: no earlier evaluation says anything about it.
+    private nonisolated(unsafe) static var endpointStamps: [UUID: UInt64] = [:]
 
     /// Call with the state lock held.
     private static func bumpStamp() -> UInt64 {
@@ -123,7 +125,9 @@ enum BackgroundAlertStore {
     /// Whether a newer evaluation changed `findingID`'s firing entry, or any entry of the
     /// server when no finding is given (a write that replaces them all).
     private static func isStale(_ stamp: UInt64?, serverID: UUID, findingID: String? = nil) -> Bool {
-        guard let stamp, let stamps = evaluationStamps[serverID] else { return false }
+        guard let stamp else { return false }
+        if (endpointStamps[serverID] ?? 0) > stamp { return true }
+        guard let stamps = evaluationStamps[serverID] else { return false }
         let latest = findingID == nil ? stamps.values.max() : findingID.flatMap { stamps[$0] }
         return (latest ?? 0) > stamp
     }
@@ -231,6 +235,27 @@ enum BackgroundAlertStore {
         update { $0.signInChanged(for: serverID, addressChanged: addressChanged) }
     }
 
+    /// The server has another address or account, so what its alerts, acknowledgements and check times say is about
+    /// another endpoint. A check of the old one that is still running can write nothing back. Returns the finding IDs
+    /// whose notifications are to be cleared.
+    static func endpointChanged(serverID: UUID) -> [String] {
+        var cleared: [String] = []
+        update { state in
+            cleared = Array(state.knownFaults(of: serverID).keys)
+            state.forgetAlerts(of: serverID)
+            endpointStamps[serverID] = bumpStamp()
+        }
+        return cleared
+    }
+
+    /// Whether the server got another address or account after the evaluation `stamp` began. `deliver` then
+    /// posts nothing more, and clears an alert that was on its way.
+    private static func isOfEarlierEndpoint(_ stamp: UInt64, serverID: UUID) -> Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return (endpointStamps[serverID] ?? 0) > stamp
+    }
+
     /// The user's own connection signed in: ends the pause and drops the alerts about it, silently, because
     /// the user is looking at the server. Returns the finding IDs whose notifications are to be cleared.
     static func signInWorked(serverID: UUID) -> [String] {
@@ -288,7 +313,9 @@ enum BackgroundAlertStore {
         // background check, so the firing entry and a lapsed snooze both stay as they were.
         for finding in decision.notify {
             decision.newFiring[finding.id] = seenState.firing[serverID]?[finding.id]
-            decision.newOverrides[finding.ruleID] = seenOverrides[finding.ruleID]
+            if let lapsed = seenOverrides[finding.ruleID]?.snoozedUntil {
+                decision.newOverrides[finding.ruleID, default: .init()].snoozedUntil = lapsed
+            }
         }
         if !decision.recovered.isEmpty { clearDelivered(Array(decision.recovered.keys)) }
         applyEvaluation(
@@ -369,11 +396,13 @@ enum BackgroundAlertStore {
         for finding in decision.notify {
             guard shouldPost(serverID: serverID, finding: finding, stamp: stamp) else { continue }
             if await post(finding) {
+                if isOfEarlierEndpoint(stamp, serverID: serverID) { return clearDelivered([finding.id]) }
                 markPosted(
                     serverID: serverID, finding: finding, decision: decision, seenOverrides: seenOverrides, stamp: stamp)
             }
             if isCancelled() { return }
         }
+        if isOfEarlierEndpoint(stamp, serverID: serverID) { return }
         for (findingID, alert) in decision.recovered {
             clearDelivered([findingID])
             if notifyRecoveries, alert.severity != .info, !decision.silentRecoveryIDs.contains(findingID),
@@ -381,7 +410,7 @@ enum BackgroundAlertStore {
                 await postRecovery(alert)
             }
             markRecovered(serverID: serverID, findingID: findingID, stamp: stamp)
-            if isCancelled() { return }
+            if isCancelled() || isOfEarlierEndpoint(stamp, serverID: serverID) { return }
         }
     }
 
@@ -435,6 +464,7 @@ enum BackgroundAlertStore {
             var serverOverrides = state.overrides[serverID] ?? [:]
             serverOverrides[ruleID] = AlertLocalOverridePolicy.acknowledge(
                 current: serverOverrides[ruleID],
+                findingIDs: state.knownFaults(of: serverID).filter { $0.value.ruleID == ruleID }.map(\.key),
                 now: now
             )
             state.overrides[serverID] = serverOverrides
