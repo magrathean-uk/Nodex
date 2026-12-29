@@ -149,7 +149,7 @@ extension AppViewModel {
             snapshot: res.0,
             cpuSummary: res.1,
             tempReading: res.2,
-            netDevRaw: res.4,
+            netDevRaw: res.3,
             fastStart: fastStart
         )
         guard mayApplyResult(for: config.id) else { return }
@@ -615,7 +615,7 @@ extension AppViewModel {
     ) async -> OnboardingPrefetch? {
         do {
             let started = Date()
-            let (snapshot, cpuSummary, tempReading, _, netDevRaw) =
+            let (snapshot, cpuSummary, tempReading, netDevRaw) =
                 try await monitoringService.fetchFastPollDirect(
                     host: config,
                     previousCPUSummary: nil,
