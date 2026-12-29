@@ -180,6 +180,11 @@ struct StoredDataSafetyTests {
                 let cleared = makeStore(container)
                 cleared.load()
                 print("cleared=\\(cleared.server(for: second.id)?.capabilities == nil)")
+                // A row reads these back as none, which must not look like a change at every save.
+                var manager = ServerCapabilities()
+                manager.packageManager = .apt
+                store.update(second.id, [.capabilities(manager)])
+                save("manager")
                 store.add(server("New", "192.0.2.9"))
                 store.delete(first.id, metricsStore: MetricsStore.shared)
                 print("after", try saved())
@@ -191,6 +196,7 @@ struct StoredDataSafetyTests {
             "again new=0 changed=0 deleted=0",
             "same=true docker=true",
             "cleared=true",
+            "manager new=0 changed=0 deleted=0",
             "after Renamed=true,Server 3=true,New=false",
         ], "\(lines)")
     }
@@ -215,12 +221,21 @@ struct StoredDataSafetyTests {
                 let failed = makeStore(container)
                 failed.load(fetch: { _ in throw Boom() })
                 print("failed=\\(failed.loadFailed) saved=\\(failed.save())", try saved())
+
+                // The rows are back, so nothing of the refused deletion is left for a row made later under the same ID.
+                store.setModelContext(container.mainContext)
+                store.load()
+                print("reset=\\(store.reset())")
+                store.add(first)
+                let made = try ModelContext(container).fetch(FetchDescriptor<ServerConfigRecord>())
+                print("made", made.count, made.contains { $0.hasIPJSON || $0.lastConnectedAt != nil })
         """)
         #expect(lines == [
             "delete=false", "update=false",
             "pending Server 1,Server 2,Server 3 true true",
             "listed true Server 1=true,Server 2=true,Server 3=true",
             "failed=true saved=false Server 1=true,Server 2=true,Server 3=true",
+            "reset=true", "made 1 false",
         ], "\(lines)")
     }
 

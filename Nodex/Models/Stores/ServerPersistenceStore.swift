@@ -111,7 +111,9 @@ final class ServerPersistenceStore {
         for record in try context.fetch(FetchDescriptor<ServerConfigRecord>()) { rows[record.id] = record }
         for server in servers {
             if let record = rows.removeValue(forKey: server.id) {
-                if record.toHostConfig() != server { record.apply(server) }
+                let saved = record.toHostConfig()
+                // The second look: a row cannot tell some sets of capabilities from none, and reads them as none.
+                if saved != server, saved != ServerConfigRecord(from: server).toHostConfig() { record.apply(server) }
             } else {
                 let record = ServerConfigRecord(from: server)
                 fieldsOfDeletedRows[server.id]?.restore(to: record)
@@ -147,6 +149,7 @@ final class ServerPersistenceStore {
         }
         servers = []
         favoriteServerIDs = []
+        fieldsOfDeletedRows = [:]
         loadFailed = false
         return true
     }
@@ -232,6 +235,7 @@ final class ServerPersistenceStore {
         if let context = modelContext {
             do {
                 try stage(servers, in: context)
+                fieldsOfDeletedRows = [:]
             } catch {
                 logger.error("Server revert failed: \(error.localizedDescription)")
             }
