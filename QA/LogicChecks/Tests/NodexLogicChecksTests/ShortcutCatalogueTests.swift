@@ -29,7 +29,7 @@ struct ShortcutCatalogueTests {
         }
 
         func declaration(_ start: String, in path: String) throws -> String {
-            try ConnectionLifecycleRuntimeTests.declaration(start, in: path, text: text(path))
+            try SourceHarness.declaration(start, in: path, text: text(path))
         }
     }
 
@@ -52,8 +52,8 @@ struct ShortcutCatalogueTests {
         // What a saved Shortcut resolves to, and the name its route carries.
         let entity = try sources.declaration("struct NodexContainerEntity", in: intents)
         let entityMembers = try ["var routeIdentifier: String {", "init(entry: NodexShortcutContainerCatalogEntry) {"]
-            .map { try ConnectionLifecycleRuntimeTests.declaration($0, in: intents, text: entity) }
-        let query = try ConnectionLifecycleRuntimeTests.declaration(
+            .map { try SourceHarness.declaration($0, in: intents, text: entity) }
+        let query = try SourceHarness.declaration(
             "func entities(for", in: intents, text: sources.declaration("struct NodexContainerQuery", in: intents))
         let selection = try sources.declaration("var selectedServerID: UUID? {", in: viewModel)
         let output = try SourceHarness.run(
@@ -142,7 +142,7 @@ struct ShortcutCatalogueTests {
             ("struct NodexServiceQuery", Self.intents), ("struct NodexContainerQuery", Self.intents),
             ("func loadServers() {", Self.helpers), ("func updateSystemSurfaceCatalog() {", Self.helpers),
         ] {
-            #expect(try sources.declaration(start, in: path) == ConnectionLifecycleRuntimeTests.declaration(start, in: path))
+            #expect(try sources.declaration(start, in: path) == SourceHarness.declaration(start, in: path))
         }
         #expect(try sources.text(Self.helpers) == SourceHarness.text(Self.helpers))
         #expect(throws: SourceHarnessError.self) { try sources.declaration("func noSuchFunction()", in: Self.helpers) }

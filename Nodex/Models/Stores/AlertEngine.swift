@@ -4,8 +4,7 @@ import NodexCore
 struct AlertEngine: Sendable {
     func aggregateAlerts(
         events: [LogEvent],
-        services: [ServiceInfo],
-        lookbackMinutes: Int
+        services: [ServiceInfo]
     ) -> [AlertItem] {
         // A service that is not loaded has no state of its own here, so its critical entries still count.
         let listedServices = Set(
@@ -27,6 +26,7 @@ struct AlertEngine: Sendable {
         var items: [AlertItem] = []
 
         for (_, groupedEvents) in grouped {
+            // Of entries with the same time, the first one read speaks for the group.
             guard let last = groupedEvents.max(by: { $0.timestamp < $1.timestamp }) else {
                 continue
             }
@@ -82,9 +82,8 @@ struct AlertEngine: Sendable {
             items.append(item)
         }
 
-        let cutoff = Date().addingTimeInterval(-Double(max(1, lookbackMinutes)) * 60.0)
-        let filtered = items.filter { $0.lastSeen >= cutoff || !$0.isResolved }
-        return filtered.sorted { $0.lastSeen > $1.lastSeen }
+        // No cutoff by age: every item here is open, and the journal read already limits how far back it goes.
+        return items.sorted { $0.lastSeen > $1.lastSeen }
     }
 
     /// sudo logs every refusal at alert level, Nodex's own check for passwordless sudo included. That says what

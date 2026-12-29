@@ -1,54 +1,34 @@
 import Foundation
 
 public enum RedactionLogic {
+    // Keep the passes in order. Only the fixed patterns are shared, never a message or a match.
+    private static let logRules: [(regex: NSRegularExpression?, template: String)] = [
+        // A comma belongs to the value unless a space or the next field follows it.
+        (try? NSRegularExpression(pattern: #"(?i)\b(password|passphrase|token|secret|api[_-]?key|private[_-]?key)\s*[:=]\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?:[^\s,;]|,(?!\s|$|[A-Za-z_][\w-]*\s*[:=]))+)"#),
+         "$1=[redacted]"),
+        (try? NSRegularExpression(pattern: #"(?i)\b(username|user)\s*[:=]\s*([^\s,;]+)"#),
+         "$1=[redacted]"),
+        (try? NSRegularExpression(pattern: #"(?i)\b(authorization)\s*:\s*bearer\s+[^\s,;]+"#),
+         "Authorization: Bearer [redacted]"),
+        (try? NSRegularExpression(pattern: #"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s@]*:[^/\s@]*@"#),
+         "$1[redacted]@"),
+        (try? NSRegularExpression(pattern: #"(?im)^(\s*(?:cookie|set-cookie)\s*:\s*)[^\r\n]*"#),
+         "$1[redacted]"),
+        (try? NSRegularExpression(pattern: #"\b(?:A3T[A-Z]|AKIA|ASIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA)[0-9A-Z]{16}\b"#),
+         "[redacted AWS access key]"),
+        (try? NSRegularExpression(pattern: #"-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?-----END [^-]*PRIVATE KEY-----"#),
+         "[redacted private key]"),
+        (try? NSRegularExpression(pattern: #"(?i)(ssh-rsa|ssh-ed25519|ecdsa-[^\s]+)\s+[A-Za-z0-9+/=]{40,}"#),
+         "[redacted public key]"),
+        (try? NSRegularExpression(pattern: #"SHA256:[A-Za-z0-9+/=]{20,}"#),
+         "SHA256:[redacted]"),
+    ]
+
     public static func redactedSSHLogMessage(_ message: String) -> String {
         var value = message
-        // A comma belongs to the value unless a space or the next field follows it.
-        value = redactingRegex(
-            pattern: #"(?i)\b(password|passphrase|token|secret|api[_-]?key|private[_-]?key)\s*[:=]\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?:[^\s,;]|,(?!\s|$|[A-Za-z_][\w-]*\s*[:=]))+)"#,
-            in: value,
-            template: "$1=[redacted]"
-        )
-        value = redactingRegex(
-            pattern: #"(?i)\b(username|user)\s*[:=]\s*([^\s,;]+)"#,
-            in: value,
-            template: "$1=[redacted]"
-        )
-        value = redactingRegex(
-            pattern: #"(?i)\b(authorization)\s*:\s*bearer\s+[^\s,;]+"#,
-            in: value,
-            template: "Authorization: Bearer [redacted]"
-        )
-        value = redactingRegex(
-            pattern: #"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s@]*:[^/\s@]*@"#,
-            in: value,
-            template: "$1[redacted]@"
-        )
-        value = redactingRegex(
-            pattern: #"(?im)^(\s*(?:cookie|set-cookie)\s*:\s*)[^\r\n]*"#,
-            in: value,
-            template: "$1[redacted]"
-        )
-        value = redactingRegex(
-            pattern: #"\b(?:A3T[A-Z]|AKIA|ASIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA)[0-9A-Z]{16}\b"#,
-            in: value,
-            template: "[redacted AWS access key]"
-        )
-        value = redactingRegex(
-            pattern: #"-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?-----END [^-]*PRIVATE KEY-----"#,
-            in: value,
-            template: "[redacted private key]"
-        )
-        value = redactingRegex(
-            pattern: #"(?i)(ssh-rsa|ssh-ed25519|ecdsa-[^\s]+)\s+[A-Za-z0-9+/=]{40,}"#,
-            in: value,
-            template: "[redacted public key]"
-        )
-        value = redactingRegex(
-            pattern: #"SHA256:[A-Za-z0-9+/=]{20,}"#,
-            in: value,
-            template: "SHA256:[redacted]"
-        )
+        for rule in logRules {
+            value = redactingRegex(rule.regex, in: value, template: rule.template)
+        }
         return redactingEnvStyleSecrets(value, marker: "[redacted]")
     }
 
@@ -83,16 +63,19 @@ public enum RedactionLogic {
         #"(?i)(?<![a-z0-9-])(--(?:[a-z0-9]+-){0,3}(?:api-?key|token|password|passwd|passphrase|secret|private-?key))[ \t]+(?!-|\#(alreadyRedacted))"#
         + secretValue
 
+    private static let envStyleSecret = try? NSRegularExpression(pattern: envStyleSecretPattern)
+    private static let secretFlag = try? NSRegularExpression(pattern: secretFlagPattern)
+
     /// Applies the extra passes shared by the SSH log and the policy redactor.
     static func redactingEnvStyleSecrets(_ value: String, marker: String) -> String {
         var value = value
-        value = redactingRegex(pattern: envStyleSecretPattern, in: value, template: "$1$2=\(marker)")
-        value = redactingRegex(pattern: secretFlagPattern, in: value, template: "$1 \(marker)")
+        value = redactingRegex(envStyleSecret, in: value, template: "$1$2=\(marker)")
+        value = redactingRegex(secretFlag, in: value, template: "$1 \(marker)")
         return value
     }
 
-    static func redactingRegex(pattern: String, in value: String, template: String) -> String {
-        guard let regex = try? NSRegularExpression(pattern: pattern) else {
+    private static func redactingRegex(_ regex: NSRegularExpression?, in value: String, template: String) -> String {
+        guard let regex else {
             return value
         }
         let range = NSRange(value.startIndex..<value.endIndex, in: value)

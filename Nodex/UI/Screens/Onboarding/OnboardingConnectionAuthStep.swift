@@ -28,7 +28,6 @@ struct SentText: Equatable {
 // MARK: - Connection Auth Step
 
 struct ConnectionAuthStep: View {
-    let animationTrigger: Int
     @Binding var draft: ServerDraft
     @Binding var test: OnboardingTestResult
     @Binding var keyImportError: String?

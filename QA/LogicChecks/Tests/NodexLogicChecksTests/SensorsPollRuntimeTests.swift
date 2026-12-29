@@ -280,7 +280,7 @@ struct SensorsPollRuntimeTests {
         #expect(!polling.contains("refreshTemperatures"))
         // The sensors await can outlive the poll (endpoint edit, server switch, cancel): nothing starts or
         // replaces the public-IP task until the poll is rechecked.
-        let publicIP = try #require(polling.range(of: "publicIPTask?.cancel()"))
+        let publicIP = try #require(polling.range(of: "lookUpPublicIP(for: config)"))
         let between = polling[call.upperBound..<publicIP.lowerBound]
         #expect(between.contains("mayApplyResult(for: config.id)"))
         #expect(between.contains("Task.isCancelled"))

@@ -110,6 +110,17 @@ struct SourceHarness {
         try declarations(start, in: path, limit: 1)[0]
     }
 
+    /// The first declaration in an already extracted portion of a file.
+    static func declaration(_ start: String, in path: String, text: String) throws -> String {
+        guard let match = SourceScan.Source(text).declarations(start, limit: 1).first else {
+            throw SourceHarnessError.compileFailed("missing \(start) in \(path)")
+        }
+        guard let match else {
+            throw SourceHarnessError.compileFailed("unbalanced \(start) in \(path)")
+        }
+        return match
+    }
+
     /// Every declaration in `path` that starts with `start`, such as the overloads of a function, each through its
     /// closing brace. There is at least one, else this throws.
     static func declarations(_ start: String, in path: String, limit: Int = .max) throws -> [String] {
@@ -154,9 +165,10 @@ struct SourceHarness {
 
     /// NodexCore built once per test process as a static library, so app sources
     /// that import NodexCore can be compiled by `run(sourceFiles:program:linkNodexCore:)`.
-    private static let nodexCoreBuild: Result<URL, any Error> = Result { try buildNodexCore() }
+    private static let nodexCoreBuild: Result<URL, any Error> = Result { try buildNodexCore(optimized: false) }
+    private static let optimizedNodexCoreBuild: Result<URL, any Error> = Result { try buildNodexCore(optimized: true) }
 
-    private static func buildNodexCore() throws -> URL {
+    private static func buildNodexCore(optimized: Bool) throws -> URL {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("nodex-source-harness-core-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -167,7 +179,8 @@ struct SourceHarness {
             .map(\.path)
             .sorted()
         let (status, output) = try runCompiler(
-            ["-parse-as-library", "-emit-library", "-static", "-emit-module", "-module-name", "NodexCore"]
+            (optimized ? ["-O", "-whole-module-optimization"] : [])
+                + ["-parse-as-library", "-emit-library", "-static", "-emit-module", "-module-name", "NodexCore"]
                 + sources
                 + [
                     "-o", directory.appendingPathComponent("libNodexCore.a").path,
@@ -294,9 +307,10 @@ struct SourceHarness {
     /// something that never happens is killed after `limit` seconds, and the failure shows what it printed until then.
     /// `harnessDirectory` in the program is an empty folder for the files it makes. It goes with everything else that
     /// this makes in `parent`, however the program ends, so a program needs no cleanup of its own.
+    /// `optimized` compiles like a release build, for a program that measures.
     static func run(
         sourceFiles: [String], program: String, linkNodexCore: Bool = false, bridgingHeader: String? = nil,
-        limit: TimeInterval = 120, in parent: URL = FileManager.default.temporaryDirectory
+        optimized: Bool = false, limit: TimeInterval = 120, in parent: URL = FileManager.default.temporaryDirectory
     ) throws -> String {
         let tempDirectory = parent
             .appendingPathComponent("nodex-source-harness-\(UUID().uuidString)", isDirectory: true)
@@ -325,14 +339,15 @@ struct SourceHarness {
         let binaryURL = tempDirectory.appendingPathComponent("program")
         var linkArguments: [String] = []
         if linkNodexCore {
-            let coreDirectory = try nodexCoreBuild.get()
+            let coreDirectory = try (optimized ? optimizedNodexCoreBuild : nodexCoreBuild).get()
             linkArguments = ["-I", coreDirectory.path, "-L", coreDirectory.path, "-lNodexCore"]
         }
         if let bridgingHeader {
             linkArguments += ["-import-objc-header", repoFile(bridgingHeader).path]
         }
         let (compileStatus, compileOutput) = try runCompiler(
-            linkArguments
+            (optimized ? ["-O", "-whole-module-optimization"] : [])
+                + linkArguments
                 + sourceFiles.map { $0.hasPrefix("/") ? $0 : repoFile($0).path }
                 + extraSources
                 + [mainURL.path, "-o", binaryURL.path]

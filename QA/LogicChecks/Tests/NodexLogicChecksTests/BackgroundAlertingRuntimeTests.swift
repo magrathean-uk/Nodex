@@ -293,6 +293,44 @@ struct BackgroundAlertingRuntimeTests {
         #expect(output.contains("added false true"), "\(output)")
     }
 
+    /// A service recovered, and while an alert about the disk is being posted, before the recovery is announced,
+    /// something changes. A rule that is gone or edited announces no recovery and clears nothing; a change to
+    /// another rule, or a foreground check that still sees the fault, leaves the recovery as it was (D85, D141).
+    @Test func aRuleThatChangesDuringTheDeliveryAnnouncesNoRecovery() throws {
+        let output = try runStore("""
+            let disk = UUID(), named = UUID()
+            let diskRule = HealthRule.threshold(id: disk, metric: .disk, warning: 80, critical: 95, enabled: true)
+            func service(_ name: String) -> HealthRule {
+                .serviceFailed(id: named, serviceName: name, severity: .critical, enabled: true)
+            }
+            let old = [diskRule, service("nginx.service")]
+            let fault = finding(named, "Service failed: nginx.service")
+            @MainActor func run(_ label: String, _ change: (UUID) -> Void) async {
+                let server = UUID()
+                BackgroundAlertStore.setEnabled(true, serverID: server)
+                _ = await cycle(server, [fault])
+                let next = await cycle(server, [finding(disk, "DISK threshold")], duringPost: { _ in change(server) })
+                print(label, next.posted.count, next.cleared == [fault.id], next.recovered, firingTitles(server))
+            }
+            func save(_ rules: [HealthRule]) -> (UUID) -> Void {
+                { _ = BackgroundAlertStore.rulesChanged(serverID: $0, from: old, to: rules) }
+            }
+            await run("nothing", { _ in })
+            await run("removed", save([diskRule]))
+            await run("edited", save([diskRule, service("caddy.service")]))
+            await run("unrelated", save(old + [.portClosed(id: UUID(), port: 443, severity: .warning, enabled: true)]))
+            await run("still failing", { foreground($0, [fault]) })
+            await run("switched off", { BackgroundAlertStore.setEnabled(false, serverID: $0) })
+            """)
+        let announced = "1 true [\"Service failed: nginx.service\"] [\"DISK threshold\"]"
+        #expect(output.contains("nothing \(announced)"), "\(output)")
+        #expect(output.contains("removed 1 false [] [\"DISK threshold\"]"), "\(output)")
+        #expect(output.contains("edited 1 false [] [\"DISK threshold\"]"), "\(output)")
+        #expect(output.contains("unrelated \(announced)"), "\(output)")
+        #expect(output.contains("still failing \(announced)"), "\(output)")
+        #expect(output.contains("switched off 1 true [] []"), "\(output)")
+    }
+
     /// A check that could not read the rules moves only the connection's time, not the rules'.
     @Test func onlyACheckOfEveryRuleMovesTheRulesTime() throws {
         let output = try runStore("""
@@ -382,6 +420,73 @@ struct BackgroundAlertingRuntimeTests {
         #expect(output.contains("default false"), "\(output)")
         #expect(output.contains("on true"), "\(output)")
         #expect(output.contains("gone false"), "\(output)")
+    }
+
+    /// The Background Checks list decodes the configuration once however many servers it names, and gives the same
+    /// reports in the same order as asking for every server. The next list sees toggles and deleted servers.
+    @Test func theReportListReadsTheConfigurationOnce() throws {
+        let output = try runStore(#"""
+            final class CountingDefaults: UserDefaults {
+                var configReads = 0
+                override func data(forKey defaultName: String) -> Data? {
+                    if defaultName == BackgroundAlertStore.configKey { configReads += 1 }
+                    return super.data(forKey: defaultName)
+                }
+            }
+            let defaults = CountingDefaults(suiteName: suiteName)!
+            BackgroundAlertStore.defaults = defaults
+            let now = Date()
+            var servers: [(id: UUID, name: String)] = ["d", "b", "e", "a", "c"].map { (UUID(), $0) }
+            let ids = servers.map { $0.id }
+            var state = BackgroundAlertState()
+            for id in ids {
+                state.lastCheckedAt[id] = now
+                state.rulesCheckedAt[id] = now
+            }
+            state.firing[ids[2]] = ["x": FiringAlert(ruleID: UUID(), title: "X", severity: .critical)]
+            // The first server has two rows, and the first of them counts. The last server has none.
+            let rows = [(0, HealthWidgetStatus.clear), (1, .clear), (0, .critical), (2, .critical), (3, .clear)].map {
+                HealthWidgetRow(serverID: ids[$0.0], checkedAt: now, status: $0.1, partial: false)
+            }
+            func show(_ label: String) {
+                defaults.configReads = 0
+                let list = BackgroundAlertStore.reports(of: servers, state: state, rows: rows, now: now)
+                let reads = defaults.configReads
+                let oneByOne = BackgroundCheckReport.ordered(servers.map { server in
+                    .make(
+                        serverID: server.id, serverName: server.name,
+                        isEnabled: BackgroundAlertStore.isEnabled(serverID: server.id), state: state,
+                        row: rows.first { $0.serverID == server.id }, now: now)
+                })
+                let text = list.map { "\($0.serverName)=\($0.status)" }.joined(separator: " ")
+                print(label, "reads", reads, "same", list == oneByOne, text)
+            }
+            show("missing")
+            let older = ids[0...2].map { "\"\($0.uuidString)\"" }.joined(separator: ",")
+            defaults.set(
+                Data("{\"serverIDs\":[\(older)],\"notifyRecoveries\":true}".utf8),
+                forKey: BackgroundAlertStore.configKey)
+            show("older")
+            BackgroundAlertStore.setAlertsWhenPrivateHostIsSilent(true, serverID: ids[0])
+            BackgroundAlertStore.setEnabled(true, serverID: ids[4])
+            show("current")
+            BackgroundAlertStore.setEnabled(false, serverID: ids[1])
+            show("toggled")
+            BackgroundAlertStore.removeServers([ids[2]])
+            servers.remove(at: 2)
+            show("deleted")
+            """#)
+        let lines = output.split(separator: "\n").map(String.init)
+        #expect(lines == [
+            "missing reads 1 same true a=off b=off c=off d=off e=off",
+            "older reads 1 same true e=findings(NodexCore.HealthRuleSeverity.critical) b=clear d=clear a=off c=off",
+            "current reads 1 same true e=findings(NodexCore.HealthRuleSeverity.critical) c=incomplete b=clear d=clear a=off",
+            "toggled reads 1 same true e=findings(NodexCore.HealthRuleSeverity.critical) c=incomplete d=clear a=off b=off",
+            "deleted reads 1 same true c=incomplete d=clear a=off b=off",
+        ], "\(output)")
+        let view = try stripped("Nodex/UI/Screens/Settings/Tools/BackgroundChecksView.swift")
+        #expect(view.contains("BackgroundAlertStore.reports("))
+        #expect(!view.contains("isEnabled(serverID:"), "the list asks for no server on its own")
     }
 
     /// 1, recovery half: a cancel between two recoveries leaves the second one
@@ -748,6 +853,7 @@ struct BackgroundAlertingRuntimeTests {
         let demo = try stripped("Nodex/App/AppViewModel+Demo.swift")
         let reset = try body(of: "resetAppData()", in: demo)
         #expect(reset.contains("ExportFolder.temporary.removeAll()"), "shared reports and exports go as well")
+        #expect(reset.contains("BackgroundAlertStore.withdrawAllChoices()"), "a late permission answer saves nothing")
         let records = try position(of: "serverStore.reset()", in: reset)
         let clear = try position(of: "HealthWidgetCacheWriter.shared.retainOnly(", in: reset)
         #expect(records < clear, "rows are cleared after the server records")
@@ -794,6 +900,7 @@ struct BackgroundAlertingRuntimeTests {
                 static let shared = MetricsStore()
                 func resetAll() -> Bool { true }
             }
+            enum BackgroundAlertStore { static func withdrawAllChoices() {} }
             @MainActor enum DataContainer { static func deleteStoresSetAside() -> Bool { true } }
             @MainActor final class SSHKeyStore {
                 static let shared = SSHKeyStore()

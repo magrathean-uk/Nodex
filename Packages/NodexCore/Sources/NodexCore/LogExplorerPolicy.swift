@@ -114,10 +114,7 @@ public enum LogExplorerPolicy {
 public enum DockerLogExplorerPolicy {
     /// To the microsecond: `ContainerLogPager` ends a page in the middle of a busy second. A start is rounded down and
     /// an end up, so that two pages that meet leave nothing out.
-    private static func dockerDateString(_ date: Date, isEnd: Bool) -> String {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime]
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+    private static func dockerDateString(_ date: Date, isEnd: Bool, formatter: ISO8601DateFormatter) -> String {
         let exact = date.timeIntervalSince1970 * 1_000_000
         // A `Date` can miss a whole microsecond by a little, which must not add another one to an end.
         let micros = isEnd ? (exact - 0.3).rounded(.up) : (exact + 0.3).rounded(.down)
@@ -147,9 +144,14 @@ public enum DockerLogExplorerPolicy {
         let target = try ShellArgument.quote(ref.rawValue)
         var window = "--timestamps"
         if let windowEnd {
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = [.withInternetDateTime]
+            formatter.timeZone = TimeZone(secondsFromGMT: 0)
             let start = windowEnd.addingTimeInterval(-Double(since * 60))
-            window += " --since \(try ShellArgument.quote(dockerDateString(start, isEnd: false), field: "Docker log date"))"
-            window += " --until \(try ShellArgument.quote(dockerDateString(windowEnd, isEnd: true), field: "Docker log date"))"
+            let startText = dockerDateString(start, isEnd: false, formatter: formatter)
+            let endText = dockerDateString(windowEnd, isEnd: true, formatter: formatter)
+            window += " --since \(try ShellArgument.quote(startText, field: "Docker log date"))"
+            window += " --until \(try ShellArgument.quote(endText, field: "Docker log date"))"
         } else {
             window += " --since \(since)m"
         }
@@ -158,12 +160,13 @@ public enum DockerLogExplorerPolicy {
                 in: "\(runtime.shellToken) logs \(window) \(target) 2>&1",
                 search: search, field: "Docker log search", lines: lineCount)
             // The runtime prints its error among the log lines, where the search drops it: one more read shows it.
-            return matches + " || { printf 'The log was not read completely.\\n'; "
+            return "\(DockerCommandPolicy.runtimePath); " + matches + " || { printf 'The log was not read completely.\\n'; "
                 + "\(runtime.shellToken) logs --tail 1 \(target) 2>&1; false; }"
         }
+        let runtimePath = "\(DockerCommandPolicy.runtimePath); "
         if windowEnd != nil, readsWholeWindow {
-            return newestLines(of: "\(runtime.shellToken) logs \(window) \(target) 2>&1", lines: lineCount)
+            return runtimePath + newestLines(of: "\(runtime.shellToken) logs \(window) \(target) 2>&1", lines: lineCount)
         }
-        return "\(runtime.shellToken) logs --tail \(lineCount) \(window) \(target) 2>&1"
+        return runtimePath + "\(runtime.shellToken) logs --tail \(lineCount) \(window) \(target) 2>&1"
     }
 }

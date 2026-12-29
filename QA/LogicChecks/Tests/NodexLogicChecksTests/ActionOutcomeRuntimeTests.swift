@@ -387,7 +387,6 @@ struct ActionOutcomeRuntimeTests {
             var transcript: [ActionTranscriptEntry] = []
             var runningActions = RunningActions()
             var disconnects = 0
-            func refreshServices() async {}
             func applySimulatedServiceState<A>(_ serviceName: String, action: A) {}
             init(sshClient: SSHClient) { self.sshClient = sshClient }
             func triggerHaptic(_ event: HapticEvent) {}
@@ -607,6 +606,7 @@ struct ActionOutcomeRuntimeTests {
             var haptics: [HapticEvent] = []
             init(monitoring: DockerMonitoring) { monitoringService = monitoring }
             func triggerHaptic(_ event: HapticEvent) { haptics.append(event) }
+            func mayApplyResult(for serverID: UUID) -> Bool { hostConfig.id == serverID }
             func appendActionTranscript(_ entry: ActionTranscriptEntry) { transcript.append(entry) }
             var refreshes = 0
             var notedDuringRefresh = false
@@ -699,6 +699,146 @@ struct ActionOutcomeRuntimeTests {
             "docker-sudo-refused owner=none during-refresh=false",
             "docker-busy owner=reboot during-refresh=false",
             "docker-busy sent=0 shown=failure:Nothing was sent: Reboot is still running on this server. Try again when it has ended. transcript=none haptic=warning refreshes=0",
+        ])
+    }
+
+    /// The clock of the transcript test: each reading is one second later than the one before.
+    static let steppingClock = #"""
+        @MainActor enum Clock {
+            static var reads = 0
+            static func now() -> Date { reads += 1; return Date(timeIntervalSince1970: TimeInterval(reads)) }
+        }
+        @MainActor func transcript(_ label: String, _ entry: ActionTranscriptEntry?, server: UUID) {
+            guard let entry else { return print(label, "none") }
+            print(
+                label, entry.serverID == server ? "own" : "foreign", entry.feature, entry.target, entry.command,
+                entry.privilege, entry.summary, entry.evidence, entry.outcome,
+                "\(entry.timestamp.timeIntervalSince1970)+\(entry.duration)", separator: "|")
+        }
+
+        """#
+
+    static let serverTranscriptScenarios = #"""
+        @MainActor func act(
+            _ label: String, demo: Bool = false, reply: Reply = .exit(0, ""),
+            _ run: (AppViewModel, UUID) async -> QuickActionResult
+        ) async {
+            let shell = FakeShell { line in
+                if line.contains("systemctl") || line.contains("shutdown") { return reply }
+                return .exit(0, "")
+            }
+            let vm = AppViewModel(sshClient: SSHClient(shell: shell))
+            vm.isDemoMode = demo
+            let server = vm.hostConfig.id
+            Clock.reads = 0
+            _ = await run(vm, server)
+            transcript(label, vm.transcript.last, server: server)
+        }
+        func restart(_ vm: AppViewModel, _ id: UUID) async -> QuickActionResult {
+            await vm.manageService("nginx.service", action: .restart, expectedServerID: id, sudoPassword: "pw")
+        }
+        func status(_ vm: AppViewModel, _ id: UUID) async -> QuickActionResult {
+            await vm.manageService("nginx.service", action: .status, expectedServerID: id, sudoPassword: nil)
+        }
+        func reboot(_ vm: AppViewModel, _ id: UUID) async -> QuickActionResult {
+            await vm.serverPowerAction(.reboot, expectedServerID: id, sudoPassword: "pw")
+        }
+        func elsewhere(_ vm: AppViewModel, _ id: UUID) async -> QuickActionResult {
+            await vm.serverPowerAction(.reboot, expectedServerID: UUID(), sudoPassword: "pw")
+        }
+        await act("service-demo", demo: true, restart)
+        await act("service-demo-status", demo: true, status)
+        await act("service-done", restart)
+        await act("service-status", reply: .exit(0, "active"), status)
+        await act("service-failed", reply: .exit(1, "Unit is masked. password=hunter2"), restart)
+        await act("service-lost", reply: .drop, restart)
+        await act("power-demo", demo: true, reboot)
+        await act("power-returned", reboot)
+        await act("power-dropped", reply: .drop, reboot)
+        await act("power-failed", reply: .exit(1, "Access denied"), reboot)
+        await act("power-refused", elsewhere)
+        """#
+
+    static let dockerTranscriptScenarios = #"""
+        @MainActor func act(
+            _ label: String, demo: Bool = false, outcome: Result<String, Error> = .success(""), switches: Bool = false
+        ) async {
+            let vm = AppViewModel(monitoring: DockerMonitoring(outcome: outcome))
+            vm.isDemoMode = demo
+            vm.switchesServerDuringLookup = switches
+            let server = vm.hostConfig.id
+            Clock.reads = 0
+            _ = await vm.performDockerAction(.restart, containerID: "web1", expectedServerID: server)
+            transcript(label, vm.transcript.last, server: server)
+        }
+        await act("docker-demo", demo: true)
+        await act("docker-silent")
+        await act("docker-answer", outcome: .success("web1\n"))
+        await act("docker-failed", outcome: .failure(ServerSaid()))
+        await act("docker-lost", outcome: .failure(
+            RemoteCommandOutcomeUnknown(lostBecause: "SSH command timed out", connectionDropped: false)))
+        await act("docker-switched", switches: true)
+        """#
+
+    /// Every field that the ten outcomes record, with a clock that steps at each reading: a simulated service or
+    /// power action is stamped at its end, a simulated container action at its start, and a real container action
+    /// only after its access is known.
+    @Test(.timeLimit(.minutes(5)))
+    func everyOutcomeRecordsItsOwnFields() throws {
+        func handler(_ start: String, in path: String) throws -> String {
+            try ConnectionLifecycleRuntimeTests.declaration(start, in: path)
+                .replacingOccurrences(of: "Date()", with: "Clock.now()")
+        }
+        let services = "Nodex/App/AppViewModel+Services.swift"
+        let models = try ["enum ServiceAction: String, ", "enum ServerPowerAction: String, "].map {
+            try ConnectionLifecycleRuntimeTests.declaration($0, in: "Nodex/Models/Models.swift")
+        }
+        let server = try Self.steppingClock + Self.quickActionResult() + Self.viewModel
+            + models.joined(separator: "\n\n") + "\n\nextension AppViewModel {\n"
+            + handler("func manageService(", in: services) + "\n\n" + handler("func serverPowerAction(", in: services)
+            + "\n}\n"
+        let restart = "own|service.restart|nginx.service|systemctl restart 'nginx.service'"
+        let status = "own|service.status|nginx.service|systemctl is-active 'nginx.service' || true"
+        let reboot = "own|server.reboot|test-host|shutdown -r now"
+        func lost(_ reason: String) -> String {
+            "Outcome unknown: the command may have run, but its result was lost (\(reason)). Nodex did not send it"
+                + " again; check the server before you retry."
+        }
+        let closed = lost("SSH connection failed: Shell session closed")
+        let masked = "SSH command failed: Exit 1: Unit is masked. password=[REDACTED]"
+        let denied = "SSH command failed: Exit 1: Access denied"
+        Self.expect(try Self.run(extra: server, scenarios: Self.serverTranscriptScenarios), [
+            "service-demo|\(restart)|sudo|Simulated success|demo mode|success|1.0+0.5",
+            "service-demo-status|\(status)|user|Simulated success|demo mode|success|1.0+0.5",
+            "service-done|\(restart)|sudo|Done||success|1.0+1.0",
+            "service-status|\(status)|user|active|active|success|1.0+1.0",
+            "service-failed|\(restart)|sudo|\(masked)|\(masked)|failure|1.0+1.0",
+            "service-lost|\(restart)|sudo|\(closed)|\(closed)|unknown|1.0+1.0",
+            "power-demo|\(reboot)|sudo|Simulated Reboot|demo mode|success|1.0+0.5",
+            "power-returned|\(reboot)|sudo|Reboot initiated|remote command accepted|success|1.0+1.0",
+            "power-dropped|\(reboot)|sudo|Reboot initiated (disconnect expected)|\(closed)|success|1.0+1.0",
+            "power-failed|\(reboot)|sudo|\(denied)|\(denied)|failure|1.0+1.0",
+            "power-refused none",
+        ])
+
+        let connection = try ConnectionLifecycleRuntimeTests.declaration(
+            "enum ConnectionState: Equatable, Sendable {", in: "Nodex/Models/Models.swift")
+        // The access lookup reads the clock once, so an action stamped before it would start at 1.
+        let docker = try Self.steppingClock + connection + "\n\n" + Self.quickActionResult() + "\n\n"
+            + Self.dockerViewModel.replacingOccurrences(
+                of: "if switchesServerDuringLookup", with: "_ = Clock.now(); if switchesServerDuringLookup")
+            + "extension AppViewModel {\n"
+            + handler("func performDockerAction(", in: "Nodex/App/AppViewModel+Docker.swift") + "\n}\n"
+        let web = "own|docker.restart|web1|docker restart web1"
+        let refusal = "Error response from daemon: No such container"
+        let timedOut = lost("SSH command timed out")
+        Self.expect(try Self.run(extra: docker, scenarios: Self.dockerTranscriptScenarios), [
+            "docker-demo|\(web)|user|Simulated restart|demo mode|success|1.0+1.0",
+            "docker-silent|\(web)|sudo|Done|remote command accepted|success|2.0+1.0",
+            "docker-answer|\(web)|sudo|web1|web1|success|2.0+1.0",
+            "docker-failed|\(web)|sudo|\(refusal)|\(refusal)|failure|2.0+1.0",
+            "docker-lost|\(web)|sudo|\(timedOut)|\(timedOut)|unknown|2.0+1.0",
+            "docker-switched none",
         ])
     }
 

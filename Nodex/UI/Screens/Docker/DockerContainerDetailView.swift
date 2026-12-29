@@ -210,10 +210,10 @@ struct DockerContainerDetailView: View {
             if let project = container.composeProject {
                 CardRow(title: "Compose", subtitle: project)
             }
-            if let service = normalizedContainerLabel(container.composeService) {
+            if let service = ContainerLabelPolicy.shown(container.composeService) {
                 CardRow(title: "Service", subtitle: service)
             }
-            if let pod = normalizedContainerLabel(container.podName) {
+            if let pod = ContainerLabelPolicy.shown(container.podName) {
                 CardRow(title: "Pod", subtitle: pod)
             }
         }
@@ -242,7 +242,11 @@ struct DockerContainerDetailView: View {
                 value: reading(s.memPercent0to100.map { String(format: "%.1f%%", $0) }),
                 isMonospaced: true
             )
-            CardRow(title: "Net I/O", value: networkReading(s), isMonospaced: true)
+            CardRow(
+                title: "Net I/O",
+                value: reading(MetricFormatPolicy.transferTotals(received: s.netRxBytes, sent: s.netTxBytes)),
+                isMonospaced: true
+            )
             CardRow(title: "PIDs", value: reading(s.pids.map { "\($0)" }), isMonospaced: true)
         }
         .animation(DS.valueChange, value: s.cpuPercent)
@@ -257,13 +261,6 @@ struct DockerContainerDetailView: View {
 
     private func reading(_ value: String?) -> String {
         value ?? "Unavailable"
-    }
-
-    private func networkReading(_ s: DockerContainerStats) -> String {
-        guard s.netRxBytes != nil || s.netTxBytes != nil else { return reading(nil) }
-        let received = s.netRxBytes.map { formatBytes($0) }
-        let sent = s.netTxBytes.map { formatBytes($0) }
-        return "\(reading(received)) / \(reading(sent))"
     }
 
     private func portsCard(_ container: DockerContainer) -> some View {
@@ -298,7 +295,7 @@ struct DockerContainerDetailView: View {
                     CardRow(
                         title: event.action.capitalized,
                         subtitle: eventSubtitle(event),
-                        leadingIcon: eventIcon(event.action),
+                        leadingIcon: ContainerEventIcon.symbolName(for: event.action),
                         leadingIconColor: eventColor(event.action)
                     )
                 }
@@ -402,7 +399,7 @@ struct DockerContainerDetailView: View {
                     CardRow(
                         title: entry.title,
                         subtitle: entry.detail,
-                        leadingIcon: timelineIcon(entry.kind),
+                        leadingIcon: entry.kind.icon,
                         leadingIconColor: timelineColor(entry.kind, title: entry.title)
                     )
                 }
@@ -547,12 +544,14 @@ struct DockerContainerDetailView: View {
         case .unknown(let message):
             actionFailure = ActionFailure(title: "Container action: outcome unknown", message: message)
         }
-        if case .success = result, action != .remove {
+        if case .success = result {
+            // The container is gone and the page closes, so there is no activity left to read.
+            if action == .remove { return }
             // Show the refreshed state; if the list does not show the change yet, look once more.
             lastSucceededAction = action
             if verification(of: current.container) != .confirmed {
                 try? await Task.sleep(for: .seconds(2))
-                await viewModel.refreshDockerNow()
+                if viewModel.mayApplyResult(for: serverID) { await viewModel.refreshDockerNow() }
             }
         }
         await loadActivity()
@@ -568,23 +567,6 @@ struct DockerContainerDetailView: View {
 
     private var actionFailureTitle: String { actionFailure?.title ?? "Container action failed" }
 
-    private func formatBytes(_ bytes: Int64) -> String {
-        let kb = Double(bytes) / 1024
-        let mb = kb / 1024
-        let gb = mb / 1024
-        if gb >= 1 { return String(format: "%.1f GB", gb) }
-        if mb >= 1 { return String(format: "%.1f MB", mb) }
-        if kb >= 1 { return String(format: "%.0f KB", kb) }
-        return "\(bytes) B"
-    }
-
-    private func normalizedContainerLabel(_ value: String?) -> String? {
-        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !trimmed.isEmpty
-        else { return nil }
-        return trimmed
-    }
-
     private func activitySummary(_ window: ActivityWindow?) -> String {
         guard let window else { return "the selected period" }
         let format = Date.FormatStyle(date: .abbreviated, time: .shortened)
@@ -592,6 +574,8 @@ struct DockerContainerDetailView: View {
     }
 
     private func loadActivity() async {
+        // An action outlives the page, and the next server can be selected by the time it ends.
+        guard viewModel.hostConfig.id == serverID else { return }
         let window = activitySelection.window(now: Date())
         let request = activityModel.begin(window: window)
         let result = await viewModel.fetchDockerTimeline(containerID: initialContainer.id, window: window)
@@ -633,33 +617,12 @@ struct DockerContainerDetailView: View {
         return "\(time) • \(event.actorName) • \(event.detail)"
     }
 
-    private func eventIcon(_ action: String) -> String {
-        let lower = action.lowercased()
-        if lower.contains("die") || lower.contains("kill") || lower.contains("oom") { return "xmark.octagon" }
-        if lower.contains("start") || lower.contains("unpause") { return "play.circle" }
-        if lower.contains("stop") || lower.contains("pause") { return "pause.circle" }
-        if lower.contains("health") { return "heart.text.square" }
-        if lower.contains("restart") { return "arrow.clockwise.circle" }
-        return "clock.arrow.circlepath"
-    }
-
     private func eventColor(_ action: String) -> Color {
         let lower = action.lowercased()
         if lower.contains("die") || lower.contains("kill") || lower.contains("oom") { return DS.destructive }
         if lower.contains("health") && lower.contains("unhealthy") { return DS.warning }
         if lower.contains("start") || lower.contains("unpause") { return DS.success }
         return DS.textSecondary
-    }
-
-    private func timelineIcon(_ kind: ContainerActivityTimelineKind) -> String {
-        switch kind {
-        case .action:
-            return "bolt.fill"
-        case .event:
-            return "clock.arrow.circlepath"
-        case .log:
-            return "doc.text"
-        }
     }
 
     private func timelineColor(_ kind: ContainerActivityTimelineKind, title: String) -> Color {

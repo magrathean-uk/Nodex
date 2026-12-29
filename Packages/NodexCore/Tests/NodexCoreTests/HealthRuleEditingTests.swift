@@ -11,6 +11,24 @@ struct HealthRuleEditingTests {
 
     // MARK: - Packs
 
+    @Test func individualPacksKeepTheCatalogueOrderAndRuleIdentities() {
+        let catalogue = HealthRulePackPolicy.packs()
+        #expect(catalogue.map(\.id) == [.baseline, .webStack, .dockerHost, .gpuWorker])
+        for item in catalogue {
+            let pack = HealthRulePackPolicy.pack(id: item.id)
+            #expect(pack.id == item.id)
+            #expect(pack.title == item.title)
+            #expect(pack.subtitle == item.subtitle)
+            #expect(pack.rules.map(\.subject) == item.rules.map(\.subject))
+            if item.id == .baseline {
+                #expect(pack.rules == item.rules)
+            } else {
+                // Applying a new pack creates new rules. Only the baseline has fixed identities.
+                #expect(Set(pack.rules.map(\.id)).isDisjoint(with: item.rules.map(\.id)))
+            }
+        }
+    }
+
     @Test func aSecondPackKeepsTheFirstAndEveryRuleID() {
         let docker = HealthRulePackPolicy.adding(HealthRuleBulkApplyPolicy.ruleSet(for: .dockerHost), to: [])
         let both = HealthRulePackPolicy.adding(HealthRuleBulkApplyPolicy.ruleSet(for: .webStack), to: docker)

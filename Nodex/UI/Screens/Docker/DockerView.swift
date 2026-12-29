@@ -67,10 +67,6 @@ struct DockerView: View {
         }
     }
 
-    private var runningCount: Int {
-        viewModel.dockerContainers.filter(\.isRunning).count
-    }
-
     /// Groups are judged on every container; the search and filter only choose which rows show.
     private var containerGroups: [ContainerGroupSummary] {
         ContainerGroupingPolicy.summarize(
@@ -467,8 +463,7 @@ struct DockerView: View {
                             .lineLimit(1)
                     }
                 } icon: {
-                    StatusPulseDot(
-                        isRunning: container.isRunning, status: container.status, isUnhealthy: container.isUnhealthy)
+                    StatusPulseDot(status: container.status, isUnhealthy: container.isUnhealthy)
                 }
             }
         }
@@ -495,20 +490,13 @@ struct DockerView: View {
     }
 
     private func placeAndImage(of container: DockerContainer) -> String {
-        if let service = normalizedContainerLabel(container.composeService) {
+        if let service = ContainerLabelPolicy.shown(container.composeService) {
             return "\(service) • \(container.image)"
         }
-        if let pod = normalizedContainerLabel(container.podName) {
+        if let pod = ContainerLabelPolicy.shown(container.podName) {
             return "Pod \(pod) • \(container.image)"
         }
         return container.image
-    }
-
-    private func normalizedContainerLabel(_ value: String?) -> String? {
-        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !trimmed.isEmpty
-        else { return nil }
-        return trimmed
     }
 
     private func groupBadgeIcon(_ kind: ContainerGroupKind) -> String {
@@ -697,7 +685,6 @@ private enum DockerContainerFilter: CaseIterable, Hashable {
 // MARK: - Status Pulse Dot
 
 struct StatusPulseDot: View {
-    let isRunning: Bool
     let status: DockerContainerStatus
     let isUnhealthy: Bool
 

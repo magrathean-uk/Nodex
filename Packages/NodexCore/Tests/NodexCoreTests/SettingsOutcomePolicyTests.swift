@@ -34,6 +34,33 @@ struct SettingsOutcomePolicyTests {
             + "1 without a user name). Add a password or key to each new server before you connect.")
     }
 
+    /// #176: a host whose row was not saved is not counted as added, nor in what was left out of the added ones.
+    @Test func importReportsOnlySavedHosts() {
+        let plan = SSHConfigImportPolicy.plan(
+            candidates: [
+                SSHConfigHostCandidate(alias: "a", hostname: "a.example.test", username: "ops", identityFile: "~/.ssh/id_ed25519"),
+                SSHConfigHostCandidate(alias: "b", hostname: "b.example.test", username: "ops", localForwards: [SSHConfigForwardRule(bindPort: 8080, targetHost: "localhost", targetPort: 80)]),
+                SSHConfigHostCandidate(alias: "c", hostname: "c.example.test", username: "ops"),
+                SSHConfigHostCandidate(alias: "d", hostname: "d.example.test"),
+            ],
+            saved: [(hostname: "c.example.test", port: 22, username: "ops")],
+            isDemoMode: false
+        )
+        #expect(plan.outcome(saved: plan.additions) == plan.summary)
+        #expect(plan.summary == SSHConfigImportSummary(added: 2, skipped: 1, rejected: [.missingUser], withoutKeyFile: 1, withoutForwards: 1))
+
+        let second = plan.outcome(saved: [plan.additions[1]])
+        #expect(second == SSHConfigImportSummary(added: 1, skipped: 1, rejected: [.missingUser], withoutForwards: 1, notSaved: 1))
+        #expect(second.message == "Added 1 host, skipped 1 already saved, rejected 1 (1 without a user name). "
+            + "1 host could not be saved. Parse and import again to retry. "
+            + "Add a password or key to each new server before you connect. Local forwards were not imported for 1 host.")
+
+        let none = plan.outcome(saved: [])
+        #expect(none == SSHConfigImportSummary(skipped: 1, rejected: [.missingUser], notSaved: 2))
+        #expect(none.message == "Added 0 hosts, skipped 1 already saved, rejected 1 (1 without a user name). "
+            + "2 hosts could not be saved. Parse and import again to retry.")
+    }
+
     @Test func demoModeAddsNothingAndSaysSo() {
         let plan = SSHConfigImportPolicy.plan(
             candidates: [SSHConfigHostCandidate(alias: "a", hostname: "a.example.test", username: "ops")],
@@ -75,11 +102,54 @@ struct SettingsOutcomePolicyTests {
         #expect(ToolStatusMessage.failure("Title is required.").text == "Title is required.")
     }
 
-    @Test func onlyTheRunningSnippetIsBusy() {
-        let a = UUID(), b = UUID()
-        #expect(SnippetProgressPolicy.isBusy(rowID: a, runningID: a))
-        #expect(!SnippetProgressPolicy.isBusy(rowID: b, runningID: a))
-        #expect(!SnippetProgressPolicy.isBusy(rowID: a, runningID: nil))
+    private let disk = QuickCommandSnippet(title: "Disk", command: "df -h", mode: .insertOnly)
+    private let load = QuickCommandSnippet(title: "Load", command: "uptime", mode: .sendWithConfirmation)
+
+    @Test func onlyRowsWithAnOutstandingSendAreBusy() {
+        var runs = SnippetRuns()
+        #expect(!runs.isBusy(rowID: disk.id))
+        let first = runs.begin(disk, serverName: "web-1")
+        #expect(runs.isBusy(rowID: disk.id))
+        #expect(!runs.isBusy(rowID: load.id))
+        let second = runs.begin(load, serverName: "web-1")
+        _ = runs.end(first, with: .success("Typed."))
+        #expect(!runs.isBusy(rowID: disk.id))
+        #expect(runs.isBusy(rowID: load.id))
+        _ = runs.end(second, with: .success("Sent."))
+        #expect(!runs.isBusy(rowID: load.id))
+    }
+
+    @Test func aRowStaysBusyUntilEachOfItsSendsReturned() {
+        var runs = SnippetRuns()
+        let first = runs.begin(disk, serverName: "web-1")
+        let second = runs.begin(disk, serverName: "web-1")
+        _ = runs.end(first, with: .success("Typed."))
+        #expect(runs.isBusy(rowID: disk.id))
+        // Ending the same send again does not end the other one.
+        _ = runs.end(first, with: .success("Typed."))
+        #expect(runs.isBusy(rowID: disk.id))
+        _ = runs.end(second, with: .success("Typed."))
+        #expect(!runs.isBusy(rowID: disk.id))
+    }
+
+    @Test func aResultNamesItsSnippetAndTheServerItWasMeantFor() {
+        var runs = SnippetRuns()
+        let first = runs.begin(disk, serverName: "web-1")
+        let second = runs.begin(load, serverName: " ")
+        #expect(runs.end(first, with: .success("Typed.")) == .success("Disk on web-1: Typed."))
+        #expect(runs.end(second, with: .success("Sent.")) == .success("Load on this server: Sent."))
+    }
+
+    @Test func aFailureOutlivesTheSuccessOfAnOverlappingSendOnly() {
+        var runs = SnippetRuns()
+        let first = runs.begin(disk, serverName: "web-1")
+        let second = runs.begin(load, serverName: "web-1")
+        #expect(runs.end(first, with: .failure("Timed out.")) == .failure("Disk on web-1: Timed out."))
+        let third = runs.begin(disk, serverName: "web-1")
+        #expect(runs.end(second, with: .success("Sent.")) == .failure("Disk on web-1: Timed out.\nLoad on web-1: Sent."))
+        #expect(runs.end(third, with: .failure("Lost.")) == .failure("Disk on web-1: Timed out.\nDisk on web-1: Lost."))
+        let next = runs.begin(load, serverName: "web-1")
+        #expect(runs.end(next, with: .success("Sent.")) == .success("Load on web-1: Sent."))
     }
 
     @Test func failedEditOffersRetryAndNeverClaimsSuccess() {

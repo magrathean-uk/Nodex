@@ -237,7 +237,7 @@ struct HealthRulesToolView: View {
                         subtitle: finding.message,
                         value: finding.severity.rawValue.capitalized,
                         leadingIcon: "exclamationmark.triangle",
-                        leadingIconColor: color(for: finding.severity)
+                        leadingIconColor: finding.severity.color
                     )
                 }
             }
@@ -464,9 +464,13 @@ struct HealthRulesToolView: View {
             return "Warn \(Int(warning))%, critical \(Int(critical))%"
         }
     }
+}
 
-    private func color(for severity: HealthRuleSeverity) -> Color {
-        switch severity {
+extension HealthRuleSeverity {
+    /// The colour of a finding, the same in Health Rules and in Background Checks. It is never the only sign: the
+    /// value of each finding names its severity.
+    var color: Color {
+        switch self {
         case .info: return DS.textSecondary
         case .warning: return DS.warning
         case .critical: return DS.destructive

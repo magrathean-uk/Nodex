@@ -334,12 +334,17 @@ public enum UptimeCheckPolicy {
     }
 
     /// One line for every check, in the order of the results. A check the server said nothing about is listed too.
+    /// Checks of one kind and target can share a label. Each answer counts for one of them, and no line says which.
     public static func report(_ results: [UptimeCheckResult], for checks: [UptimeCheck]) -> String {
-        let answered = Set(results.map(\.id))
+        var unclaimed = results.reduce(into: [:]) { $0[$1.id, default: 0] += 1 }
         let missing = checks
             .filter { $0.enabled }
             .map { result(kind: $0.kind, name: $0.label, token: "", code: nil) }
-            .filter { !answered.contains($0.id) }
+            .filter { check in
+                guard let count = unclaimed[check.id], count > 0 else { return true }
+                unclaimed[check.id] = count - 1
+                return false
+            }
         return (results + missing).map(\.line).joined(separator: "\n")
     }
 
@@ -353,6 +358,21 @@ public enum UptimeCheckPolicy {
     }
 }
 
+/// The uptime checks on screen and the server they were read for. An edit keeps that server, so one that arrives
+/// after a switch still names the list it was made in.
+public struct UptimeCheckList: Equatable, Sendable {
+    public let serverID: UUID
+    public let checks: [UptimeCheck]
+
+    public func adding(_ check: UptimeCheck) -> UptimeCheckList {
+        UptimeCheckList(serverID: serverID, checks: checks + [check])
+    }
+
+    public func removing(_ check: UptimeCheck) -> UptimeCheckList {
+        UptimeCheckList(serverID: serverID, checks: checks.filter { $0.id != check.id })
+    }
+}
+
 /// The uptime checks saved per server. A server without saved checks gets the default ones, which follow its SSH
 /// port until the user changes the list.
 public enum UptimeCheckStore {
@@ -362,6 +382,21 @@ public enum UptimeCheckStore {
         for serverID: UUID, sshPort: Int, defaults: UserDefaults = .standard
     ) -> [UptimeCheck] {
         loadAll(defaults)[serverID] ?? UptimeCheckPolicy.defaultChecks(sshPort: sshPort)
+    }
+
+    public static func list(
+        for serverID: UUID, sshPort: Int, defaults: UserDefaults = .standard
+    ) -> UptimeCheckList {
+        UptimeCheckList(serverID: serverID, checks: load(for: serverID, sshPort: sshPort, defaults: defaults))
+    }
+
+    /// Saves an edited list for its own server. False, with nothing written, once another server or none is selected.
+    public static func save(
+        _ list: UptimeCheckList, selectedServerID: UUID?, defaults: UserDefaults = .standard
+    ) -> Bool {
+        guard list.serverID == selectedServerID else { return false }
+        save(list.checks, for: list.serverID, defaults: defaults)
+        return true
     }
 
     public static func save(_ checks: [UptimeCheck], for serverID: UUID, defaults: UserDefaults = .standard) {

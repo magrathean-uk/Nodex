@@ -245,6 +245,24 @@ struct HealthWidgetCacheRuntimeTests {
             """)
     }
 
+    /// The widget keeps showing the last good file, whose rows carry their own age. A date without an end cannot be
+    /// stored, so the write fails while the folder still allows a deletion.
+    @Test func aFailedWriteKeepsTheExistingFile() throws {
+        _ = try runWriter("""
+            let a = UUID(), b = UUID()
+            await writer.upsert(row: row(a, .warning))
+            let stored = try Data(contentsOf: url)
+            await writer.upsert(row: row(b, .critical, at: .infinity))
+            await writer.beginBatch()
+            await writer.upsert(row: row(b, .critical, at: .infinity))
+            await writer.endBatch()
+            check((try? Data(contentsOf: url)) == stored, "the old file is unchanged")
+            check(reloads.count == 1, "a failed write does not reload")
+            await writer.upsert(row: row(b, .critical))
+            check(ids(cache.load()) == [a, b] && reloads.count == 2, "the next write succeeds and reloads")
+            """)
+    }
+
     @Test func concurrentUpdatesAreSerialised() throws {
         _ = try runWriter("""
             let all = (0..<40).map { _ in UUID() }

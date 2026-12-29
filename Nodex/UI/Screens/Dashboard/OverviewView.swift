@@ -10,7 +10,6 @@ struct OverviewView: View {
     @State var capabilitiesRefreshInProgress = false
     @State var overviewRefreshInProgress = false
     @State var showInstructions = false
-    @State var metricsStore = MetricsStore.shared
     /// Decides which readings are old; `readingClock` moves it.
     @State var readingNow = Date()
     /// Counts the servers opened from the Fleet Board; each one brings the list back to its top.

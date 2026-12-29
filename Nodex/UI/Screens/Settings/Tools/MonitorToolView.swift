@@ -109,7 +109,8 @@ struct MonitorToolView: View {
     @State private var logSeverity: LogSeverityFilter = .all
     /// Why the current search was not saved.
     @State private var saveProblem: String?
-    @State private var uptimeChecks: [UptimeCheck] = []
+    /// The checks of the selected server; nil until they are read, and without a server.
+    @State private var uptimeList: UptimeCheckList?
     @State private var processSort: NodexCore.ProcessSort = .cpu
     @State private var limit = 40.0
     @State private var didAutoRun = false
@@ -127,8 +128,10 @@ struct MonitorToolView: View {
     var body: some View {
         ScreenScaffold(title: kind.title, subtitle: kind.subtitle) {
             controls
-            if kind == .uptime {
-                UptimeCheckEditor(checks: uptimeChecks, save: { saveUptimeChecks($0) })
+            if let uptimeList {
+                // A new form for each server, so a half-typed check never moves to another one.
+                UptimeCheckEditor(list: uptimeList, save: { saveUptimeList($0) })
+                    .id(uptimeList.serverID)
             }
             if showsSavedSearches {
                 savedSearchesSection
@@ -141,7 +144,7 @@ struct MonitorToolView: View {
             }
         }
         .task {
-            loadUptimeChecks()
+            loadUptimeList()
             guard let autoRunServerID, !didAutoRun else { return }
             didAutoRun = true
             guard autoRunServerID == settings.selectedServerID else { return }
@@ -164,7 +167,7 @@ struct MonitorToolView: View {
             logScope = nil
             isWorking = false
             saveProblem = nil
-            loadUptimeChecks()
+            loadUptimeList()
         }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -369,7 +372,7 @@ struct MonitorToolView: View {
         case .anomalies:
             result = settings.anomalyReport()
         case .uptime:
-            result = await settings.runUptimeChecks(uptimeChecks)
+            result = await settings.runUptimeChecks(uptimeList?.checks ?? [])
         case .integrations:
             result = await settings.fetchIntegrationMetrics()
         }
@@ -391,19 +394,19 @@ struct MonitorToolView: View {
         return scope.search == nil ? "No log lines in this window." : "No matches in this window."
     }
 
-    private func loadUptimeChecks() {
+    private func loadUptimeList() {
         guard kind == .uptime, let server = settings.servers.first(where: { $0.id == settings.selectedServerID })
         else {
-            uptimeChecks = []
+            uptimeList = nil
             return
         }
-        uptimeChecks = UptimeCheckStore.load(for: server.id, sshPort: server.port)
+        uptimeList = UptimeCheckStore.list(for: server.id, sshPort: server.port)
     }
 
-    private func saveUptimeChecks(_ checks: [UptimeCheck]) {
-        guard let serverID = settings.selectedServerID else { return }
-        uptimeChecks = checks
-        UptimeCheckStore.save(checks, for: serverID)
+    /// The selection can change while a form or a menu is open, also through a Shortcut.
+    private func saveUptimeList(_ list: UptimeCheckList) {
+        guard UptimeCheckStore.save(list, selectedServerID: settings.selectedServerID) else { return }
+        uptimeList = list
     }
 
     private var effectiveLogWindowEnd: Date {

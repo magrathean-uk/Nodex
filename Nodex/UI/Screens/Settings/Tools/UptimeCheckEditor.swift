@@ -1,11 +1,11 @@
 import NodexCore
 import SwiftUI
 
-/// The uptime checks of the selected server, and a form to add one.
+/// The uptime checks of one server, and a form to add one.
 struct UptimeCheckEditor: View {
-    let checks: [UptimeCheck]
-    /// Saves the changed list for the server that is shown.
-    let save: ([UptimeCheck]) -> Void
+    let list: UptimeCheckList
+    /// Saves the changed list for the server it was read for.
+    let save: (UptimeCheckList) -> Void
     @State private var kind: UptimeCheckKind = .http
     @State private var target = ""
     @State private var number = ""
@@ -18,11 +18,11 @@ struct UptimeCheckEditor: View {
 
     private var listCard: some View {
         Card(title: "Checks", footer: "The server runs these checks, so it contacts every address in this list.") {
-            if checks.isEmpty {
+            if list.checks.isEmpty {
                 Text("No checks yet.")
                     .foregroundStyle(DS.textSecondary)
             }
-            ForEach(checks) { check in
+            ForEach(list.checks) { check in
                 CardRow(
                     title: check.name,
                     subtitle: check.name == check.target ? nil : check.target,
@@ -70,7 +70,7 @@ struct UptimeCheckEditor: View {
     }
 
     private var isFull: Bool {
-        checks.count >= UptimeCheckPolicy.maxChecks
+        list.checks.count >= UptimeCheckPolicy.maxChecks
     }
 
     private var targetPrompt: String {
@@ -88,7 +88,7 @@ struct UptimeCheckEditor: View {
     private func add() {
         do {
             let check = try UptimeCheckPolicy.makeCheck(kind: kind, target: target, number: number)
-            save(checks + [check])
+            save(list.adding(check))
             target = ""
             number = ""
             problem = nil
@@ -98,6 +98,6 @@ struct UptimeCheckEditor: View {
     }
 
     private func delete(_ check: UptimeCheck) {
-        save(checks.filter { $0.id != check.id })
+        save(list.removing(check))
     }
 }

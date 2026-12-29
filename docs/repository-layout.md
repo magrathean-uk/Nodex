@@ -13,8 +13,9 @@ edit them here. These folders are not in the map:
 
 ## Fast checks
 
-Run from the repository root. `QA/fast-checks.sh` runs the repository guards and all three
-suites; each suite also runs on its own:
+Run from the repository root. `QA/fast-checks.sh` runs the repository guards and the test
+suites of eight packages. With `--guards-only` it runs just the guards. Each suite also runs
+on its own; these three are a subset:
 
 ```sh
 swift test --package-path Packages/NodexCore      # policies and parsers
@@ -22,8 +23,10 @@ swift test --package-path QA/LogicChecks          # app logic and source invaria
 swift test --package-path QA/SSHRuntimeChecks     # key parser, sign-in, host keys, SSH errors
 ```
 
-For the simulator build and UI tests, see
-[.github/CONTRIBUTING.md](../.github/CONTRIBUTING.md). The
+Most suites, and so the full script, need a Mac. The
+[contribution guide](../.github/CONTRIBUTING.md#fast-checks) lists all eight and says which
+also run on Linux. It also covers the [simulator build](../.github/CONTRIBUTING.md#simulator-build)
+and the [UI tests](../.github/CONTRIBUTING.md#ui-and-release-checks). The
 [release workflow](development/release.md) covers the release build and its checks.
 
 ## Remote host requirements

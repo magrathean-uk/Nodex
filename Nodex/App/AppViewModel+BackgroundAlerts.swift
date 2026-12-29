@@ -60,6 +60,8 @@ extension AppViewModel {
         case notScheduled
         case authorizationDenied
         case unsupportedServer
+        /// Turned off again, or the server deleted, before iOS answered. Nothing was saved.
+        case superseded
     }
 
     func isBackgroundAlertsEnabled(for serverID: UUID?) -> Bool {
@@ -71,17 +73,44 @@ extension AppViewModel {
     /// distinguishes a notification-permission denial from an unsupported
     /// server (demo / no selection) so the UI can explain the right reason
     /// instead of blaming permissions for everything.
+    ///
+    /// iOS can answer the permission question late. By then a later "off" or a deletion counts, not this request.
     @discardableResult
-    func setBackgroundAlerts(enabled: Bool, for serverID: UUID?) async -> BackgroundAlertsToggleResult {
+    func setBackgroundAlerts(
+        enabled: Bool, for serverID: UUID?, subject: HealthRuleSwitch? = nil
+    ) async -> BackgroundAlertsToggleResult {
         guard let serverID, serverID != Self.demoServerConfig.id else { return .unsupportedServer }
         if enabled {
-            guard await NotificationService.shared.requestAuthorization() else { return .authorizationDenied }
+            let request = BackgroundAlertStore.beginChoice(serverID: serverID, subject: subject)
+            defer { BackgroundAlertStore.endChoice(request) }
+            let isAllowed = await NotificationService.shared.requestAuthorization()
+            guard BackgroundAlertStore.choiceStands(request) else { return .superseded }
+            guard isAllowed else { return .authorizationDenied }
         }
         BackgroundAlertStore.setEnabled(enabled, serverID: serverID)
         if !enabled { await HealthWidgetCacheWriter.shared.removeRows(serverIDs: [serverID], at: Date()) }
         await syncWidgetExpectedCount()
         let scheduled = scheduleBackgroundHealthCheck()
         return enabled && !scheduled ? .notScheduled : .applied
+    }
+
+    /// Adds or removes the rule of one service or container, and turns on the server's alerts for it when they are
+    /// off. The rule is saved only while the request still stands.
+    func setAlertRule(
+        _ subject: HealthRuleSwitch, on: Bool, for serverID: UUID
+    ) async -> BackgroundAlertsToggleResult {
+        var result = BackgroundAlertsToggleResult.applied
+        if !on {
+            BackgroundAlertStore.withdrawChoices(for: subject, serverID: serverID)
+        } else if !isBackgroundAlertsEnabled(for: serverID) {
+            let request = BackgroundAlertStore.beginChoice(serverID: serverID, subject: subject)
+            defer { BackgroundAlertStore.endChoice(request) }
+            result = await setBackgroundAlerts(enabled: true, for: serverID, subject: subject)
+            guard BackgroundAlertStore.choiceStands(request) else { return .superseded }
+            guard isBackgroundAlertsEnabled(for: serverID) else { return result }
+        }
+        HealthRuleStorage.save(subject.setting(on, in: HealthRuleStorage.load(for: serverID)), for: serverID)
+        return result
     }
 
     /// After a server was deleted: its alerts, their state and its widget row go with it.

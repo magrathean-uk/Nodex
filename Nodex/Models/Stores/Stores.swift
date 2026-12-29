@@ -38,7 +38,7 @@ actor MonitoringService {
         host: HostConfig,
         previousCPUSummary: CPUSummary?,
         previousNetDevRaw: String?
-    ) async throws -> (SystemSnapshot, CPUSummary, Double?, String, String) {
+    ) async throws -> (SystemSnapshot, CPUSummary, Double?, String) {
         let raw = try await fetchFastPollRawDirect(host: host)
         return parseFastPoll(
             raw: raw,
@@ -48,15 +48,15 @@ actor MonitoringService {
         )
     }
 
+    /// The last value is the network counters as read, the baseline for the next rates. The slow sections are in `raw`
+    /// only when onboarding reads everything at once; later they come from `Parsers.parseStaticPollSections`.
     func parseFastPoll(
         raw: String,
         previousCPUSummary: CPUSummary?,
         previousNetDevRaw: String?,
-        interval: TimeInterval,
-        staticRaw: String? = nil
-    ) -> (SystemSnapshot, CPUSummary, Double?, String, String) {
+        interval: TimeInterval
+    ) -> (SystemSnapshot, CPUSummary, Double?, String) {
         let sections = Parsers.splitSections(raw: raw)
-        let staticSections = staticRaw.map { Parsers.splitSections(raw: $0) }
 
         let cpuSummary = Parsers.parseCPU(
             from: sections["CPU_STAT"] ?? "",
@@ -66,21 +66,17 @@ actor MonitoringService {
         )
 
         let memoryInfo = Parsers.parseMemory(from: sections["MEMINFO"] ?? "")
-        let mounts = Parsers.parseMounts(dfRaw: staticSections?["DF"] ?? sections["DF"] ?? "")
+        let mounts = Parsers.parseMounts(dfRaw: sections["DF"] ?? "")
         let netDevRaw = sections["NET_DEV"] ?? ""
-        let netSpeedRaw = staticSections?["NET_SPEED"] ?? sections["NET_SPEED"]
-        let thermalTemp = Parsers.parseRawThermalTemp(
-            raw: staticSections?["THERMAL"] ?? sections["THERMAL"] ?? ""
-        )
+        let netSpeedRaw = sections["NET_SPEED"]
+        let thermalTemp = Parsers.parseRawThermalTemp(raw: sections["THERMAL"] ?? "")
 
-        let defaultRoute = Parsers.parseDefaultRoute(
-            from: staticSections?["IP_ROUTE"] ?? sections["IP_ROUTE"] ?? ""
-        )
+        let defaultRoute = Parsers.parseDefaultRoute(from: sections["IP_ROUTE"] ?? "")
         let interfaces = Parsers.parseInterfaces(
             netDevRaw: netDevRaw,
-            ipAddrRaw: staticSections?["IP_ADDR"] ?? sections["IP_ADDR"] ?? "",
+            ipAddrRaw: sections["IP_ADDR"] ?? "",
             netSpeedRaw: netSpeedRaw,
-            netStateRaw: staticSections?["NET_STATE"] ?? sections["NET_STATE"],
+            netStateRaw: sections["NET_STATE"],
             previousNetDevRaw: previousNetDevRaw,
             intervalSeconds: max(0.1, interval),
             defaultRouteIface: defaultRoute
@@ -93,7 +89,7 @@ actor MonitoringService {
             interfaces: interfaces
         )
 
-        return (snapshot, cpuSummary, thermalTemp, raw, netDevRaw)
+        return (snapshot, cpuSummary, thermalTemp, netDevRaw)
     }
 
     /// Always on its own channel: behind a firewall that drops outgoing traffic the lookup takes many seconds, and

@@ -9,7 +9,7 @@ struct SnippetsToolView: View {
     @State private var command = ""
     @State private var editingSnippetID: UUID?
     @State private var status: ToolStatusMessage?
-    @State private var runningSnippetID: UUID?
+    @State private var runs = SnippetRuns()
     @State private var pendingSnippet: PendingSnippetRun?
 
     var body: some View {
@@ -78,7 +78,7 @@ struct SnippetsToolView: View {
                     leadingIconColor: DS.textSecondary,
                     action: { tap(snippet) },
                     accessory: {
-                        if SnippetProgressPolicy.isBusy(rowID: snippet.id, runningID: runningSnippetID) {
+                        if runs.isBusy(rowID: snippet.id) {
                             ProgressView().controlSize(.small)
                         }
                     }
@@ -157,7 +157,12 @@ struct SnippetsToolView: View {
     private func tap(_ snippet: QuickCommandSnippet) {
         switch snippet.mode {
         case .insertOnly:
-            Task { await run(snippet.id) { await settings.runSnippet(snippet) } }
+            // Taken at the tap: the task can start after a switch.
+            let serverID = settings.snippetTargetID
+            let serverName = settings.snippetTargetName
+            Task {
+                await run(snippet, on: serverName) { await settings.runSnippet(snippet, tappedOn: serverID) }
+            }
         case .sendWithConfirmation:
             pendingSnippet = PendingSnippetRun(
                 snippet: snippet, serverID: settings.snippetTargetID, serverName: settings.snippetTargetName)
@@ -165,17 +170,22 @@ struct SnippetsToolView: View {
     }
 
     private func confirm(_ pending: PendingSnippetRun) {
-        Task { await run(pending.snippet.id) { await settings.runSnippet(pending.snippet, confirmedFor: pending.serverID) } }
+        Task {
+            await run(pending.snippet, on: pending.serverName) {
+                await settings.runSnippet(pending.snippet, confirmedFor: pending.serverID)
+            }
+        }
     }
 
-    private func run(_ snippetID: UUID, _ send: () async -> QuickActionResult) async {
-        runningSnippetID = snippetID
-        defer { runningSnippetID = nil }
+    private func run(
+        _ snippet: QuickCommandSnippet, on serverName: String, _ send: () async -> QuickActionResult
+    ) async {
+        let run = runs.begin(snippet, serverName: serverName)
         switch await send() {
         case .success(let message):
-            status = .success(message)
+            status = runs.end(run, with: .success(message))
         case .failure(let message), .unknown(let message), .sudoRefused(_, let message):
-            status = .failure(message)
+            status = runs.end(run, with: .failure(message))
         }
     }
 }

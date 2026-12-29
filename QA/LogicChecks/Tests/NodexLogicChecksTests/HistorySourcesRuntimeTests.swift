@@ -118,7 +118,7 @@ struct HistorySourcesRuntimeTests {
                       "revision=\\(MetricsStore.shared.historyRevision(for: id) - revision)")
                 let now = Date()
                 for hours in [1, 24] {
-                    let rows = MetricsStore.shared.historyObservations(for: id, since: now.addingTimeInterval(-Double(hours) * 3600))
+                    let rows = MetricsStore.shared.historyObservations(for: id, since: now.addingTimeInterval(-Double(hours) * 3600)) ?? []
                     let dataset = HistoryDatasetBuilder.build(
                         rows, key: HistoryDatasetKey(serverID: id, hours: hours, revision: 0), now: now)
                     let segments = dataset.series.map { Set($0.plot.map(\\.segment)).count }

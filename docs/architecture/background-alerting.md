@@ -53,13 +53,17 @@ The app also holds such a server in memory for its own automatic connections. A 
 
 A private address can lead to another device on another network, so a changed key there is looked at again in the next run.
 
+### Late permission answers
+
+Turning alerts on asks iOS for the notification permission, and the answer can come after the user chose something else. `AlertChoices` in NodexCore keeps the requests that wait, for the whole process. Turning the server or that service or container off, removing its rule, deleting the server or Reset App ends a request, so a late grant saves nothing for it. Requests for other servers, services and containers stand. A switch shows only the result of the newest choice made on it.
+
 ## Widget data
 
 Each completed check also writes one row for its server to the health file that the widget reads: server ID, check time, worst status and whether the check was partial. The row is written before notifications are delivered. A server that the run did not finish keeps its old row and time, and the widget treats a row as out of date after an hour. So is a row dated more than a minute ahead of the clock, which any new check replaces. A server without an enabled rule gives a partial row, because only its connection was checked. Turning alerts off for a server or deleting it removes its row, and so does a change of its connection details. A row becomes partial when a rule is added or changed after its check, because no check has read that rule, and when the last enabled rule is deleted or switched off. A check that did not sign in, and so left an earlier sign-in warning unconfirmed, writes a partial row too.
 
 `HealthWidgetCacheWriter` in the app is the only writer. The file is in the App Group `group.com.magrathean.nodexApp.health`, which both the app and the widget extension need in their entitlements; without it the widget has no data. `BackgroundAlertStore` does not use the App Group: it keeps its state in the app's standard defaults.
 
-A tap on the widget opens Settings > Monitoring > Background Checks through the intent route store, so it waits for the App Lock. That list names each server with its last findings and check time; the widget file still holds no names. It says "All clear" only after a check in the last hour that read every present rule. A check dated ahead of the clock is out of date.
+A tap on the widget opens Settings > Monitoring > Background Checks through the intent route store, so it waits for the App Lock. That list names each server with its last findings and check time; the widget file still holds no names. It says "All clear" only after a check in the last hour that read every present rule. A check dated ahead of the clock is out of date. While the list is open it is evaluated again when a check becomes too old or a snooze ends, at least once a minute, and at once when the clock is changed. That reads only what the device has stored, and it stops while the list is hidden.
 
 ## Notifications
 
@@ -81,7 +85,7 @@ Phone-side probes do not require SSH secrets. On-host checks depend on available
 
 ## Code and validation
 
-- `Packages/NodexCore/Sources/NodexCore/BackgroundAlertingPolicy.swift`: planning, evaluation and delivery decisions. `BackgroundHostFactsPolicy.swift`, `BackgroundRunQueue.swift` and `BackgroundSignInPolicy.swift` beside it: the on-host command and its parser, the order of work in a run, and refused sign-ins.
+- `Packages/NodexCore/Sources/NodexCore/BackgroundAlertingPolicy.swift`: planning, evaluation and delivery decisions. `BackgroundHostFactsPolicy.swift`, `BackgroundRunQueue.swift`, `BackgroundSignInPolicy.swift` and `AlertChoices.swift` beside it: the on-host command and its parser, the order of work in a run, refused sign-ins, and late permission answers.
 - `Nodex/Services/Monitoring/ExternalProbe.swift`: credential-free phone-side probes.
 - `Nodex/App/AppViewModel+BackgroundAlerts.swift`: scheduling and the wake cycle.
 - `Nodex/App/HealthWidgetCacheWriter.swift` and `Nodex/Shared/HealthWidgetCache.swift`: writer and reader of the widget file.

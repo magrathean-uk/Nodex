@@ -19,11 +19,14 @@ struct HistoryView: View {
     @State private var selectedPeriod: HistoryPeriod = .day
     @State private var showingExport = false
     @State private var exportState: ExportState = .idle
+    @State private var exportTask: Task<Void, Never>?
     @State private var pendingClearConfirmation: PendingClearHistory?
     /// The name of the server whose history could not be cleared.
     @State private var clearFailedFor: String?
     /// The prepared result. It is only shown while its server and range match the picker.
     @State private var dataset: HistoryDataset?
+    /// The request whose stored readings could not be read. That is not an empty period.
+    @State private var unreadable: HistoryExportRequest?
     /// Moves once a minute so the period window rolls forward without a reading arriving.
     @State private var expiryTick = 0
     
@@ -67,7 +70,11 @@ struct HistoryView: View {
         let now = Date()
         let since = now.addingTimeInterval(-Double(key.hours) * 3600)
         // Storage stays on the main actor; the reduction below does not need it.
-        let observations = metricsStore.historyObservations(for: key.serverID, since: since)
+        guard let observations = metricsStore.historyObservations(for: key.serverID, since: since) else {
+            unreadable = HistoryExportRequest(serverID: key.serverID, hours: key.hours)
+            return
+        }
+        unreadable = nil
         let built = await Task.detached(priority: .userInitiated) {
             HistoryDatasetBuilder.build(observations, key: key, now: now)
         }.value
@@ -89,7 +96,13 @@ struct HistoryView: View {
         ) {
             periodPicker
 
-            if let shown, shown.hasReadings {
+            if unreadable == currentRequest {
+                Card {
+                    Text(HistoryPeriodPolicy.unreadableExplanation(serverName: viewModel.hostConfig.displayName))
+                        .foregroundStyle(DS.textSecondary)
+                    Button("Try Again") { expiryTick += 1 }
+                }
+            } else if let shown, shown.hasReadings {
                 // A series with no readings in this period reserves no chart.
                 ForEach(shown.populated, id: \.metric) { item in
                     chartSection(item, color: color(for: item.metric),
@@ -163,8 +176,13 @@ struct HistoryView: View {
         }
         .onChange(of: currentRequest) { _, _ in
             // A changed server or period must not leave an earlier file looking like the new export.
+            exportTask?.cancel()
             exportState = .idle
             showingExport = false
+        }
+        .onChange(of: showingExport) { _, isShown in
+            // Nobody waits for the file any more, and a later export of this period has the same name.
+            if !isShown { exportTask?.cancel() }
         }
         .sheet(isPresented: $showingExport) {
             NavigationStack {
@@ -279,10 +297,15 @@ struct HistoryView: View {
     private func exportData() {
         let request = currentRequest
         let since = Calendar.current.date(byAdding: .hour, value: -request.hours, to: Date()) ?? Date()
-        // Every qualifying observation, whatever the charts reduce; only the formatting leaves the main actor.
-        let observations = metricsStore.historyObservations(for: request.serverID, since: since)
-        exportState = .preparing
         showingExport = true
+        // Every qualifying observation, whatever the charts reduce; only the formatting leaves the main actor.
+        guard let observations = metricsStore.historyObservations(for: request.serverID, since: since) else {
+            exportState = .failed("The stored readings could not be read.")
+            return
+        }
+        exportState = .preparing
+        // The store answers again, so the screen need not wait for its next try.
+        if unreadable == request { expiryTick += 1 }
 
         let sanitizedHostName = viewModel.hostConfig.displayName
             .components(separatedBy: CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_ ")).inverted)
@@ -292,24 +315,22 @@ struct HistoryView: View {
         let hostNameComponent = sanitizedHostName.isEmpty ? "server" : sanitizedHostName
         let fileName = "nodex-history-\(hostNameComponent)-\(HistoryPeriodPolicy.shortLabel(hours: request.hours)).csv"
 
-        Task {
+        exportTask?.cancel()
+        exportTask = Task {
+            let outcome: ExportState
             do {
-                let fileURL = try await Task.detached(priority: .userInitiated) {
-                    let csv = HistoryCSVFormatter.render(observations)
-                    return try ExportFolder.temporary.write(
-                        Data(csv.utf8), named: fileName, serverID: request.serverID)
-                }.value
-                await MainActor.run {
-                    guard request == currentRequest else { return }
-                    exportState = .ready(fileURL, request)
-                }
+                let fileURL = try await HistoryExporter.shared.export(
+                    observations, named: fileName, serverID: request.serverID)
+                outcome = .ready(fileURL, request)
+            } catch is CancellationError {
+                // Only shown when another window took over: an export given up here is cancelled itself.
+                outcome = .failed("Another export of this history was started.")
             } catch {
-                await MainActor.run {
-                    Logger.ui.error("Failed to export CSV: \(error.localizedDescription)")
-                    guard request == currentRequest else { return }
-                    exportState = .failed(error.localizedDescription)
-                }
+                Logger.ui.error("Failed to export CSV: \(error.localizedDescription)")
+                outcome = .failed(error.localizedDescription)
             }
+            guard !Task.isCancelled, request == currentRequest else { return }
+            exportState = outcome
         }
     }
 

@@ -40,6 +40,7 @@ struct ConnectionLifecycleRuntimeTests {
         ("Nodex/App/AppViewModel+Polling.swift", "func detectDistro(from"),
         ("Nodex/App/AppViewModel+Polling.swift", "enum RefreshScope {"),
         ("Nodex/App/AppViewModel+Polling.swift", "func refreshNow(scope:"),
+        ("Nodex/App/AppViewModel+Polling.swift", "private func refreshServicesAndAlerts()"),
         ("Nodex/App/AppViewModel+Polling.swift", "func refreshMetricsNow()"),
         ("Nodex/App/AppViewModel+Services.swift", "func startServicesPolling()"),
         ("Nodex/App/AppViewModel+Services.swift", "func featurePollMayContinue("),
@@ -49,6 +50,7 @@ struct ConnectionLifecycleRuntimeTests {
         ("Nodex/App/AppViewModel+Services.swift", "func startAlertsPolling()"),
         ("Nodex/App/AppViewModel+Services.swift", "func stopAlertsPolling()"),
         ("Nodex/App/AppViewModel+Services.swift", "func refreshServices()"),
+        ("Nodex/App/AppViewModel+Services.swift", "private var newerServicesAnswer:"),
         ("Nodex/App/AppViewModel+Services.swift", "func refreshServicesForPolling()"),
         ("Nodex/App/AppViewModel+Services.swift", "func forgetSudoPassword("),
         ("Nodex/App/AppViewModel+Docker.swift", "func startDockerPolling()"),
@@ -64,7 +66,10 @@ struct ConnectionLifecycleRuntimeTests {
         ("Nodex/App/AppViewModel+Polling.swift", "extension FeaturePollCoordinator.PollResult {"),
     ]
 
-    static let output: Result<[String], any Error> = Result {
+    static let output: Result<[String], any Error> = Result { try run(prelude: prelude, scenarios: scenarios) }
+
+    /// Runs `scenarios` against the app's lifecycle code. Another suite can pass a prelude with a stand-in replaced.
+    static func run(prelude: String, scenarios: String) throws -> [String] {
         let members = try Self.members.map { try declaration($0.1, in: $0.0) }.joined(separator: "\n\n")
         let types = try Self.types.map { try declaration($0.1, in: $0.0) }.joined(separator: "\n\n")
         let trust = HostKeyPromptQueueTests.trustSupport + "\n" + (try HostKeyPromptQueueTests.trustTypes())
@@ -493,6 +498,28 @@ struct ConnectionLifecycleRuntimeTests {
         ])
     }
 
+    /// #176: only the hosts whose row was saved count as added, become selected or name what was left out. The
+    /// rest are reported, and importing the same text again adds them without a second copy of the others.
+    @Test(.timeLimit(.minutes(5)))
+    func importReportsOnlySavedHosts() throws {
+        try Self.expectLines([
+            "import-both-beside added=2 not-saved=0 skipped=0 keys=1 forwards=1 servers=a.example,c.example,d.example listed=true selected=a.example favourites=1 catalogue=true",
+            "import-first-beside added=1 not-saved=1 skipped=0 keys=1 forwards=0 servers=a.example,c.example listed=true selected=a.example favourites=1 catalogue=true",
+            "import-second-beside added=1 not-saved=1 skipped=0 keys=0 forwards=1 servers=a.example,d.example listed=true selected=a.example favourites=1 catalogue=true",
+            "import-neither-beside added=0 not-saved=2 skipped=0 keys=0 forwards=0 servers=a.example listed=true selected=a.example favourites=1 catalogue=false",
+            "import-both-alone added=2 not-saved=0 skipped=0 keys=1 forwards=1 servers=c.example,d.example listed=true selected=c.example favourites=0 catalogue=true",
+            "import-first-alone added=1 not-saved=1 skipped=0 keys=1 forwards=0 servers=c.example listed=true selected=c.example favourites=0 catalogue=true",
+            "import-second-alone added=1 not-saved=1 skipped=0 keys=0 forwards=1 servers=d.example listed=true selected=d.example favourites=0 catalogue=true",
+            "import-neither-alone added=0 not-saved=2 skipped=0 keys=0 forwards=0 servers= listed=true selected=none favourites=0 catalogue=false",
+            "import-both-again added=0 not-saved=0 skipped=2 keys=0 forwards=0 servers=a.example,c.example,d.example listed=true selected=a.example favourites=1 catalogue=false",
+            "import-first-again added=1 not-saved=0 skipped=1 keys=0 forwards=1 servers=a.example,c.example,d.example listed=true selected=a.example favourites=1 catalogue=true",
+            "import-second-again added=1 not-saved=0 skipped=1 keys=1 forwards=0 servers=a.example,d.example,c.example listed=true selected=a.example favourites=1 catalogue=true",
+            "import-neither-again added=2 not-saved=0 skipped=0 keys=1 forwards=1 servers=a.example,c.example,d.example listed=true selected=a.example favourites=1 catalogue=true",
+            "import-unread added=0 not-saved=2 skipped=0 keys=0 forwards=0 servers= listed=true selected=missing favourites=0 catalogue=false",
+            "import-read-again added=1 not-saved=0 skipped=1 keys=0 forwards=1 servers=a.example,c.example,d.example listed=true selected=a.example favourites=0 catalogue=true",
+        ])
+    }
+
     /// D37 (b): onboarding's Test Connection, an explicit user action, shows the first trust prompt for a
     /// host whose saved server is held (that server stays held). The harness cannot build the SwiftUI
     /// onboarding view, so the scenario calls the view model function its Test Connection calls, then runs
@@ -605,6 +632,39 @@ struct ConnectionLifecycleRuntimeTests {
         try Self.expectLines([
             "route-missing=disconnected attempts=0",
             "route-demo=disconnected selected=demo.example",
+        ])
+    }
+
+    /// #161: a refresh that reads several things stops where the server is switched or the refresh is cancelled. Its
+    /// later reads would ask the server selected then, which nobody wanted refreshed.
+    @Test(.timeLimit(.minutes(5)))
+    func aRefreshOfSeveralReadsEndsWithItsServer() throws {
+        let reads = [
+            "overview": ["fast-poll", "alerts"], "all": ["fast-poll", "services", "alerts"],
+            "alerts": ["alerts", "services"], "docker": ["capabilities", "docker"],
+        ]
+        try Self.expectLines(reads.flatMap { scope, commands in
+            let all = commands.map { "a.example:" + $0 }
+            var lines = ["obsolete-\(scope)-none=\(all.joined(separator: ",")) succeeded"]
+            // Each read but the last is held in turn.
+            for held in 1..<commands.count {
+                let made = all[..<held].joined(separator: ",")
+                lines.append("obsolete-\(scope)-switched-in-\(commands[held - 1])=\(made) skipped")
+                lines.append("obsolete-\(scope)-cancelled-in-\(commands[held - 1])=\(made) skipped")
+            }
+            return lines
+        })
+        // Nor does a refresh whose poll had not started yet when the server was switched.
+        try Self.expectLines(["obsolete-before-the-poll=none"])
+    }
+
+    /// #161: a route that names a server refreshes no other, also when the switch comes while its server connects. One
+    /// without a server is for whichever is selected.
+    @Test(.timeLimit(.minutes(5)))
+    func aNamedRouteRefreshesOnlyItsServer() throws {
+        try Self.expectLines([
+            "route-named-none=a.example:services", "route-named-switched=none", "route-named-cancelled=none",
+            "route-open-switched=b.example:services",
         ])
     }
 
@@ -944,9 +1004,15 @@ struct ConnectionLifecycleRuntimeTests {
     @MainActor final class FakeServerStore {
         var servers: [HostConfig] = []
         var favoriteServerIDs: Set<UUID> = []
-        let loadFailed = false
+        var loadFailed = false
         func save() {}
-        func add(_ server: HostConfig) -> Bool { servers.append(server); return true }
+        /// Hosts whose row is not saved; the list then stays as it was, as in ServerPersistenceStore.add.
+        var refusedHosts: Set<String> = []
+        func add(_ server: HostConfig) -> Bool {
+            guard !loadFailed, !refusedHosts.contains(server.hostname) else { return false }
+            servers.append(server)
+            return true
+        }
         /// A refused save keeps the row, as ServerPersistenceStore.delete does.
         var refuseDelete = false
         func delete(_ id: UUID, metricsStore: FakeMetricsStore) -> Bool {
@@ -995,6 +1061,15 @@ struct ConnectionLifecycleRuntimeTests {
         let metricsStore = FakeMetricsStore()
         var favoriteServerIDs: Set<UUID> = []
         var serversLoadFailed = false
+        /// What the next read of the saved servers finds; nil while they still cannot be read.
+        var rowsAfterRetry: [HostConfig]?
+        func retryServerLoad() {
+            guard let rowsAfterRetry else { return }
+            serverStore.loadFailed = false
+            serverStore.servers = rowsAfterRetry
+            serversLoadFailed = false
+            servers = rowsAfterRetry
+        }
         var alertHistoryByServerID: [UUID: [String]] = [:]
         var alertOverridesByServerID: [UUID: [String]] = [:]
         func saveAlertOverrides() {}
@@ -1031,6 +1106,7 @@ struct ConnectionLifecycleRuntimeTests {
         var connectAttemptInFlight: (token: UUID, serverID: UUID)?
         var servicesSeedTask: Task<Void, Never>?
         var servicesSeedTaskToken = UUID()
+        var servicesListingOrder = ListingOrder()
         var publicIPTask: Task<Void, Never>?
         var publicIPTaskToken = UUID()
         struct AlertsRead { let task: Task<Void, Never> }
@@ -1068,8 +1144,13 @@ struct ConnectionLifecycleRuntimeTests {
             featureRuns[.docker, default: 0] += 1
             return .success()
         }
-        @discardableResult func refreshAlertsNow() async -> FeaturePollCoordinator.PollResult { .success() }
-        @discardableResult func refreshDockerNow() async -> FeaturePollCoordinator.PollResult { .success() }
+        /// Both ask the server that is selected when they start, as the app's own do.
+        @discardableResult func refreshAlertsNow() async -> FeaturePollCoordinator.PollResult { await adHocRead("alerts") }
+        @discardableResult func refreshDockerNow() async -> FeaturePollCoordinator.PollResult { await adHocRead("docker") }
+        private func adHocRead(_ command: String) async -> FeaturePollCoordinator.PollResult {
+            let read = try? await sshClient.execute(on: hostConfig, rawCommand: command, timeout: 10, channel: .fast)
+            return read == nil ? .skipped : .success()
+        }
         func pollOnce() async throws { try await monitoringService.fastPoll(host: hostConfig) }
         func pollDemoOnce() async {}
         func startHeartbeat() {}
@@ -1410,6 +1491,75 @@ struct ConnectionLifecycleRuntimeTests {
         model.connectionState = .disconnected
         let offline = await model.refreshNow(scope: .services)
         print("feedback-listed=\(listed) failed=\(failed) offline=\(offline)")
+    }
+
+    /// Holds one read of a refresh of a.example, ends the refresh there and lets the read answer.
+    @MainActor func obsoleteRefreshes() async {
+        typealias Scope = AppViewModel.RefreshScope
+        let scopes: [(Scope, [String])] = [
+            (.overview, ["fast-poll"]), (.all, ["fast-poll", "services"]), (.alerts, ["alerts"]), (.docker, ["capabilities"]),
+        ]
+        func run(_ scope: Scope, hold command: String?, _ end: (AppViewModel, Task<RefreshFeedback, Never>) -> Void) async
+            -> (reads: String, feedback: RefreshFeedback)
+        {
+            let model = makeModel("obsolete")
+            model.connectionState = .connected
+            model.monitorSession.requestFeature(.alerts)  // the Overview disclosure is open
+            let transport = model.sshClient.base
+            if let command { await transport.holdNext(command, beforeContact: false) }
+            let refresh = Task { await model.refreshNow(scope: scope) }
+            if command != nil {
+                await waitFor(5) { await transport.isHoldingCommand }
+                end(model, refresh)
+                await transport.releaseCommand()
+            }
+            let feedback = await refresh.value
+            return (await transport.contacts.joined(separator: ","), feedback)
+        }
+        for (scope, commands) in scopes {
+            let whole = await run(scope, hold: nil) { _, _ in }
+            print("obsolete-\(scope)-none=\(whole.reads) \(whole.feedback)")
+            for command in commands {
+                let switched = await run(scope, hold: command) { model, _ in switchToConnected(model, "obsolete-b") }
+                print("obsolete-\(scope)-switched-in-\(command)=\(switched.reads) \(switched.feedback)")
+                let cancelled = await run(scope, hold: command) { $1.cancel() }
+                print("obsolete-\(scope)-cancelled-in-\(command)=\(cancelled.reads) \(cancelled.feedback)")
+            }
+        }
+        // The switch is next in line behind the refresh, so it comes before the task that polls.
+        let model = makeModel("obsolete")
+        model.connectionState = .connected
+        let refresh = Task { await model.refreshNow(scope: .network) }
+        let change = Task { switchToConnected(model, "obsolete-b") }
+        _ = await (refresh.value, change.value)
+        let other = await model.sshClient.base.contacts.filter { $0.hasPrefix("b.example") }
+        print("obsolete-before-the-poll=\(other.isEmpty ? "none" : other.joined(separator: ","))")
+    }
+    @MainActor func switchToConnected(_ model: AppViewModel, _ tag: String) {
+        model.selectServer(addServer(model, tag).id)
+        model.connectionState = .connected
+    }
+
+    @MainActor func routesWhileTheirServerConnects() async {
+        func run(_ label: String, named: Bool, _ end: (AppViewModel, Task<Void, Never>) -> Void) async {
+            let model = makeModel("route-connect"), transport = model.sshClient.base
+            await transport.holdNext("echo ok", beforeContact: false)
+            let id = named ? model.hostConfig.id : nil
+            let route = Task {
+                await model.performIntentRoute(serverID: id, shouldConnect: true, shouldRefresh: true, scope: .services)
+            }
+            await waitFor(5) { await transport.isHoldingCommand }
+            end(model, route)
+            await transport.releaseCommand()
+            await route.value
+            let reads = await transport.contacts.filter { $0.hasSuffix(":services") }
+            print("\(label)=\(reads.isEmpty ? "none" : reads.joined(separator: ","))")
+            model.disconnect()
+        }
+        await run("route-named-none", named: true) { _, _ in }
+        await run("route-named-switched", named: true) { model, _ in switchToConnected(model, "route-b") }
+        await run("route-named-cancelled", named: true) { $1.cancel() }
+        await run("route-open-switched", named: false) { model, _ in switchToConnected(model, "route-b") }
     }
 
     @MainActor func unchangedDistro() async {
@@ -1827,6 +1977,55 @@ struct ConnectionLifecycleRuntimeTests {
         empty.selectedServerID = nil
         _ = empty.importSSHConfigHosts(hosts)
         print("import-first selected=\(empty.servers.first { $0.id == empty.selectedServerID }?.hostname ?? "none") servers=\(empty.servers.count)")
+    }
+
+    /// Two hosts, of which the store saves both, only one, or none, beside a selected server and without one.
+    @MainActor func importWithRefusedSaves() async {
+        let hosts = [
+            SSHConfigHostCandidate(alias: "c", hostname: "c.example", username: "ops", identityFile: "~/.ssh/id_ed25519"),
+            SSHConfigHostCandidate(alias: "d", hostname: "d.example", username: "ops", localForwards: [SSHConfigForwardRule(bindPort: 8080, targetHost: "localhost", targetPort: 80)]),
+        ]
+        @MainActor func report(_ name: String, _ model: AppViewModel, _ summary: SSHConfigImportSummary, refreshes: Int) {
+            let selected = model.servers.first { $0.id == model.selectedServerID }?.hostname
+            print("import-\(name) added=\(summary.added) not-saved=\(summary.notSaved) skipped=\(summary.skipped)"
+                + " keys=\(summary.withoutKeyFile) forwards=\(summary.withoutForwards)"
+                + " servers=\(model.servers.map(\.hostname).joined(separator: ",")) listed=\(model.servers == model.serverStore.servers)"
+                + " selected=\(selected ?? (model.selectedServerID == nil ? "none" : "missing"))"
+                + " favourites=\(model.favoriteServerIDs.count) catalogue=\(model.surfaceRefreshes > refreshes)")
+        }
+        let schedules: [(String, Set<String>)] = [
+            ("both", []), ("first", ["d.example"]), ("second", ["c.example"]), ("neither", ["c.example", "d.example"]),
+        ]
+        for (name, refused) in schedules {
+            let model = makeModel("import-\(name)")
+            model.favoriteServerIDs = [model.hostConfig.id]
+            model.serverStore.refusedHosts = refused
+            report("\(name)-beside", model, model.importSSHConfigHosts(hosts), refreshes: 0)
+
+            let empty = makeModel("import-\(name)-empty")
+            empty.serverStore.servers = []
+            empty.servers = []
+            empty.selectedServerID = nil
+            empty.serverStore.refusedHosts = refused
+            report("\(name)-alone", empty, empty.importSSHConfigHosts(hosts), refreshes: 0)
+
+            // The same text again, once the store saves: only what is missing is added.
+            let refreshes = model.surfaceRefreshes
+            model.serverStore.refusedHosts = []
+            report("\(name)-again", model, model.importSSHConfigHosts(hosts), refreshes: refreshes)
+        }
+
+        // The saved servers could not be read: nothing is added until they can, and then c is no new host.
+        let unread = makeModel("import-unread")
+        let rows = unread.servers + [HostConfig(hostname: "c.example", username: "ops", authMethod: .none)]
+        unread.serverStore.servers = []
+        unread.serverStore.loadFailed = true
+        unread.servers = []
+        unread.serversLoadFailed = true
+        unread.selectedServerID = rows[0].id
+        report("unread", unread, unread.importSSHConfigHosts(hosts), refreshes: 0)
+        unread.rowsAfterRetry = rows
+        report("read-again", unread, unread.importSSHConfigHosts(hosts), refreshes: 0)
     }
 
     /// Runs alone, after deletedServerTakesItsHolds.
@@ -2264,6 +2463,7 @@ struct ConnectionLifecycleRuntimeTests {
             group.addTask { await refusedDeleteKeepsTheServer() }
             group.addTask { await refusedDeleteKeepsTheConnection() }
             group.addTask { await importBesideAConnectedServer() }
+            group.addTask { await importWithRefusedSaves() }
             group.addTask { await retryOfferedAfterSwitchToHeldServer() }
             group.addTask { await servicesResultAfterHold() }
             group.addTask { await connectTappedForAnotherServer() }
@@ -2279,6 +2479,8 @@ struct ConnectionLifecycleRuntimeTests {
             group.addTask { await initialSyncRetryWhileConnected() }
             group.addTask { await demoReturns() }
             group.addTask { await routeToUnavailableServer() }
+            group.addTask { await obsoleteRefreshes() }
+            group.addTask { await routesWhileTheirServerConnects() }
             group.addTask { await editClosesTheOldConnection() }
             group.addTask { await incompleteSaveDoesNotConnect() }
         }

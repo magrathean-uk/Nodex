@@ -214,6 +214,8 @@ final class AppViewModel {
     var tmuxInsertedServerIDs: Set<UUID> = []
     var servicesSeedTask: Task<Void, Never>?
     var servicesSeedTaskToken = UUID()
+    /// The start-up listing and every refresh of the services take their turn here.
+    @ObservationIgnored var servicesListingOrder = ListingOrder()
     var publicIPTask: Task<Void, Never>?
     var publicIPTaskToken = UUID()
     var networkStreamTask: Task<Void, Never>?
@@ -303,10 +305,6 @@ final class AppViewModel {
     func triggerHaptic(_ event: HapticEvent) {
         hapticEvent = event
         hapticTrigger += 1
-    }
-
-    func loadData() {
-        // Called on view appear if needed
     }
 
     /// The selected server as saved now. Read-only: a change is saved by naming its fields

@@ -149,11 +149,7 @@ struct ServicesView: View {
             } label: {
                 // The clock ages the chip even when no new listing arrives to redraw it.
                 TimelineView(.periodic(from: .now, by: 5)) { context in
-                    DSChip(
-                        text: serviceStatusChipText(now: context.date),
-                        style: serviceStatusChipStyle(now: context.date),
-                        icon: serviceStatusChipIcon(now: context.date)
-                    )
+                    serviceStatusChip(now: context.date)
                 }
             }
         }
@@ -358,68 +354,31 @@ struct ServicesView: View {
         derived.failed
     }
 
-    private func serviceStatusChipText(now: Date) -> String {
+    /// Text, style and icon come from one reading of the freshness, so they cannot disagree.
+    private func serviceStatusChip(now: Date) -> DSChip {
         switch viewModel.connectionState {
         case .connected:
             let freshness = viewModel.servicesFreshnessPresentation(now: now)
             switch freshness.state {
             case .unavailable:
-                return viewModel.servicesError == nil ? "Syncing" : "Unavailable"
+                return DSChip(
+                    text: viewModel.servicesError == nil ? "Syncing" : "Unavailable",
+                    style: .statusWarning, icon: "clock.badge.questionmark")
             case .live:
-                return failedCount > 0 ? "Needs attention" : freshness.title
-            case .delayed, .stale:
-                return freshness.title
-            }
-        case .connecting:
-            return "Connecting"
-        case .disconnected:
-            return "Offline"
-        case .error:
-            return "Error"
-        }
-    }
-
-    private func serviceStatusChipStyle(now: Date) -> DSChipStyle {
-        switch viewModel.connectionState {
-        case .connected:
-            let freshness = viewModel.servicesFreshnessPresentation(now: now)
-            switch freshness.state {
-            case .unavailable:
-                return .statusWarning
-            case .live:
-                return failedCount > 0 ? .statusDanger : .statusSuccess
+                return failedCount > 0
+                    ? DSChip(text: "Needs attention", style: .statusDanger, icon: "exclamationmark.triangle.fill")
+                    : DSChip(text: freshness.title, style: .statusSuccess, icon: "checkmark.circle.fill")
             case .delayed:
-                return .statusWarning
+                return DSChip(text: freshness.title, style: .statusWarning, icon: "clock.badge.exclamationmark")
             case .stale:
-                return .statusDanger
+                return DSChip(text: freshness.title, style: .statusDanger, icon: "exclamationmark.triangle.fill")
             }
         case .connecting:
-            return .statusWarning
-        case .disconnected, .error:
-            return .statusNeutral
-        }
-    }
-
-    private func serviceStatusChipIcon(now: Date) -> String? {
-        switch viewModel.connectionState {
-        case .connected:
-            let freshness = viewModel.servicesFreshnessPresentation(now: now)
-            switch freshness.state {
-            case .unavailable:
-                return "clock.badge.questionmark"
-            case .live:
-                return failedCount > 0 ? "exclamationmark.triangle.fill" : "checkmark.circle.fill"
-            case .delayed:
-                return "clock.badge.exclamationmark"
-            case .stale:
-                return "exclamationmark.triangle.fill"
-            }
-        case .connecting:
-            return "bolt.horizontal"
+            return DSChip(text: "Connecting", style: .statusWarning, icon: "bolt.horizontal")
         case .disconnected:
-            return "wifi.slash"
+            return DSChip(text: "Offline", style: .statusNeutral, icon: "wifi.slash")
         case .error:
-            return "xmark.circle.fill"
+            return DSChip(text: "Error", style: .statusNeutral, icon: "xmark.circle.fill")
         }
     }
 

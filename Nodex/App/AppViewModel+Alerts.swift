@@ -65,16 +65,24 @@ extension AppViewModel {
         if let running = alertsRead, running.serverID == host.id, running.useRoot == useRoot {
             return await running.task.value
         }
+        let id = UUID()
         let read = AlertsRead(
-            id: UUID(), serverID: host.id, useRoot: useRoot,
-            task: Task { await self.readAlerts(host: host, useRoot: useRoot) })
+            id: id, serverID: host.id, useRoot: useRoot,
+            task: Task { await self.readAlerts(id: id, host: host, useRoot: useRoot) })
         alertsRead = read
         let result = await read.task.value
         if alertsRead?.id == read.id { alertsRead = nil }
         return result
     }
 
-    private func readAlerts(host: HostConfig, useRoot: Bool) async -> FeaturePollCoordinator.PollResult {
+    /// Whether the read `id` may still say something about the alerts: it is the one that runs now, and journal access
+    /// was not switched since it began. A read that another one replaced has an older answer, also when access was
+    /// switched back and both read in the same way.
+    private func isCurrentAlertsRead(_ id: UUID, serverID: UUID, useRoot: Bool) -> Bool {
+        mayApplyResult(for: serverID) && alertsRead?.id == id && journalUseRoot == useRoot
+    }
+
+    private func readAlerts(id: UUID, host: HostConfig, useRoot: Bool) async -> FeaturePollCoordinator.PollResult {
         let serverID = host.id
         let lookbackMinutes = host.alertLookbackMinutes
         guard mayApplyResult(for: serverID) else { return .skipped }
@@ -114,7 +122,7 @@ extension AppViewModel {
                 failedUnits: servicesSnapshot.filter { $0.state == .failed }.map(\.name)
             )
             // Journal access was switched meanwhile: the read that started with it answers for this server.
-            guard mayApplyResult(for: serverID), journalUseRoot == useRoot else { return .skipped }
+            guard isCurrentAlertsRead(id, serverID: serverID, useRoot: useRoot) else { return .skipped }
             let events = reading.events
             let reachedLimit = events.count + reading.unreadableEntries >= lineLimit
             let gaps = AlertsCheckGaps(
@@ -130,8 +138,7 @@ extension AppViewModel {
                     var history = historySnapshot
                     let incomingAlerts = alertEngine.aggregateAlerts(
                         events: events,
-                        services: servicesSnapshot,
-                        lookbackMinutes: lookbackMinutes
+                        services: servicesSnapshot
                     ).filter { hasListing || $0.serviceName == nil }
                     var newKeys = Set<String>()
 
@@ -191,7 +198,8 @@ extension AppViewModel {
                     return AlertsAggregationResult(history: history, alerts: sortedAlerts)
             }.value
 
-            guard mayApplyResult(for: serverID) else { return .skipped }
+            // Again: another read may have started, and even ended, while this one was put together.
+            guard isCurrentAlertsRead(id, serverID: serverID, useRoot: useRoot) else { return .skipped }
             alertHistoryByServerID[serverID] = result.history
             alerts = result.alerts
             alertsCheck.needsSudoPassword = false
@@ -208,7 +216,7 @@ extension AppViewModel {
             applyAlertOverridesForSelectedServer()
             return .success()
         } catch {
-            guard mayApplyResult(for: serverID), journalUseRoot == useRoot else { return .skipped }
+            guard isCurrentAlertsRead(id, serverID: serverID, useRoot: useRoot) else { return .skipped }
             let needsPassword = useRoot && journalNeedsPassword(after: error, on: host, sent: sudoPassword)
             alertsCheck.needsSudoPassword = needsPassword
             let failure = listingFailure

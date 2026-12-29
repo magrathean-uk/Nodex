@@ -5,6 +5,7 @@ import Testing
 
 /// Security & Updates, Discovery, Integrations and Anomalies: what they count, and that they say what they
 /// could not read. The commands run under /bin/sh with stubs (see MonitorToolsPolicyTests.run).
+@Suite(.shellRunDiagnostics)
 struct InspectionToolsTests {
     private func run(_ command: String, stubs: [String: String], files: [String: String] = [:]) throws -> String {
         try MonitorToolsPolicyTests().run(command, stubs: stubs, files: files)
@@ -121,7 +122,10 @@ struct InspectionToolsTests {
         #expect(report.notChecked.map(\.title) == ["Services not checked", "Containers not checked"])
         #expect(report.notChecked.last?.message.contains("sudo") == true)
 
-        let noRuntime = try run(AutoDiscoveryPolicy.containersCommand, stubs: [:])
+        // The test machine may have a Docker at the fixed path, which no stub can hide.
+        let command = AutoDiscoveryPolicy.containersCommand
+            .replacingOccurrences(of: "/usr/local/bin/docker", with: "/nonexistent/docker")
+        let noRuntime = try run(command, stubs: [:])
         let quiet = AutoDiscoveryPolicy.discover(from: host + "\n" + noRuntime)
         #expect(quiet.notChecked.map(\.title) == ["Services not checked"])
 

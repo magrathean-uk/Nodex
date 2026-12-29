@@ -3,6 +3,7 @@ import Testing
 
 @testable import NodexCore
 
+@Suite(.shellRunDiagnostics)
 struct MonitorToolsPolicyTests {
     // MARK: - Default rules
 
@@ -390,37 +391,20 @@ struct MonitorToolsPolicyTests {
     /// use, and system paths lead to `files` (see SyntheticServer), so the tools, files and readings of the test
     /// machine stay out of the result.
     func run(_ command: String, stubs: [String: String], files serverFiles: [String: String] = [:]) throws -> String {
+        let fixture = try ShellFixture(
+            "tools", standIns: ["timeout": "shift\nexec \"$@\""].merging(stubs) { _, stub in stub })
+        defer { fixture.remove() }
         let files = FileManager.default
-        let dir = files.temporaryDirectory.appendingPathComponent("nodex-tools-\(UUID().uuidString)", isDirectory: true)
-        try files.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? files.removeItem(at: dir) }
-
-        var scripts = ["timeout": "shift\nexec \"$@\""]
-        scripts.merge(stubs) { _, stub in stub }
-        for (name, body) in scripts {
-            let url = dir.appendingPathComponent(name)
-            try "#!/bin/sh\n\(body)\n".write(to: url, atomically: true, encoding: .utf8)
-            try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
-        }
         // A command that reads the machine itself, such as df or uname, must be a stub.
         let tools = ["awk", "base64", "cat", "date", "grep", "ls", "mkdir", "mktemp", "rm", "sed", "sort", "tail"]
-        for tool in tools where scripts[tool] == nil {
+        for tool in tools where stubs[tool] == nil {
             guard let source = ["/usr/bin/\(tool)", "/bin/\(tool)"].first(where: files.isExecutableFile(atPath:)) else { continue }
-            try files.createSymbolicLink(atPath: dir.appendingPathComponent(tool).path, withDestinationPath: source)
+            try files.createSymbolicLink(
+                atPath: fixture.programs.appendingPathComponent(tool).path, withDestinationPath: source)
         }
-        let root = dir.appendingPathComponent("server", isDirectory: true)
+        let root = fixture.folder.appendingPathComponent("server", isDirectory: true)
         try SyntheticServer.create(serverFiles, root: root)
-
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = ["-c", SyntheticServer.command(command, root: root)]
-        process.environment = ["PATH": dir.path, "TMPDIR": dir.path]
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-        try process.run()
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        return String(decoding: data, as: UTF8.self)
+        return try fixture.run(
+            SyntheticServer.command(command, root: root), environment: ["TMPDIR": fixture.folder.path]).output
     }
 }

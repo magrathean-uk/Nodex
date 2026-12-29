@@ -53,7 +53,7 @@ struct MissingReadingsHistoryTests {
                     print("observed", rows[1].diskObservedAt == base)
                     store.loadLatestReadings(for: [serverID])
                     print("latestDisk", store.latestReadings[serverID]?.disk?.value as Any)
-                    let csv = HistoryCSVFormatter.render(store.historyObservations(for: serverID, since: .distantPast))
+                    let csv = HistoryCSVFormatter.render(store.historyObservations(for: serverID, since: .distantPast) ?? [])
                     print(csv.split(separator: "\\n").last!.split(separator: ",", omittingEmptySubsequences: false).dropFirst().joined(separator: "|"))
                     exit(0)
                 } catch {

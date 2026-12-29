@@ -49,10 +49,31 @@ public enum MetricFormatPolicy {
         return scaled(Double(bytes), suffix: "")
     }
 
+    /// Bytes received and sent since a counter began, in capacity units: "1.5 KiB / 648 B". A direction that was not
+    /// read says so and never reads as 0. Nil when neither was read.
+    public static func transferTotals(received: Int64?, sent: Int64?) -> String? {
+        guard received != nil || sent != nil else { return nil }
+        return [received, sent].map { $0.map(capacity) ?? "Unavailable" }.joined(separator: " / ")
+    }
+
     /// Bytes per second with the same units as capacity. Small fractions survive: 0.5 B/s, 1.5 KiB/s.
     public static func rate(bytesPerSecond: Double) -> String {
         guard bytesPerSecond.isFinite, bytesPerSecond > 0 else { return "0 B/s" }
         return scaled(bytesPerSecond, suffix: "/s")
+    }
+
+    /// The link speed that sysfs reports, in megabits per second: 100 Mbps, 1 Gbps, 2.5 Gbps. Every digit stays, so an
+    /// adapter is never shown slower than it is. Nil when there is no usable speed: none read, no number, 0 or the -1
+    /// of a link that does not know its speed.
+    public static func linkSpeed(megabits reported: String?) -> String? {
+        guard let reported, let megabits = Int(reported), megabits > 0 else { return nil }
+        guard megabits >= 1_000 else { return "\(megabits) Mbps" }
+        var gigabits = "\(megabits / 1_000)"
+        if megabits % 1_000 > 0 {
+            gigabits += String(format: ".%03d", megabits % 1_000)
+            while gigabits.hasSuffix("0") { gigabits.removeLast() }
+        }
+        return "\(gigabits) Gbps"
     }
 
     /// How long the server has been up, in its two largest units: "3 days, 5 hours". Nil when the server reported

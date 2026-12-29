@@ -37,9 +37,7 @@ struct AlertsView: View {
             AppSegmentedControl(selection: $alertFilter, options: AlertsFilter.allCases) { $0.rawValue }
                 .plainListRow()
 
-            alertsSection
-
-            snoozedSection
+            alertSections
 
             Card { InspectionLink(kind: .logs) }
 
@@ -155,21 +153,29 @@ struct AlertsView: View {
 
     // MARK: - Alerts Section
 
-    private var alertsSection: some View {
-        Card(title: "Alerts", footer: countsFooter) {
+    /// Both cards show one reading, so that the counts, the empty text and the rows agree when a snooze ends meanwhile.
+    @ViewBuilder
+    private var alertSections: some View {
+        let reading = viewModel.alertsBySnooze
+        alertsSection(reading.listed, snoozedCount: reading.snoozed.count)
+        snoozedSection(reading.snoozed)
+    }
+
+    private func alertsSection(_ listed: [AlertItem], snoozedCount: Int) -> some View {
+        let shown = filteredAlerts(listed)
+        return Card(title: "Alerts", footer: countsFooter(listed, snoozedCount: snoozedCount)) {
             AlertsCheckNotices()
-            if filteredAlerts.isEmpty {
-                emptyAlertsView
+            if shown.isEmpty {
+                emptyAlertsView(listed, snoozedCount: snoozedCount)
             } else {
-                alertCards(filteredAlerts)
+                alertCards(shown)
             }
         }
     }
 
     /// Snoozed alerts still count as open, and a snooze tapped by mistake can be cleared here.
     @ViewBuilder
-    private var snoozedSection: some View {
-        let snoozed = viewModel.snoozedAlerts
+    private func snoozedSection(_ snoozed: [AlertItem]) -> some View {
         if !snoozed.isEmpty {
             Card(title: "Snoozed", footer: "Still open, but hidden on this device until the snooze ends. Open one to clear it.") {
                 alertCards(snoozed)
@@ -185,8 +191,8 @@ struct AlertsView: View {
         }
     }
 
-    private var emptyAlertsView: some View {
-        let state = emptyState
+    private func emptyAlertsView(_ listed: [AlertItem], snoozedCount: Int) -> some View {
+        let state = emptyState(listed, snoozedCount: snoozedCount)
         return ContentUnavailableView {
             Label {
                 Text(state.title)
@@ -261,19 +267,28 @@ struct AlertsView: View {
                 title: "Connecting…",
                 subtitle: "Hang tight while we connect"
             )
-        } else if let error = viewModel.servicesError, filteredServiceUnits.isEmpty {
-            EmptyStateCard(
-                icon: "exclamationmark.triangle.fill",
-                title: "Services unavailable",
-                subtitle: error
-            )
-        } else if viewModel.services.isEmpty && !viewModel.hasServiceListing {
+        } else if viewModel.servicesError == nil && viewModel.services.isEmpty && !viewModel.hasServiceListing {
             EmptyStateCard(
                 icon: "bolt.horizontal",
                 title: "Loading services…",
                 subtitle: "Waiting for the first listing"
             )
-        } else if filteredServiceUnits.isEmpty {
+        } else {
+            serviceJournalListing
+        }
+    }
+
+    /// Only for a state that can show the listing: the services are filtered and sorted here, once per update.
+    @ViewBuilder
+    private var serviceJournalListing: some View {
+        let units = filteredServiceUnits
+        if let error = viewModel.servicesError, units.isEmpty {
+            EmptyStateCard(
+                icon: "exclamationmark.triangle.fill",
+                title: "Services unavailable",
+                subtitle: error
+            )
+        } else if units.isEmpty {
             EmptyStateCard(
                 icon: "tray",
                 title: "No services found",
@@ -281,7 +296,7 @@ struct AlertsView: View {
                     ? "No systemd services detected." : "Try a different search."
             )
         } else {
-            ForEach(filteredServiceUnits) { service in
+            ForEach(units) { service in
                 ServiceJournalRow(service: service) {
                     selectedService = ServerBound(item: service, serverID: viewModel.hostConfig.id)
                 }
@@ -291,21 +306,20 @@ struct AlertsView: View {
 
     // MARK: - Computed Properties
 
-    private var countsFooter: String? {
+    private func countsFooter(_ listed: [AlertItem], snoozedCount: Int) -> String? {
         guard let lastSuccess = viewModel.alertsCheck.lastSuccess else { return nil }
-        let counts = AlertsDisclosurePolicy.counts(resolvedFlags: viewModel.listedAlerts.map(\.isResolved))
-        let snoozed = viewModel.snoozedAlerts.count
+        let counts = AlertsDisclosurePolicy.counts(resolvedFlags: listed.map(\.isResolved))
         return "\(counts.active) active, \(counts.resolved) resolved"
-            + (snoozed > 0 ? ", \(snoozed) snoozed" : "")
+            + (snoozedCount > 0 ? ", \(snoozedCount) snoozed" : "")
             + ". Checked \(lastSuccess.formatted(date: .omitted, time: .shortened))."
     }
 
-    private var emptyState: AlertsEmptyState {
+    private func emptyState(_ listed: [AlertItem], snoozedCount: Int) -> AlertsEmptyState {
         AlertsEmptyState(
             filter: alertFilter,
             check: viewModel.alertsCheck,
-            active: viewModel.listedAlerts.filter { !$0.isResolved }.count,
-            snoozed: viewModel.snoozedAlerts.count
+            active: listed.filter { !$0.isResolved }.count,
+            snoozed: snoozedCount
         )
     }
 
@@ -357,8 +371,8 @@ struct AlertsView: View {
         }
     }
 
-    private var filteredAlerts: [AlertItem] {
-        viewModel.listedAlerts.filter { alert in
+    private func filteredAlerts(_ listed: [AlertItem]) -> [AlertItem] {
+        listed.filter { alert in
             alertFilter.includes(
                 isCritical: alert.severity == .critical,
                 isWarning: alert.severity == .warning,
@@ -392,7 +406,7 @@ private struct AlertCard: View {
             leadingIconColor: iconColor,
             action: onSelect,
             accessory: {
-                DSChip(text: alert.statusLabel, style: statusChipStyle)
+                DSChip(text: alert.statusLabel, style: alert.statusChipStyle)
             }
         )
     }
@@ -434,21 +448,6 @@ private struct AlertCard: View {
         case .critical: return DS.destructive
         case .warning: return DS.warning
         case .info: return DS.textSecondary
-        }
-    }
-
-    private var statusChipStyle: DSChipStyle {
-        if alert.isSnoozedAway {
-            return .statusNeutral
-        }
-        if alert.localState?.isAcknowledged == true && !alert.isResolved {
-            return .statusWarning
-        }
-        switch alert.currentServiceState {
-        case .failed: return .statusDanger
-        case .running: return .statusSuccess
-        case .stopped: return .statusNeutral
-        case .other: return alert.isResolved ? .statusNeutral : .statusWarning
         }
     }
 }
@@ -506,7 +505,7 @@ private struct AlertDetailView: View {
         Card(title: "Status") {
             CardRow(
                 title: "Current Status",
-                accessory: { DSChip(text: alert.statusLabel, style: statusStyle) }
+                accessory: { DSChip(text: alert.statusLabel, style: alert.statusChipStyle) }
             )
             CardRow(title: "Service", value: alert.serviceName ?? "System")
             CardRow(title: "State", value: alert.currentServiceStateText)
@@ -587,21 +586,6 @@ private struct AlertDetailView: View {
         }
     }
 
-    private var statusStyle: DSChipStyle {
-        if alert.isSnoozedAway {
-            return .statusNeutral
-        }
-        if alert.localState?.isAcknowledged == true && !alert.isResolved {
-            return .statusWarning
-        }
-        switch alert.currentServiceState {
-        case .failed: return .statusDanger
-        case .running: return .statusSuccess
-        case .stopped: return .statusNeutral
-        case .other: return alert.isResolved ? .statusNeutral : .statusWarning
-        }
-    }
-
     private var localStateSummary: String {
         if let localState = alert.localState {
             if localState.isSnoozed(now: .now), let until = localState.snoozedUntil {
@@ -650,6 +634,23 @@ extension AlertItem {
         case .failed: return "Failed"
         case .stopped: return "Stopped"
         case .other(let text): return text.capitalized
+        }
+    }
+
+    /// The style of the status chip, for the list and the detail alike. The order decides, as in `statusLabel`:
+    /// a snooze comes before an acknowledgement, and neither counts once the alert is resolved.
+    fileprivate var statusChipStyle: DSChipStyle {
+        if isSnoozedAway {
+            return .statusNeutral
+        }
+        if localState?.isAcknowledged == true && !isResolved {
+            return .statusWarning
+        }
+        switch currentServiceState {
+        case .failed: return .statusDanger
+        case .running: return .statusSuccess
+        case .stopped: return .statusNeutral
+        case .other: return isResolved ? .statusNeutral : .statusWarning
         }
     }
 }

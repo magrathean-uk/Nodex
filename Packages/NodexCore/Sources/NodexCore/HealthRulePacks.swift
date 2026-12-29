@@ -149,16 +149,16 @@ public enum HealthRuleBulkApplyPolicy {
 
 public enum HealthRulePackPolicy {
     public static func packs() -> [HealthRulePack] {
-        [
-            baselinePack(),
-            webStackPack(),
-            dockerHostPack(),
-            gpuWorkerPack()
-        ]
+        HealthRulePackID.allCases.map(pack(id:))
     }
 
     public static func pack(id: HealthRulePackID) -> HealthRulePack {
-        packs().first(where: { $0.id == id }) ?? baselinePack()
+        switch id {
+        case .baseline: baselinePack()
+        case .webStack: webStackPack()
+        case .dockerHost: dockerHostPack()
+        case .gpuWorker: gpuWorkerPack()
+        }
     }
 
     public static func suggestedPacks(

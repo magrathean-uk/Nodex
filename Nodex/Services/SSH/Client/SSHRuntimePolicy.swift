@@ -101,10 +101,6 @@ enum TmuxWorkspacePolicy {
         TmuxWorkspacePolicyLogic.sanitizedSessionName(raw, fallbackID: fallbackID)
     }
 
-    static func shellQuoted(_ raw: String) -> String {
-        TmuxWorkspacePolicyLogic.shellQuoted(raw)
-    }
-
     static func ensureCommand(sessionName: String) -> String {
         TmuxWorkspacePolicyLogic.ensureCommand(sessionName: sessionName)
     }

@@ -5,6 +5,7 @@ import NodexCore
 
 /// Text sent to the tmux workspace travels as terminal input. The command that types it runs here in a real shell,
 /// with a stand-in for tmux that records its arguments and what it reads.
+@Suite(.shellRunDiagnostics)
 struct TmuxWorkspaceInputTests {
     private struct Recorded {
         let arguments: String
@@ -13,39 +14,23 @@ struct TmuxWorkspaceInputTests {
     }
 
     private func run(_ command: String, typing line: String, sessionExists: Bool = true, canCreate: Bool = true) throws -> Recorded {
-        let files = FileManager.default
-        let directory = files.temporaryDirectory.appendingPathComponent("nodex-tmux-\(UUID().uuidString)", isDirectory: true)
-        try files.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? files.removeItem(at: directory) }
-        let log = directory.appendingPathComponent("arguments")
-        let pasted = directory.appendingPathComponent("pasted")
-        let stub = directory.appendingPathComponent("tmux")
-        try """
-            #!/bin/sh
+        var fixture = try ShellFixture("tmux")
+        defer { fixture.remove() }
+        let log = fixture.folder.appendingPathComponent("arguments")
+        let pasted = fixture.folder.appendingPathComponent("pasted")
+        try fixture.add("tmux", """
             echo "$*" >> '\(log.path)'
             case "$*" in
             *load-buffer*) cat > '\(pasted.path)' ;;
             has-session*) exit \(sessionExists ? 0 : 1) ;;
             new-session*) exit \(canCreate ? 0 : 1) ;;
             esac
-            """.write(to: stub, atomically: true, encoding: .utf8)
-        try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: stub.path)
-
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = ["-c", command]
-        process.environment = ["PATH": "\(directory.path):/usr/bin:/bin"]
-        let input = Pipe()
-        process.standardInput = input
-        process.standardError = FileHandle.nullDevice
-        try process.run()
-        input.fileHandleForWriting.write(Data((line + "\n").utf8))
-        try input.fileHandleForWriting.close()
-        process.waitUntilExit()
+            """)
+        let run = try fixture.run(command, path: ["/usr/bin", "/bin"], input: line + "\n")
         return Recorded(
             arguments: (try? String(contentsOf: log, encoding: .utf8)) ?? "",
             pasted: try? String(contentsOf: pasted, encoding: .utf8),
-            status: process.terminationStatus
+            status: run.status
         )
     }
 

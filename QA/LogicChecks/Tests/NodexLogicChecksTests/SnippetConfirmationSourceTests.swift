@@ -19,6 +19,11 @@ struct SnippetConfirmationSourceTests {
         #expect(arms.count == 2)
         #expect(arms[0].contains("settings.runSnippet("))
         #expect(!arms[0].contains("confirmedFor"))
+        // The insert-only arm takes its server before the task, which can start after a switch.
+        let captured = try #require(arms[0].range(of: "let serverID = settings.snippetTargetID"))
+        let task = try #require(arms[0].range(of: "Task {"))
+        #expect(captured.upperBound < task.lowerBound)
+        #expect(arms[0][task.upperBound...].contains("tappedOn: serverID"))
         #expect(arms[1].contains("pendingSnippet = PendingSnippetRun("))
         #expect(!arms[1].contains("runSnippet("))
         let confirm = body(code, "confirm")
