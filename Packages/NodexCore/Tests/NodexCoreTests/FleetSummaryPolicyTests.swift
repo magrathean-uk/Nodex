@@ -121,4 +121,78 @@ final class FleetSummaryPolicyTests: XCTestCase {
         XCTAssertEqual(r.memory?.value, 40)
         XCTAssertEqual(r.lastSampleAt, now)
     }
+
+    // MARK: Freshness limits of the cache (issue #276)
+
+    /// A cached board must say what a new one says, on both sides of every limit, also when it was made long before.
+    func testACachedBoardEndsAtEachFreshnessLimit() {
+        let web = member("alpha", group: "Web"), db = member("bravo", group: "Db"), ahead = member("charlie", group: "Lab")
+        let members = [web, db, ahead]
+        for pollInterval in [2.0, 10, 60, 120] {
+            let limits = PollingLifecyclePolicy.freshnessLimits(expectedInterval: pollInterval)
+            let window = FleetSummaryPolicy.confirmedWindow(pollInterval: pollInterval)
+            var stored = [web.id: readings(age: 0, cpu: 97), db.id: readings(age: 7, disk: 85)]
+            // The slow reading of `web` is older than its sample, and `charlie` was read under a wrong clock.
+            stored[web.id]?.disk = FleetTimedValue(value: 95, observedAt: now.addingTimeInterval(-100))
+            stored[ahead.id] = readings(age: -500)
+            let warm = FleetSummaryIndex(members: members)
+            for (id, value) in stored { warm.setReadings(value, for: id) }
+            _ = warm.board(filter: .all, now: now, pollInterval: pollInterval)
+
+            let ages = [limits.live, limits.delayed, window]
+            var checks: [TimeInterval] = [440, 500]
+            for limit in ages { checks += [limit, limit - 7, limit - 100, 500 + limit] }
+            let times = checks.flatMap { [$0 - 0.5, $0, $0 + 0.5] }.filter { $0 >= 0 }.sorted()
+            // Forwards as the clock runs, then backwards, as a card with an older date asks.
+            for offset in times + times.reversed() {
+                let date = now.addingTimeInterval(offset)
+                let fresh = FleetSummaryIndex(members: members)
+                for (id, value) in stored { fresh.setReadings(value, for: id) }
+                XCTAssertEqual(
+                    warm.board(filter: .all, now: date, pollInterval: pollInterval),
+                    fresh.board(filter: .all, now: date, pollInterval: pollInterval),
+                    "interval \(pollInterval), \(offset) seconds later")
+            }
+        }
+    }
+
+    func testOnlyTheGroupThatPassesALimitIsComputedAgain() {
+        let a = member("alpha", group: "Web"), b = member("bravo", group: "Db")
+        let index = FleetSummaryIndex(members: [a, b])
+        index.setReadings(readings(age: 0), for: a.id)
+        index.setReadings(readings(age: 10), for: b.id)
+        let live = PollingLifecyclePolicy.freshnessLimits(expectedInterval: interval).live
+        func board(at offset: TimeInterval) -> FleetSummary {
+            index.board(filter: .all, now: now.addingTimeInterval(offset), pollInterval: interval).total
+        }
+        XCTAssertEqual(board(at: 0).coverage.fresh, 2)
+        XCTAssertEqual(board(at: live - 10).coverage.fresh, 2)
+        XCTAssertEqual(index.groupComputeCount, 2, "nothing passed a limit yet")
+        XCTAssertEqual(board(at: live - 9).coverage.delayed, 1)
+        XCTAssertEqual(index.groupComputeCount, 3)
+        XCTAssertEqual(board(at: live + 1).coverage.delayed, 2)
+        XCTAssertEqual(index.groupComputeCount, 4)
+    }
+
+    // MARK: Member order of the total (issue #276)
+
+    func testTheTotalKeepsTheOrderOfTheMembers() {
+        let favourite = member("zulu", group: "Z", tags: ["eu"], favourite: true)
+        let others = (1...5).map { member("a\($0)", group: "A", tags: $0 % 2 == 0 ? ["eu"] : []) }
+        let loose = member("loose", tags: ["eu"])
+        for members in [[favourite] + others + [loose], [others[0], loose, favourite] + others.dropFirst()] {
+            let index = FleetSummaryIndex(members: members)
+            for filter in [FleetFilter.all, .favorites, .noGroup, .group("A"), .tag("eu")] {
+                let kept = members.filter { FleetSummaryPolicy.contains(filter, $0) }
+                let board = index.board(filter: filter, now: now, pollInterval: interval, polledServerIDs: [])
+                let direct = FleetSummaryPolicy.summarise(
+                    kept, readings: [:], now: now, pollInterval: interval, polledServerIDs: [])
+                XCTAssertEqual(board.total.notConnected.map(\.id), direct.notConnected.map(\.id), "\(filter)")
+                XCTAssertEqual(board.total.notConnected.map(\.id), kept.map(\.id), "\(filter)")
+            }
+            let all = index.board(filter: .all, now: now, pollInterval: interval, polledServerIDs: [])
+            XCTAssertEqual(all.groups.map(\.title), ["A", "Z", "No group"], "the groups stay in their own order")
+            XCTAssertTrue(all.total.notConnected.prefix(5).contains { $0.id == favourite.id })
+        }
+    }
 }

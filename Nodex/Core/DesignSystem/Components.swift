@@ -113,7 +113,9 @@ struct MonitoringTitleModifier: ViewModifier {
         while !Task.isCancelled {
             now = Date()
             let age = viewModel.lastUpdated.map { max(0, Date().timeIntervalSince($0)) }
-            guard let wait = MonitoringContextPolicy.secondsUntilAgeLabelChange(lastUpdatedAge: age) else { return }
+            guard let wait = MonitoringContextPolicy.secondsUntilAgeLabelChange(
+                lastUpdatedAge: age, expectedInterval: viewModel.configuredPollInterval)
+            else { return }
             try? await Task.sleep(for: .seconds(wait))
         }
     }

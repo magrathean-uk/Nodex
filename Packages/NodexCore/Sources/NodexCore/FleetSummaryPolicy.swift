@@ -257,6 +257,41 @@ public enum FleetSummaryPolicy {
         now.timeIntervalSince(date) <= window && !ClockPolicy.isAhead(date, of: now)
     }
 
+    /// The times around `now` for which `summarise` gives the same answer, when no reading changes. The answer
+    /// depends on the time only where a reading passes a limit of `freshnessState` or the confirmed window, or where
+    /// the clock reaches one that is dated ahead of it.
+    static func unchangedTimes(
+        _ members: [FleetMember], readings: [UUID: FleetLatestReadings], now: Date, pollInterval: TimeInterval
+    ) -> ClosedRange<Date> {
+        let limits = PollingLifecyclePolicy.freshnessLimits(expectedInterval: pollInterval)
+        let window = confirmedWindow(pollInterval: pollInterval)
+        var start = Date.distantPast
+        var end = Date.distantFuture
+        func note(_ date: Date?, limits: [TimeInterval]) {
+            guard let date else { return }
+            // The first moment at which the date counts, and the last ones before each limit.
+            let counts = date.addingTimeInterval(-ClockPolicy.tolerance)
+            guard !ClockPolicy.isAhead(date, of: now) else {
+                end = min(end, counts.nudged(\.nextDown))
+                return
+            }
+            start = max(start, counts)
+            for limit in limits {
+                let last = date.addingTimeInterval(limit)
+                if now.timeIntervalSince(date) <= limit {
+                    end = min(end, last)
+                } else {
+                    start = max(start, last.nudged(\.nextUp))
+                }
+            }
+        }
+        for latest in members.compactMap({ readings[$0.id] }) {
+            note(latest.lastSampleAt, limits: [limits.live, limits.delayed])
+            for reading in [latest.cpu, latest.memory, latest.disk] { note(reading?.observedAt, limits: [window]) }
+        }
+        return min(start, now)...max(end, now)
+    }
+
     /// `polledServerIDs` are the servers the app is trying to poll; `nil` means all of them. Only
     /// those can be "not reporting": nobody asked the others.
     public static func summarise(
@@ -336,7 +371,8 @@ public enum FleetSummaryPolicy {
 }
 
 /// Fleet membership and cached group summaries. Membership (grouping and ordering) is derived only when
-/// metadata changes; a reading change drops only the cached groups that contain that server.
+/// metadata changes; a reading change drops only the cached groups that contain that server, and a cached group
+/// ends when one of its readings passes a freshness limit.
 public final class FleetSummaryIndex {
     private struct CacheKey: Hashable {
         var filter: FleetFilter
@@ -345,13 +381,16 @@ public final class FleetSummaryIndex {
     private struct CacheEntry {
         var summary: FleetGroupSummary
         var memberIDs: Set<UUID>
-        var bucket: Int
+        /// The times for which the summary holds.
+        var validity: ClosedRange<Date>
     }
 
     public private(set) var members: [FleetMember] = []
     public private(set) var membershipBuildCount = 0
     public private(set) var groupComputeCount = 0
     private var groupOrder: [FleetGroupID] = []
+    /// The place of each server in `members`.
+    private var memberOrder: [UUID: Int] = [:]
     private var groupMembers: [FleetGroupID: [FleetMember]] = [:]
     private var readings: [UUID: FleetLatestReadings] = [:]
     private var cache: [CacheKey: CacheEntry] = [:]
@@ -375,6 +414,7 @@ public final class FleetSummaryIndex {
             case (.named(let a), .named(let b)): return a.localizedCaseInsensitiveCompare(b) == .orderedAscending
             }
         }
+        memberOrder = Dictionary(new.enumerated().map { ($0.element.id, $0.offset) }) { first, _ in first }
         let known = Set(new.map(\.id))
         readings = readings.filter { known.contains($0.key) }
         cache.removeAll()
@@ -395,7 +435,6 @@ public final class FleetSummaryIndex {
             cachedPolledServerIDs = polledServerIDs
             cache.removeAll()
         }
-        let bucket = Int(now.timeIntervalSinceReferenceDate / 15)
         var total = FleetSummary()
         var groups: [FleetGroupSummary] = []
         for id in groupOrder {
@@ -403,7 +442,7 @@ public final class FleetSummaryIndex {
             guard !scoped.isEmpty else { continue }
             let key = CacheKey(filter: filter, group: id)
             let group: FleetGroupSummary
-            if let hit = cache[key], hit.bucket == bucket {
+            if let hit = cache[key], hit.validity.contains(now) {
                 group = hit.summary
             } else {
                 groupComputeCount += 1
@@ -412,7 +451,10 @@ public final class FleetSummaryIndex {
                     summary: FleetSummaryPolicy.summarise(
                         scoped, readings: readings, now: now, pollInterval: pollInterval,
                         polledServerIDs: polledServerIDs))
-                cache[key] = CacheEntry(summary: group, memberIDs: Set(scoped.map(\.id)), bucket: bucket)
+                cache[key] = CacheEntry(
+                    summary: group, memberIDs: Set(scoped.map(\.id)),
+                    validity: FleetSummaryPolicy.unchangedTimes(
+                        scoped, readings: readings, now: now, pollInterval: pollInterval))
             }
             groups.append(group)
             total.serverCount += group.summary.serverCount
@@ -424,6 +466,15 @@ public final class FleetSummaryIndex {
             total.notConnected += group.summary.notConnected
         }
         total.exceptions.sort(by: FleetSummaryPolicy.ranked)
+        // The card shows only the first few, so a favourite in the last group must not end up behind every other.
+        total.notConnected.sort { memberOrder[$0.id, default: 0] < memberOrder[$1.id, default: 0] }
         return FleetBoard(total: total, groups: groups)
+    }
+}
+
+private extension Date {
+    /// The moment next to this one, in the direction of `step`.
+    func nudged(_ step: (TimeInterval) -> TimeInterval) -> Date {
+        Date(timeIntervalSinceReferenceDate: step(timeIntervalSinceReferenceDate))
     }
 }
