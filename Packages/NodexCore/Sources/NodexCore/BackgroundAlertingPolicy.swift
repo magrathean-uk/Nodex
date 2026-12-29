@@ -412,6 +412,12 @@ public enum AlertReNotificationPolicy {
     public static let cooldown: TimeInterval = 10 * 60
     public static let hysteresisFraction: Double = 0.05
 
+    /// Whether `date`, a notification or a recovery, is recent enough to hold back another notification. One dated
+    /// ahead of the clock is not: until the clock caught up with it, a new fault would stay silent.
+    static func isWithinCooldown(_ date: Date, now: Date) -> Bool {
+        now.timeIntervalSince(date) < cooldown && !ClockPolicy.isAhead(date, of: now)
+    }
+
     /// The severity each rule is currently firing at, for `HealthRuleEngine.evaluate(firing:)`.
     public static func firingSeverities(_ firing: [String: FiringAlert]) -> [UUID: HealthRuleSeverity] {
         var result: [UUID: HealthRuleSeverity] = [:]
@@ -565,7 +571,8 @@ public enum AlertDeliveryPolicy {
             if let prior {
                 if prior.lastNotifiedAt != nil, notifiedSeverity == nil { notifiedSeverity = prior.severity }
             } else if let memory = recentlyRecovered[finding.id],
-                now.timeIntervalSince(memory.recoveredAt) < AlertReNotificationPolicy.cooldown {
+                AlertReNotificationPolicy.isWithinCooldown(memory.recoveredAt, now: now),
+                !ClockPolicy.isAhead(memory.lastNotifiedAt, of: now) {
                 notifiedSeverity = memory.notifiedSeverity
                 lastNotifiedAt = memory.lastNotifiedAt
                 inherited = true
@@ -574,7 +581,7 @@ public enum AlertDeliveryPolicy {
                 let notifiedSeverity, let lastNotifiedAt,
                 severityRank(finding.severity) <= severityRank(notifiedSeverity),
                 prior != nil
-                    ? now.timeIntervalSince(lastNotifiedAt) < AlertReNotificationPolicy.cooldown
+                    ? AlertReNotificationPolicy.isWithinCooldown(lastNotifiedAt, now: now)
                     : true {
                 isNewOrEscalated = false
             }
@@ -609,7 +616,7 @@ public enum AlertDeliveryPolicy {
         // again inside it (that run's recovery is then silent); forget memories
         // that outlived it.
         var newRecentlyRecovered = recentlyRecovered.filter {
-            now.timeIntervalSince($0.value.recoveredAt) < AlertReNotificationPolicy.cooldown
+            AlertReNotificationPolicy.isWithinCooldown($0.value.recoveredAt, now: now)
         }
         var silentRecoveryIDs: Set<String> = []
         for (id, alert) in recovered {

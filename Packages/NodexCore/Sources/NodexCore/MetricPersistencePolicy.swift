@@ -35,7 +35,8 @@ public enum MetricPersistencePolicy {
         guard current.cpuUsage.isFinite, current.memoryUsage.isFinite, current.diskUsage.isFinite else {
             return false
         }
-        guard let lastPersistedAt else { return true }
+        // After the clock was set back, a last row dated ahead of it would hold every new one off until then.
+        guard let lastPersistedAt, !ClockPolicy.isAhead(lastPersistedAt, of: now) else { return true }
         let age = now.timeIntervalSince(lastPersistedAt)
         guard age >= minimumInterval else { return false }
         guard let previous else { return true }

@@ -159,7 +159,8 @@ struct FleetCheckRuntimeTests {
             /// Sorted, because servers are read side by side.
             var contacts: String { sshClient.contacts.sorted().joined(separator: ",") }
             func reason(_ index: Int) -> String {
-                fleetCheck.failure(of: servers[index].id, lastSampleAt: metricsStore.readings[servers[index].id])?
+                fleetCheck.failure(
+                    of: servers[index].id, lastSampleAt: metricsStore.readings[servers[index].id], now: Date())?
                     .message ?? "none"
             }
             func problem(_ index: Int) -> BackgroundSignInProblem? {
@@ -343,6 +344,6 @@ struct FleetCheckRuntimeTests {
         #expect(!overview.contains("await viewModel.refreshFleetReadings") && !overview.contains("cancelFleetCheck"))
         #expect(try body("func forgetBackgroundAlerts(", Self.alerts).contains("fleetCheck.forget(serverID)"))
         let board = try SourceHarness.text("Nodex/UI/Screens/Dashboard/OverviewFleetSnapshot.swift")
-        #expect(board.contains("fleetCheck.failuresFirst(summary.notConnected).prefix(5)"))
+        #expect(board.contains("fleetCheck.failuresFirst(summary.notConnected, now: now).prefix(5)"))
     }
 }

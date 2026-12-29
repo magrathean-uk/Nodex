@@ -188,6 +188,8 @@ private extension NetworkView {
         switch display {
         case .disabled: return "The lookup asks outside services. Turn it on in Settings."
         case .waiting(let reason): return reason
+        case .cached(_, let fetchedAt) where ClockPolicy.isAhead(fetchedAt, of: Date()):
+            return "Cached, time of the lookup unknown"
         case .cached(_, let fetchedAt):
             let age = RelativeDateTimeFormatter().localizedString(for: fetchedAt, relativeTo: Date())
             return "Cached, last looked up \(age)"

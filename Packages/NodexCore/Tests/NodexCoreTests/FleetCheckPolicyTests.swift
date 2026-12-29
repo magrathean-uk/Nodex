@@ -107,7 +107,7 @@ struct FleetCheckPolicyTests {
         let old = take(&tracker)
         tracker.recordFailure(.signInRejected, from: server, at: t0)
         tracker.forget(server)
-        #expect(tracker.failure(of: server, lastSampleAt: nil) == nil)
+        #expect(tracker.failure(of: server, lastSampleAt: nil, now: t0) == nil)
         #expect(!request([server], at: 1, in: &tracker), "the run goes on")
         let new = take(&tracker, at: 1)
         #expect(end(old, in: &tracker) == [false])
@@ -117,12 +117,12 @@ struct FleetCheckPolicyTests {
     @Test func serversWithAFailureComeFirst() {
         var tracker = FleetCheckTracker()
         let servers = (0..<7).map { FleetUnpolledServer(id: UUID(), name: "s\($0)", lastSampleAt: t0, worst: nil) }
-        #expect(tracker.failuresFirst(servers) == servers)
+        #expect(tracker.failuresFirst(servers, now: t0) == servers)
         tracker.recordFailure(.signInRejected, from: servers[6].id, at: t0.addingTimeInterval(1))
         tracker.recordFailure(.noAnswer, from: servers[3].id, at: t0.addingTimeInterval(1))
         // A reading that is newer than the failure ends it.
         tracker.recordFailure(.noAnswer, from: servers[5].id, at: t0.addingTimeInterval(-1))
-        #expect(tracker.failuresFirst(servers).map(\.name) == ["s3", "s6", "s0", "s1", "s2", "s4", "s5"])
+        #expect(tracker.failuresFirst(servers, now: t0).map(\.name) == ["s3", "s6", "s0", "s1", "s2", "s4", "s5"])
     }
 
     @Test func everyOutcomeOfASignInHasItsReason() {
@@ -139,13 +139,13 @@ struct FleetCheckPolicyTests {
     @Test func aFailureStandsUntilANewerReading() {
         var tracker = FleetCheckTracker()
         let server = UUID()
-        #expect(tracker.failure(of: server, lastSampleAt: nil) == nil)
+        #expect(tracker.failure(of: server, lastSampleAt: nil, now: t0) == nil)
         tracker.recordFailure(.signInRejected, from: server, at: t0)
-        #expect(tracker.failure(of: server, lastSampleAt: nil) == .signInRejected)
-        #expect(tracker.failure(of: server, lastSampleAt: t0.addingTimeInterval(-60)) == .signInRejected)
-        #expect(tracker.failure(of: server, lastSampleAt: t0.addingTimeInterval(5)) == nil)
+        #expect(tracker.failure(of: server, lastSampleAt: nil, now: t0) == .signInRejected)
+        #expect(tracker.failure(of: server, lastSampleAt: t0.addingTimeInterval(-60), now: t0) == .signInRejected)
+        #expect(tracker.failure(of: server, lastSampleAt: t0.addingTimeInterval(5), now: t0) == nil)
         tracker.recordAnswer(from: server)
-        #expect(tracker.failure(of: server, lastSampleAt: nil) == nil)
+        #expect(tracker.failure(of: server, lastSampleAt: nil, now: t0) == nil)
     }
 
     /// The board needs CPU, memory and disk, read with the user's own rights by one read-only command.

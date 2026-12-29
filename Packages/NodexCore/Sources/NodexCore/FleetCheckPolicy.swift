@@ -150,15 +150,19 @@ public struct FleetCheckTracker: Equatable, Sendable {
     }
 
     /// Why the newest attempt brought nothing; nil when a reading arrived since, from this check or another way.
-    public func failure(of serverID: UUID, lastSampleAt: Date?) -> FleetCheckFailure? {
+    /// After the clock was set back, a date ahead of it proves nothing: neither that a reading is newer than the
+    /// failure, nor that the failure is newer than a reading.
+    public func failure(of serverID: UUID, lastSampleAt: Date?, now: Date) -> FleetCheckFailure? {
         guard let failure = failures[serverID] else { return nil }
-        if let lastSampleAt, lastSampleAt >= failure.at { return nil }
+        if let lastSampleAt, lastSampleAt == failure.at || ClockPolicy.replaces(lastSampleAt, failure.at, now: now) {
+            return nil
+        }
         return failure.reason
     }
 
     /// The servers whose newest attempt brought nothing come first, so that a short list does not leave them out.
-    public func failuresFirst(_ servers: [FleetUnpolledServer]) -> [FleetUnpolledServer] {
-        let failed = servers.filter { failure(of: $0.id, lastSampleAt: $0.lastSampleAt) != nil }
+    public func failuresFirst(_ servers: [FleetUnpolledServer], now: Date) -> [FleetUnpolledServer] {
+        let failed = servers.filter { failure(of: $0.id, lastSampleAt: $0.lastSampleAt, now: now) != nil }
         guard !failed.isEmpty else { return servers }
         let ids = Set(failed.map(\.id))
         return failed + servers.filter { !ids.contains($0.id) }

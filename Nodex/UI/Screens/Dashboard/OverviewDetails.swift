@@ -13,7 +13,9 @@ import SwiftUI
 /// The words for a reading that is older than its poll should have left it.
 enum ReadingAge {
     static func measured(at date: Date) -> String {
-        "Measured \(date.formatted(.relative(presentation: .named)))"
+        // Dated under a wrong clock: "in 2 hours" would be no age.
+        if ClockPolicy.isAhead(date, of: .now) { return "Measured at an unknown time" }
+        return "Measured \(date.formatted(.relative(presentation: .named)))"
     }
 
     /// For a reading of the slow poll (volumes, temperature); nil while it is current.
