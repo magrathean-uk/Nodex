@@ -35,8 +35,10 @@ final class AppViewModel {
     var hasAnyServers: Bool { !servers.isEmpty }
     var selectedServerID: UUID? {
         // Selection reaches shortcuts whoever sets it; the gate drops a repeat (issue #63).
-        didSet { if selectedServerID != oldValue { updateSystemSurfaceCatalog() } }
+        didSet { if selectedServerID != oldValue { serverSelections += 1; updateSystemSurfaceCatalog() } }
     }
+    /// Counts the changes of the selection: a screen that was hidden cannot tell A, B, A from no change.
+    @ObservationIgnored private(set) var serverSelections = 0
     var overview: OverviewMetrics
     var network: [NetworkInterfaceSample] = []
     var services: [ServiceInfo] = []

@@ -4,64 +4,79 @@ import Testing
 @testable import NodexCore
 
 struct PasswordPromptTrackerTests {
-    private let a = UUID()
-    private let b = UUID()
-
     @Test func theNewestAttemptSaysWhatWentWrong() {
         var prompt = PasswordPromptTracker()
         prompt.open()
-        let wrong = prompt.begin(serverID: a)
-        prompt.finish(wrong, message: "wrong", currentServerID: a)
+        let wrong = prompt.begin(selection: 1)
+        prompt.finish(wrong, message: "wrong", selection: 1)
         #expect(prompt.message == "wrong")
         prompt.open()
         #expect(prompt.message == "wrong", "it stays readable until another password is sent")
-        let right = prompt.begin(serverID: a)
+        let right = prompt.begin(selection: 1)
         #expect(prompt.message == nil)
-        prompt.finish(right, message: nil, currentServerID: a)
+        prompt.finish(right, message: nil, selection: 1)
         #expect(prompt.message == nil)
     }
 
     @Test func aLateErrorStaysWithTheServerItWasTypedFor() {
         var prompt = PasswordPromptTracker()
         prompt.open()
-        let late = prompt.begin(serverID: a)
+        let late = prompt.begin(selection: 1)
         prompt.reset()
-        prompt.finish(late, message: "wrong on A", currentServerID: b)
+        prompt.finish(late, message: "wrong on A", selection: 2)
         #expect(prompt.message == nil)
 
         prompt.open()
-        let onB = prompt.begin(serverID: b)
-        prompt.finish(onB, message: "wrong on B", currentServerID: b)
-        prompt.finish(late, message: "wrong on A", currentServerID: b)
+        let onB = prompt.begin(selection: 2)
+        prompt.finish(onB, message: "wrong on B", selection: 2)
+        prompt.finish(late, message: "wrong on A", selection: 2)
         #expect(prompt.message == "wrong on B")
+    }
 
-        // Back on A: what was sent before the switch is not about the prompt that is open now.
-        prompt.reset()
-        prompt.finish(late, message: "wrong on A", currentServerID: a)
+    /// From A to B and back to A while the screen was hidden, so that nobody told the tracker.
+    @Test func anErrorFromBeforeAnUnseenSwitchIsDropped() {
+        var prompt = PasswordPromptTracker()
+        let late = prompt.begin(selection: 1)
+        prompt.finish(late, message: "wrong on A", selection: 2)
+        prompt.finish(late, message: "wrong on A", selection: 3)
         #expect(prompt.message == nil)
     }
 
-    /// The selection has changed, and the screen has not heard of it yet.
-    @Test func anErrorForAnotherServerThanTheSelectedOneIsDropped() {
+    /// The open prompt keeps its message. What came meanwhile shows once it is cancelled, and is gone with a new password.
+    @Test func anAnswerDuringAReopenedPromptWaitsForItsEnd() {
         var prompt = PasswordPromptTracker()
-        let late = prompt.begin(serverID: a)
-        prompt.finish(late, message: "wrong on A", currentServerID: b)
-        #expect(prompt.message == nil)
-    }
-
-    @Test func aPromptOpenedAgainKeepsItsMessageFromAnEarlierAttempt() {
-        var prompt = PasswordPromptTracker()
-        let first = prompt.begin(serverID: a)
-        prompt.finish(first, message: "first", currentServerID: a)
-        let second = prompt.begin(serverID: a)
+        let first = prompt.begin(selection: 1)
         prompt.open()
-        prompt.finish(second, message: "second", currentServerID: a)
+        prompt.finish(first, message: "first", selection: 1)
+        #expect(prompt.message == nil)
+        prompt.cancel()
+        #expect(prompt.message == "first")
+
+        let second = prompt.begin(selection: 1)
+        prompt.open()
+        prompt.finish(second, message: "second", selection: 1)
+        let third = prompt.begin(selection: 1)
+        #expect(prompt.message == nil)
+        prompt.finish(second, message: "second", selection: 1)
+        prompt.finish(third, message: nil, selection: 1)
+        prompt.open()
+        prompt.cancel()
         #expect(prompt.message == nil)
 
-        let third = prompt.begin(serverID: a)
-        let fourth = prompt.begin(serverID: a)
-        prompt.finish(fourth, message: "fourth", currentServerID: a)
-        prompt.finish(third, message: nil, currentServerID: a)
-        #expect(prompt.message == "fourth")
+        let fourth = prompt.begin(selection: 1)
+        prompt.open()
+        prompt.finish(fourth, message: "fourth", selection: 1)
+        prompt.reset()
+        prompt.cancel()
+        #expect(prompt.message == nil, "a switch of the server takes the waiting answer as well")
+    }
+
+    @Test func attemptsThatEndInTheWrongOrderShowTheNewest() {
+        var prompt = PasswordPromptTracker()
+        let first = prompt.begin(selection: 1)
+        let second = prompt.begin(selection: 1)
+        prompt.finish(second, message: "second", selection: 1)
+        prompt.finish(first, message: nil, selection: 1)
+        #expect(prompt.message == "second")
     }
 }

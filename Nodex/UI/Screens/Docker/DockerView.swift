@@ -151,13 +151,13 @@ struct DockerView: View {
             message: "Nodex uses it to list containers on \(server.name) until the connection ends. To keep it, save it in the server settings.",
             confirmTitle: "Use",
             onConfirm: { password in
-                let attempt = sudoPrompt.begin(serverID: server.id)
+                let attempt = sudoPrompt.begin(selection: viewModel.serverSelections)
                 Task {
                     let error = await viewModel.useSudoPasswordForContainers(password, expectedServerID: server.id)
-                    sudoPrompt.finish(attempt, message: error, currentServerID: viewModel.hostConfig.id)
+                    sudoPrompt.finish(attempt, message: error, selection: viewModel.serverSelections)
                 }
             },
-            onCancel: {}
+            onCancel: { sudoPrompt.cancel() }
         )
         .presentationDetents([.medium])
     }
