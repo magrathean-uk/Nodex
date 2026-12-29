@@ -64,9 +64,9 @@ struct SensorsOutputParserTests {
         """
 
     @Test
-    func jsonYieldsTemperaturesOnly() {
+    func jsonYieldsTemperaturesOnly() throws {
         let readings = SensorsOutputParser.parse(Self.json)
-        #expect(readings.map { "\($0.sensorName)/\($0.label)" } == [
+        try #require(readings.map { "\($0.sensorName)/\($0.label)" } == [
             "amdgpu-pci-0300/edge",
             "coretemp-isa-0000/Package id 0",
             "coretemp-isa-0000/Core 0",
@@ -103,9 +103,9 @@ struct SensorsOutputParserTests {
     }
 
     @Test
-    func plainTextStillParses() {
+    func plainTextStillParses() throws {
         let readings = SensorsOutputParser.parse(Self.text)
-        #expect(readings.count == 2)
+        try #require(readings.count == 2)
         #expect(readings[0] == SensorReading(
             sensorName: "coretemp-isa-0000", label: "Package id 0",
             currentCelsius: 52.0, highCelsius: 100.0, criticalCelsius: 100.0))

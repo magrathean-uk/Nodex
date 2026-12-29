@@ -11,16 +11,14 @@ final class MetricPersistencePolicyTests: XCTestCase {
     private func snapshot(
         cpu: Double = 50,
         mem: Double = 50,
-        disk: Double = 50,
-        rx: Int64 = 0,
-        tx: Int64 = 0
+        disk: Double = 50
     ) -> MetricPersistenceSnapshot {
         MetricPersistenceSnapshot(
             cpuUsage: cpu,
             memoryUsage: mem,
             diskUsage: disk,
-            networkRxBytes: rx,
-            networkTxBytes: tx
+            networkRxBytes: 0,
+            networkTxBytes: 0
         )
     }
 

@@ -21,7 +21,7 @@ struct FeatureExpansionPolicyTests {
 
         let hosts = SSHConfigImportPolicy.parse(raw)
 
-        #expect(hosts.count == 2)
+        try #require(hosts.count == 2)
         #expect(hosts[0].alias == "prod-api")
         #expect(hosts[0].hostname == "10.0.10.42")
         #expect(hosts[0].username == "deploy")
@@ -134,7 +134,7 @@ struct FeatureExpansionPolicyTests {
     }
 
     @Test
-    func containerGroupingSummarizesComposePodsAndStandalone() {
+    func containerGroupingSummarizesComposePodsAndStandalone() throws {
         let groups = ContainerGroupingPolicy.summarize([
             ContainerGroupMember(
                 id: "web",
@@ -174,7 +174,7 @@ struct FeatureExpansionPolicyTests {
             )
         ])
 
-        #expect(groups.map(\.kind) == [.compose, .pod, .standalone])
+        try #require(groups.map(\.kind) == [.compose, .pod, .standalone])
         #expect(groups[0].title == "site")
         #expect(groups[0].health == .partial)
         #expect(groups[0].runningCount == 1)
@@ -620,14 +620,14 @@ struct FeatureExpansionPolicyTests {
         )
 
         let merged = SavedLogSearchPolicy.upsert(updated, into: [first], maxCount: 8)
-        #expect(merged.count == 1)
+        try #require(merged.count == 1)
         #expect(merged[0].id == first.id)
         #expect(merged[0].name == "Hot errors")
         #expect(merged[0].minutesBack == 240)
     }
 
     @Test
-    func containerIncidentTimelineMergesEventsLogsAndActionsNewestFirst() {
+    func containerIncidentTimelineMergesEventsLogsAndActionsNewestFirst() throws {
         let now = Date(timeIntervalSince1970: 1_720_000_000)
         let entries = ContainerIncidentTimelinePolicy.merge(
             events: [
@@ -658,7 +658,7 @@ struct FeatureExpansionPolicyTests {
             maxEntries: 4
         ).entries
 
-        #expect(entries.count == 4)
+        try #require(entries.count == 4)
         #expect(entries[0].kind == .action)
         #expect(entries[0].title == "docker restart")
         #expect(entries.contains { $0.kind == .event && $0.title == "Die" })
@@ -666,7 +666,7 @@ struct FeatureExpansionPolicyTests {
     }
 
     @Test
-    func serviceIncidentTimelineMergesJournalAndActionsNewestFirst() {
+    func serviceIncidentTimelineMergesJournalAndActionsNewestFirst() throws {
         let now = Date(timeIntervalSince1970: 1_720_000_000)
         let entries = ServiceIncidentTimelinePolicy.merge(
             journalLines: """
@@ -689,7 +689,7 @@ struct FeatureExpansionPolicyTests {
             maxEntries: 3
         ).entries
 
-        #expect(entries.count == 3)
+        try #require(entries.count == 3)
         #expect(entries[0].kind == .action)
         #expect(entries.contains { $0.kind == .log && $0.detail.contains("worker booted") })
         #expect(entries.contains { $0.title == "service restart" })

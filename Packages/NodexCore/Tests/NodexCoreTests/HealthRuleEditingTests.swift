@@ -5,8 +5,8 @@ import Testing
 
 /// Health rules as the user edits them: what may be saved, how sets are combined, and what a change leaves behind.
 struct HealthRuleEditingTests {
-    private func anyService(excluding: [String] = [], enabled: Bool = true) -> HealthRule {
-        .anyServiceFailed(id: UUID(), excluding: excluding, severity: .warning, enabled: enabled)
+    private func anyService(excluding: [String] = []) -> HealthRule {
+        .anyServiceFailed(id: UUID(), excluding: excluding, severity: .warning, enabled: true)
     }
 
     // MARK: - Packs

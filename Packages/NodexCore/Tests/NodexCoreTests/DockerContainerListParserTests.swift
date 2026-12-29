@@ -37,27 +37,29 @@ struct DockerContainerListParserTests {
         #expect(rows.first?.name == "nx-a")
     }
 
-    @Test func labelPrecedenceMatchesTheOriginalParser() {
+    @Test func labelPrecedenceMatchesTheOriginalParser() throws {
         // Hand-written, not captured. The original parser read Docker's sorted "k=v,k=v" string
         // in order and the last match won, so io.podman.* beat com.docker.* and a later
         // non-empty pod label beat an earlier empty one. Podman's label map is read in key order.
         let string = #"{"ID":"a","Labels":"com.docker.compose.project=docker,com.docker.compose.service=ds,io.podman.compose.project=podman,io.podman.compose.service=ps,io.podman.pod.name=,podman.pod.name=late"}"#
         let map = #"{"Id":"b","Labels":{"io.podman.compose.project":"podman","com.docker.compose.project":"docker","io.podman.compose.service":"ps","com.docker.compose.service":"ds","podman.pod.name":"late","io.podman.pod.name":""}}"#
-        for row in DockerOutputParser.containers(raw: string + "\n" + map) {
+        let rows = DockerOutputParser.containers(raw: string + "\n" + map)
+        try #require(rows.map(\.id) == ["a", "b"])
+        for row in rows {
             #expect(row.composeProject == "podman")
             #expect(row.composeService == "ps")
             #expect(row.podName == "late")
         }
     }
 
-    @Test func keyShapesBeyondTheFixtures() {
+    @Test func keyShapesBeyondTheFixtures() throws {
         // Hand-written variants of the field shapes, not captured output.
         let raw = """
         {"Id":"abc","Names":["/web","alias"],"Labels":{"io.podman.compose.project":"p","io.podman.compose.service":"s"},"State":"Exited"}
         {"ID":"def","Names":"/db","Labels":"a=b,com.docker.compose.project=q=r","PodName":"pod1"}
         """
         let rows = DockerOutputParser.containers(raw: raw)
-        #expect(rows.map(\.id) == ["abc", "def"])
+        try #require(rows.map(\.id) == ["abc", "def"])
         #expect(rows.map(\.name) == ["web", "db"])
         #expect(rows[0].composeProject == "p")
         #expect(rows[0].composeService == "s")
@@ -66,7 +68,7 @@ struct DockerContainerListParserTests {
         #expect(rows[1].podName == "pod1")
     }
 
-    @Test func podmanPortMappingsReadLikeDockers() {
+    @Test func podmanPortMappingsReadLikeDockers() throws {
         // Hand-written from the field names of Podman 4 and 5 (first row) and Podman 3 (second), not captured.
         let raw = """
         {"Id":"a","Ports":[{"host_ip":"","container_port":80,"host_port":8080,"range":1,"protocol":"tcp"},{"host_ip":"127.0.0.1","container_port":5000,"host_port":6000,"range":3,"protocol":"udp"},{"host_ip":"::1","container_port":443,"host_port":8443,"range":1,"protocol":"tcp"},{"container_port":9000,"host_port":0,"range":1,"protocol":"tcp"}]}
@@ -76,7 +78,7 @@ struct DockerContainerListParserTests {
         {"Id":"e","Ports":[{"container_port":65535,"host_port":65535,"range":9223372036854775807},{"container_port":-1}]}
         """
         let ports = DockerOutputParser.containers(raw: raw).map(\.ports)
-        #expect(ports.count == 5)
+        try #require(ports.count == 5)
         #expect(ports[0] == [
             "0.0.0.0:8080->80/tcp", "127.0.0.1:6000-6002->5000-5002/udp", "[::1]:8443->443/tcp", "9000/tcp",
         ])
