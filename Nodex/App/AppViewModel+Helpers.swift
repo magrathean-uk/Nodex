@@ -271,8 +271,10 @@ extension AppViewModel {
         )
     }
 
+    /// `cpuTemp` is the reading to show, with the time it was read. The one of another server, still held here
+    /// while a new server is set up, is never used in its place.
     func overviewFromSnapshot(
-        _ snapshot: SystemSnapshot, cpuTemp: Double?
+        _ snapshot: SystemSnapshot, cpuTemp: TemperatureReading?
     ) -> OverviewMetrics {
         OverviewMetrics(
             timestamp: Date(),
@@ -280,7 +282,7 @@ extension AppViewModel {
             cpuCores: snapshot.cpu.perCore.map {
                 CpuCoreLoad(id: $0.id, usagePercent: $0.totalUsage)
             },
-            cpuTemperature: temperatures.cpu,
+            cpuTemperature: cpuTemp,
             load1: snapshot.cpu.load1,
             load5: snapshot.cpu.load5,
             load15: snapshot.cpu.load15,
