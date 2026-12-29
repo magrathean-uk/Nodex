@@ -98,24 +98,6 @@ final class ServerConfigRecord {
     }
 
     convenience init(from config: HostConfig) {
-        var authType = "none"
-        var authKeychainID: String? = nil
-        var keyFilePath: String? = nil
-
-        switch config.authMethod {
-        case .password(let keychainID):
-            authType = "password"
-            authKeychainID = keychainID
-        case .keyFile(let path):
-            authType = "keyFile"
-            keyFilePath = path
-        case .keyData(let keychainID):
-            authType = "keyData"
-            authKeychainID = keychainID
-        case .none:
-            authType = "none"
-        }
-
         self.init(
             id: config.id,
             displayName: config.displayName,
@@ -124,39 +106,67 @@ final class ServerConfigRecord {
             hostname: config.hostname,
             port: config.port,
             username: config.username,
-            authType: authType,
-            authKeychainID: authKeychainID,
-            keyFilePath: keyFilePath,
+            authType: "none",
+            authKeychainID: nil,
+            keyFilePath: nil,
             pollIntervalSeconds: config.pollIntervalSeconds,
             alertLookbackMinutes: config.alertLookbackMinutes,
             publicIPEnabled: config.publicIPEnabled,
             distroRaw: config.distro.rawValue
         )
+        apply(config)
+    }
 
-        if let caps = config.capabilities {
-            self.kernel = caps.kernel
-            self.hasLsblk = caps.hasLsblk
-            self.hasSystemctl = caps.hasSystemctl
-            self.hasJournalctl = caps.hasJournalctl
-            self.hasSudo = caps.hasSudo
-            self.passwordlessSudoDetected = caps.passwordlessSudo
-            self.packageManagerRaw = caps.packageManager?.rawValue
-            self.hasSysstat = caps.hasSysstat
-            self.hasSensors = caps.hasSensors
-            self.hasNvme = caps.hasNvme
-            self.hasEthtool = caps.hasEthtool
-            self.hasDocker = caps.hasDocker
-            self.dockerNeedsSudo = caps.dockerNeedsSudo
-            self.isPodman = caps.isPodman
-            self.hasTmux = caps.hasTmux
-            self.tmuxWorks = caps.tmuxWorks
+    /// Takes over everything a `HostConfig` holds. The creation date and the fields that nothing reads any more are
+    /// not in it and stay as they are.
+    func apply(_ config: HostConfig) {
+        displayName = config.displayName
+        groupName = config.groupName
+        tags = config.tags
+        hostname = config.hostname
+        port = config.port
+        username = config.username
+
+        switch config.authMethod {
+        case .password(let keychainID):
+            (authType, authKeychainID, keyFilePath) = ("password", keychainID, nil)
+        case .keyFile(let path):
+            (authType, authKeychainID, keyFilePath) = ("keyFile", nil, path)
+        case .keyData(let keychainID):
+            (authType, authKeychainID, keyFilePath) = ("keyData", keychainID, nil)
+        case .none:
+            (authType, authKeychainID, keyFilePath) = ("none", nil, nil)
         }
 
-        self.sudoKeychainID = config.sudoKeychainID
-        self.passwordlessSudo = config.passwordlessSudo
-        self.journalUseRoot = config.journalUseRoot
-        self.tmuxEnabled = config.tmuxEnabled
-        self.tmuxSessionName = config.tmuxSessionName
+        pollIntervalSeconds = config.pollIntervalSeconds
+        alertLookbackMinutes = config.alertLookbackMinutes
+        publicIPEnabled = config.publicIPEnabled
+        distroRaw = config.distro.rawValue
+
+        // Without capabilities every one of these goes back to its default: they were never checked.
+        let caps = config.capabilities
+        kernel = caps?.kernel
+        hasLsblk = caps?.hasLsblk ?? false
+        hasSystemctl = caps?.hasSystemctl ?? false
+        hasJournalctl = caps?.hasJournalctl ?? false
+        hasSudo = caps?.hasSudo ?? false
+        passwordlessSudoDetected = caps?.passwordlessSudo ?? false
+        packageManagerRaw = caps?.packageManager?.rawValue
+        hasSysstat = caps?.hasSysstat ?? false
+        hasSensors = caps?.hasSensors ?? false
+        hasNvme = caps?.hasNvme ?? false
+        hasEthtool = caps?.hasEthtool ?? false
+        hasDocker = caps?.hasDocker ?? false
+        dockerNeedsSudo = caps?.dockerNeedsSudo ?? false
+        isPodman = caps?.isPodman ?? false
+        hasTmux = caps?.hasTmux ?? false
+        tmuxWorks = caps?.tmuxWorks ?? false
+
+        sudoKeychainID = config.sudoKeychainID
+        passwordlessSudo = config.passwordlessSudo
+        journalUseRoot = config.journalUseRoot
+        tmuxEnabled = config.tmuxEnabled
+        tmuxSessionName = config.tmuxSessionName
     }
 
     func toHostConfig() -> HostConfig {
