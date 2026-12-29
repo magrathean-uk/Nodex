@@ -177,10 +177,10 @@ struct ServiceJournalView: View {
         }
     }
 
-    /// What came of this read, for the feedback of a pull to refresh; a read that a newer one replaced says nothing.
     @MainActor
     @discardableResult
     private func refresh() async -> RefreshFeedback {
+        // The feedback is about this read; one that a newer read replaced says nothing.
         let read = pager.begin(minutes: Self.windowMinutes, at: Date())
         let result: Result<ServiceJournalPage, any Error>
         do {
