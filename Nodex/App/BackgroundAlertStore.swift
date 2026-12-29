@@ -63,6 +63,22 @@ enum BackgroundAlertStore {
         loadConfig().serverIDs.contains(serverID)
     }
 
+    /// The Background Checks list. The configuration is read once for the whole list and kept only for this call,
+    /// so the next list sees a toggle or a deleted server. Checks and deliveries ask `isEnabled` afresh instead.
+    static func reports(
+        of servers: [(id: UUID, name: String)], state: BackgroundAlertState, rows: [HealthWidgetRow],
+        enabled: Set<UUID>? = nil, now: Date
+    ) -> [BackgroundCheckReport] {
+        let enabled = enabled ?? Set(loadConfig().serverIDs)
+        let rowByServer = Dictionary(rows.map { ($0.serverID, $0) }, uniquingKeysWith: { first, _ in first })
+        return BackgroundCheckReport.ordered(
+            servers.map { server in
+                BackgroundCheckReport.make(
+                    serverID: server.id, serverName: server.name, isEnabled: enabled.contains(server.id), state: state,
+                    row: rowByServer[server.id], now: now)
+            })
+    }
+
     static func setEnabled(_ enabled: Bool, serverID: UUID) {
         updateConfig { config in
             var ids = Set(config.serverIDs)

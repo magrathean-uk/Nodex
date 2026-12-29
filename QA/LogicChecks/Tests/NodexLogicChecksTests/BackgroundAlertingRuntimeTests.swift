@@ -384,6 +384,73 @@ struct BackgroundAlertingRuntimeTests {
         #expect(output.contains("gone false"), "\(output)")
     }
 
+    /// The Background Checks list decodes the configuration once however many servers it names, and gives the same
+    /// reports in the same order as asking for every server. The next list sees toggles and deleted servers.
+    @Test func theReportListReadsTheConfigurationOnce() throws {
+        let output = try runStore(#"""
+            final class CountingDefaults: UserDefaults {
+                var configReads = 0
+                override func data(forKey defaultName: String) -> Data? {
+                    if defaultName == BackgroundAlertStore.configKey { configReads += 1 }
+                    return super.data(forKey: defaultName)
+                }
+            }
+            let defaults = CountingDefaults(suiteName: suiteName)!
+            BackgroundAlertStore.defaults = defaults
+            let now = Date()
+            var servers: [(id: UUID, name: String)] = ["d", "b", "e", "a", "c"].map { (UUID(), $0) }
+            let ids = servers.map { $0.id }
+            var state = BackgroundAlertState()
+            for id in ids {
+                state.lastCheckedAt[id] = now
+                state.rulesCheckedAt[id] = now
+            }
+            state.firing[ids[2]] = ["x": FiringAlert(ruleID: UUID(), title: "X", severity: .critical)]
+            // The first server has two rows, and the first of them counts. The last server has none.
+            let rows = [(0, HealthWidgetStatus.clear), (1, .clear), (0, .critical), (2, .critical), (3, .clear)].map {
+                HealthWidgetRow(serverID: ids[$0.0], checkedAt: now, status: $0.1, partial: false)
+            }
+            func show(_ label: String) {
+                defaults.configReads = 0
+                let list = BackgroundAlertStore.reports(of: servers, state: state, rows: rows, now: now)
+                let reads = defaults.configReads
+                let oneByOne = BackgroundCheckReport.ordered(servers.map { server in
+                    .make(
+                        serverID: server.id, serverName: server.name,
+                        isEnabled: BackgroundAlertStore.isEnabled(serverID: server.id), state: state,
+                        row: rows.first { $0.serverID == server.id }, now: now)
+                })
+                let text = list.map { "\($0.serverName)=\($0.status)" }.joined(separator: " ")
+                print(label, "reads", reads, "same", list == oneByOne, text)
+            }
+            show("missing")
+            let older = ids[0...2].map { "\"\($0.uuidString)\"" }.joined(separator: ",")
+            defaults.set(
+                Data("{\"serverIDs\":[\(older)],\"notifyRecoveries\":true}".utf8),
+                forKey: BackgroundAlertStore.configKey)
+            show("older")
+            BackgroundAlertStore.setAlertsWhenPrivateHostIsSilent(true, serverID: ids[0])
+            BackgroundAlertStore.setEnabled(true, serverID: ids[4])
+            show("current")
+            BackgroundAlertStore.setEnabled(false, serverID: ids[1])
+            show("toggled")
+            BackgroundAlertStore.removeServers([ids[2]])
+            servers.remove(at: 2)
+            show("deleted")
+            """#)
+        let lines = output.split(separator: "\n").map(String.init)
+        #expect(lines == [
+            "missing reads 1 same true a=off b=off c=off d=off e=off",
+            "older reads 1 same true e=findings(NodexCore.HealthRuleSeverity.critical) b=clear d=clear a=off c=off",
+            "current reads 1 same true e=findings(NodexCore.HealthRuleSeverity.critical) c=incomplete b=clear d=clear a=off",
+            "toggled reads 1 same true e=findings(NodexCore.HealthRuleSeverity.critical) c=incomplete d=clear a=off b=off",
+            "deleted reads 1 same true c=incomplete d=clear a=off b=off",
+        ], "\(output)")
+        let view = try stripped("Nodex/UI/Screens/Settings/Tools/BackgroundChecksView.swift")
+        #expect(view.contains("BackgroundAlertStore.reports("))
+        #expect(!view.contains("isEnabled(serverID:"), "the list asks for no server on its own")
+    }
+
     /// 1, recovery half: a cancel between two recoveries leaves the second one
     /// firing, so its delivered notification is cleared on the next cycle.
     @Test func cancelBetweenRecoveriesKeepsTheUnclearedOneFiring() throws {

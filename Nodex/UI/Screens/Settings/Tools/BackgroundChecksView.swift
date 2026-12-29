@@ -72,13 +72,8 @@ struct BackgroundChecksView: View {
         let enabled = Set(BackgroundAlertStore.loadConfig().serverIDs)
         let servers = watchedServers
         shown = Shown(
-            reports: BackgroundCheckReport.ordered(
-                servers.map { server in
-                    BackgroundCheckReport.make(
-                        serverID: server.id, serverName: server.displayName,
-                        isEnabled: enabled.contains(server.id), state: state,
-                        row: rows.first { $0.serverID == server.id }, now: now)
-                }),
+            reports: BackgroundAlertStore.reports(
+                of: servers.map { ($0.id, $0.displayName) }, state: state, rows: rows, enabled: enabled, now: now),
             date: now)
         return servers.compactMap {
             BackgroundCheckReport.nextChange(
