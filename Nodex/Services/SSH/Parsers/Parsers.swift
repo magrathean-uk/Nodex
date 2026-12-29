@@ -726,13 +726,9 @@ internal enum Parsers {
                 id: s.id,
                 name: s.name,
                 cpuPercent: s.cpuPercent,
-                memUsageBytes: s.memUsageBytes,
-                memLimitBytes: s.memLimitBytes,
                 memPercent: s.memPercent,
                 netRxBytes: s.netRxBytes,
                 netTxBytes: s.netTxBytes,
-                blockReadBytes: s.blockReadBytes,
-                blockWriteBytes: s.blockWriteBytes,
                 pids: s.pids
             )
         }

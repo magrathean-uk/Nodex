@@ -1,6 +1,25 @@
 import SwiftUI
 import NodexCore
 
+/// The container as one pass of the detail shows it, from one look through the list.
+struct ContainerDetailPresentation {
+    /// The listed container, so state and actions follow the refreshed list; the one that was opened when it is gone.
+    let container: DockerContainer
+    let binding: ContainerDetailBinding
+    let stats: DockerContainerStats?
+
+    init(
+        initial: DockerContainer, boundServerID: UUID, selectedServerID: UUID,
+        listed: some Sequence<DockerContainer>, stats: [String: DockerContainerStats]
+    ) {
+        let live = listed.first { $0.id == initial.id }
+        container = live ?? initial
+        binding = .resolve(
+            boundServerID: boundServerID, selectedServerID: selectedServerID, containerListed: live != nil)
+        self.stats = stats[container.id] ?? stats[container.shortID]
+    }
+}
+
 // MARK: - Container Detail View
 
 struct DockerContainerDetailView: View {
@@ -29,21 +48,16 @@ struct DockerContainerDetailView: View {
         self.onConfirmationCancelled = onConfirmationCancelled
     }
 
-    private var liveContainer: DockerContainer? {
-        viewModel.dockerContainers.first { $0.id == initialContainer.id }
-    }
-
-    /// The listed container on the bound server, so state and actions follow the refreshed list.
-    private var container: DockerContainer { liveContainer ?? initialContainer }
-
-    private var binding: ContainerDetailBinding {
-        .resolve(
-            boundServerID: serverID, selectedServerID: viewModel.hostConfig.id,
-            containerListed: liveContainer != nil)
+    /// Everything the screen shows of the container comes from one of these per pass. An action takes a new one when it
+    /// is tapped, because the list may have changed since.
+    private var current: ContainerDetailPresentation {
+        ContainerDetailPresentation(
+            initial: initialContainer, boundServerID: serverID, selectedServerID: viewModel.hostConfig.id,
+            listed: viewModel.dockerContainers, stats: viewModel.dockerStats)
     }
 
     /// What the list says about the last action that succeeded here; confirmed while there is none.
-    private var verification: ContainerActionVerification {
+    private func verification(of container: DockerContainer) -> ContainerActionVerification {
         guard let action = lastSucceededAction,
             let endedAt = viewModel.containerActionEnd(containerID: container.id, serverID: serverID)
         else { return .confirmed }
@@ -51,24 +65,23 @@ struct DockerContainerDetailView: View {
             after: action, endedAt: endedAt, listReadAt: viewModel.dockerListedAt, listedRunning: container.isRunning)
     }
 
-    var stats: DockerContainerStats? {
-        viewModel.dockerStats[container.id] ?? viewModel.dockerStats[container.shortID]
-    }
-
     var body: some View {
+        let shown = current
+        let container = shown.container
+        let binding = shown.binding
         NavigationStack {
             ScreenScaffold {
                 staleCard
-                statusCard
-                if let s = stats {
+                statusCard(container)
+                if let s = shown.stats {
                     statsCard(s)
                 } else if container.isRunning, let error = viewModel.dockerStatsError {
                     Card(title: "Resources") {
                         CardRow(title: "Statistics unavailable", subtitle: error)
                     }
                 }
-                if !container.ports.isEmpty { portsCard }
-                actionsCard
+                if !container.ports.isEmpty { portsCard(container) }
+                actionsCard(container)
                 Card(title: "Alerts") {
                     AlertRuleToggle(
                         subject: .container(container.name), serverID: serverID, runsAsRoot: container.runsAsRoot)
@@ -128,7 +141,7 @@ struct DockerContainerDetailView: View {
                 Text(actionFailure?.message ?? "")
             }
             .confirmationDialog(
-                shortcutConfirmationTitle,
+                shortcutConfirmation(for: container)?.title ?? "Run Shortcut Action",
                 isPresented: Binding(
                     get: { shortcutActionConfirmation != nil },
                     set: { if !$0 { shortcutActionConfirmation = nil } }
@@ -145,7 +158,7 @@ struct DockerContainerDetailView: View {
                     shortcutActionConfirmation = nil
                 }
             } message: {
-                Text(shortcutConfirmation?.message ?? "")
+                Text(shortcutConfirmation(for: container)?.message ?? "")
             }
         }
     }
@@ -176,7 +189,7 @@ struct DockerContainerDetailView: View {
         date.formatted(date: .omitted, time: .standard)
     }
 
-    private var statusCard: some View {
+    private func statusCard(_ container: DockerContainer) -> some View {
         Card(title: "Status") {
             CardRow(
                 title: "State",
@@ -253,7 +266,7 @@ struct DockerContainerDetailView: View {
         return "\(reading(received)) / \(reading(sent))"
     }
 
-    private var portsCard: some View {
+    private func portsCard(_ container: DockerContainer) -> some View {
         Card(title: "Ports") {
             ForEach(Array(container.ports.enumerated()), id: \.offset) { index, port in
                 CardRow(title: port, leadingIcon: "network", leadingIconColor: DS.textSecondary)
@@ -400,10 +413,10 @@ struct DockerContainerDetailView: View {
     /// The action that waits for its outcome on this server, also one that was sent before this detail opened.
     private var runningAction: RunningAction? { viewModel.runningActions.action(on: serverID) }
 
-    private var actionsCard: some View {
+    private func actionsCard(_ container: DockerContainer) -> some View {
         Card(title: "Actions") {
             if let runningAction, actionInProgress == nil { RunningActionRow(running: runningAction) }
-            verificationRow
+            verificationRow(container)
             ForEach(DockerCommandPolicy.actions(forState: container.status.rawValue), id: \.self) { action in
                 actionRow(
                     title: action.displayName, icon: actionIcon(action), color: actionColor(action),
@@ -421,9 +434,9 @@ struct DockerContainerDetailView: View {
     }
 
     @ViewBuilder
-    private var verificationRow: some View {
+    private func verificationRow(_ container: DockerContainer) -> some View {
         if let action = lastSucceededAction {
-            switch verification {
+            switch verification(of: container) {
             case .confirmed:
                 EmptyView()
             case .waiting:
@@ -485,6 +498,7 @@ struct DockerContainerDetailView: View {
 
     /// Stop, restart and remove require confirmation; start and resume run at once.
     private func requestAction(_ action: DockerCommandAction) {
+        let container = current.container
         switch containerRoute(for: action) {
         case .confirm(let confirmation):
             pendingDestructiveAction = DestructiveDockerAction(
@@ -496,7 +510,7 @@ struct DockerContainerDetailView: View {
 
     private func containerRoute(for action: DockerCommandAction) -> ActionConfirmationPolicy.Route {
         ActionConfirmationPolicy.containerRoute(
-            action: action, container: container.ownedName, server: serverName)
+            action: action, container: current.container.ownedName, server: serverName)
     }
 
     private var serverName: String {
@@ -536,7 +550,7 @@ struct DockerContainerDetailView: View {
         if case .success = result, action != .remove {
             // Show the refreshed state; if the list does not show the change yet, look once more.
             lastSucceededAction = action
-            if verification != .confirmed {
+            if verification(of: current.container) != .confirmed {
                 try? await Task.sleep(for: .seconds(2))
                 await viewModel.refreshDockerNow()
             }
@@ -545,14 +559,12 @@ struct DockerContainerDetailView: View {
     }
 
     /// The dialog for an action that a tap runs at once, when it comes from a Shortcut.
-    private var shortcutConfirmation: ActionConfirmation? {
+    private func shortcutConfirmation(for container: DockerContainer) -> ActionConfirmation? {
         shortcutActionConfirmation.map {
             ActionConfirmationPolicy.shortcut(
                 action: $0.displayName, target: container.ownedName, server: serverName)
         }
     }
-
-    private var shortcutConfirmationTitle: String { shortcutConfirmation?.title ?? "Run Shortcut Action" }
 
     private var actionFailureTitle: String { actionFailure?.title ?? "Container action failed" }
 
@@ -582,7 +594,7 @@ struct DockerContainerDetailView: View {
     private func loadActivity() async {
         let window = activitySelection.window(now: Date())
         let request = activityModel.begin(window: window)
-        let result = await viewModel.fetchDockerTimeline(containerID: container.id, window: window)
+        let result = await viewModel.fetchDockerTimeline(containerID: initialContainer.id, window: window)
         guard !Task.isCancelled else {
             activityModel.abandon(request)
             return
@@ -598,7 +610,7 @@ struct DockerContainerDetailView: View {
     private func armPendingShortcutActionIfNeeded() {
         guard let pending = viewModel.pendingContainerRoute else { return }
         guard IntentRouteArming.isCurrent(routeServerID: pending.serverID, selected: viewModel.selectedServerID) else { return }
-        guard container.isMeant(by: pending.containerID) else { return }
+        guard current.container.isMeant(by: pending.containerID) else { return }
         guard let actionIdentifier = pending.actionIdentifier,
               let action = DockerCommandAction(rawValue: actionIdentifier)
         else {

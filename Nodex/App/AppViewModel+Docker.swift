@@ -242,13 +242,10 @@ extension AppViewModel {
         _ id: String, _ name: String, cpu: Double, memoryMiB: Int64, limitMiB: Int64, receivedKiB: Int64,
         sentKiB: Int64, pids: Int
     ) -> DockerContainerStats {
-        let mebibyte: Int64 = 1_048_576
         let kibibyte: Int64 = 1_024
         return DockerContainerStats(
-            id: id, name: name, cpuPercent: cpu, memUsageBytes: memoryMiB * mebibyte,
-            memLimitBytes: limitMiB * mebibyte, memPercent: Double(memoryMiB) / Double(limitMiB) * 100,
-            netRxBytes: receivedKiB * kibibyte, netTxBytes: sentKiB * kibibyte, blockReadBytes: 0,
-            blockWriteBytes: 0, pids: pids)
+            id: id, name: name, cpuPercent: cpu, memPercent: Double(memoryMiB) / Double(limitMiB) * 100,
+            netRxBytes: receivedKiB * kibibyte, netTxBytes: sentKiB * kibibyte, pids: pids)
     }
 
     /// The demo has no server to read again, so an action changes the simulated row itself.
