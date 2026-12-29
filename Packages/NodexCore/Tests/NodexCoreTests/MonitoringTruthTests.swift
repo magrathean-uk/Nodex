@@ -211,9 +211,18 @@ struct MonitoringTruthTests {
         #expect(checked.notConnected.first?.worst == FleetWorstReading(kind: .disk, value: 30))
         index.setReadings(readings(age: 7200), for: other.id)
 
-        // After a switch the cached summary must not keep the earlier answer.
-        let switched = index.board(filter: .all, now: t0, pollInterval: 10, polledServerIDs: [other.id]).total
-        #expect(switched.exceptions.map(\.serverID) == [other.id])
-        #expect(switched.coverage.isMissingPolledReading)
+        // After a switch the cached summary must not keep the earlier answer. The restored reading emptied the
+        // cache, so the board is read once more: the switch is then the only change.
+        #expect(index.board(filter: .all, now: t0, pollInterval: 10, polledServerIDs: [open.id]).total == board)
+        let computed = index.groupComputeCount
+        _ = index.board(filter: .all, now: t0, pollInterval: 10, polledServerIDs: [open.id])
+        #expect(index.groupComputeCount == computed, "the summary comes from the cache")
+        let switched = index.board(filter: .all, now: t0, pollInterval: 10, polledServerIDs: [other.id])
+        let rebuilt = FleetSummaryIndex(members: [open, other])
+        rebuilt.setReadings(readings(age: 2), for: open.id)
+        rebuilt.setReadings(readings(age: 7200), for: other.id)
+        #expect(switched == rebuilt.board(filter: .all, now: t0, pollInterval: 10, polledServerIDs: [other.id]))
+        #expect(switched.total.exceptions.map(\.serverID) == [other.id])
+        #expect(switched.total.coverage.isMissingPolledReading)
     }
 }
