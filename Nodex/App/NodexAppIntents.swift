@@ -65,6 +65,11 @@ struct NodexIntentRoute: Codable, Equatable {
     var alertFindingID: String? = nil
 }
 
+/// The one route that waits to be opened. Shortcuts, notifications and the widget write it. All of it runs on the main
+/// actor, so nothing comes between reading the slot and emptying it, and taking one route never removes a newer one.
+/// A lock would not do: UserDefaults reports a change to SwiftUI before the write returns, and SwiftUI may then wait
+/// for the main thread, which could be waiting for that lock.
+@MainActor
 enum NodexIntentRouteStore {
     static func queue(_ route: NodexIntentRoute) {
         guard let data = try? JSONEncoder().encode(route) else { return }
@@ -76,14 +81,37 @@ enum NodexIntentRouteStore {
     }
 
     static func consume() -> NodexIntentRoute? {
-        guard
-            let data = NodexSystemSurfaceStorage.defaults.data(forKey: AppViewModel.userDefaultsIntentRouteKey),
-            let route = try? JSONDecoder().decode(NodexIntentRoute.self, from: data)
-        else {
-            return nil
-        }
-        NodexSystemSurfaceStorage.defaults.removeObject(forKey: AppViewModel.userDefaultsIntentRouteKey)
+        let route = pending()
+        if route != nil { empty() }
         return route
+    }
+
+    /// Drops a route that can act on a server. An opened alert only shows its server and finding, so it stays.
+    static func dropAction() {
+        if let route = pending(), route.alertFindingID == nil { empty() }
+    }
+
+    private static func pending() -> NodexIntentRoute? {
+        NodexSystemSurfaceStorage.defaults.data(forKey: AppViewModel.userDefaultsIntentRouteKey)
+            .flatMap { try? JSONDecoder().decode(NodexIntentRoute.self, from: $0) }
+    }
+
+    private static func empty() {
+        NodexSystemSurfaceStorage.defaults.removeObject(forKey: AppViewModel.userDefaultsIntentRouteKey)
+    }
+}
+
+/// The order in which Shortcuts lists services and containers: by server, then by name, both without case. The
+/// identifier settles what is left, so the same entries always come in the same order.
+enum NodexShortcutCatalogOrder {
+    typealias Key = (server: String, name: String, id: String)
+
+    static func precedes(_ lhs: Key, _ rhs: Key) -> Bool {
+        for (left, right) in [(lhs.server, rhs.server), (lhs.name, rhs.name)] {
+            let order = left.localizedCaseInsensitiveCompare(right)
+            if order != .orderedSame { return order == .orderedAscending }
+        }
+        return lhs.id < rhs.id
     }
 }
 
@@ -448,11 +476,8 @@ struct NodexServiceQuery: EntityStringQuery {
         _ lhs: NodexShortcutServiceCatalogEntry,
         _ rhs: NodexShortcutServiceCatalogEntry
     ) -> Bool {
-        if lhs.serverDisplayName != rhs.serverDisplayName {
-            return lhs.serverDisplayName.localizedCaseInsensitiveCompare(rhs.serverDisplayName) == .orderedAscending
-        }
-
-        return lhs.unitName.localizedCaseInsensitiveCompare(rhs.unitName) == .orderedAscending
+        NodexShortcutCatalogOrder.precedes(
+            (lhs.serverDisplayName, lhs.unitName, lhs.id), (rhs.serverDisplayName, rhs.unitName, rhs.id))
     }
 }
 
@@ -544,11 +569,8 @@ struct NodexContainerQuery: EntityStringQuery {
         _ lhs: NodexShortcutContainerCatalogEntry,
         _ rhs: NodexShortcutContainerCatalogEntry
     ) -> Bool {
-        if lhs.serverDisplayName != rhs.serverDisplayName {
-            return lhs.serverDisplayName.localizedCaseInsensitiveCompare(rhs.serverDisplayName) == .orderedAscending
-        }
-
-        return lhs.containerName.localizedCaseInsensitiveCompare(rhs.containerName) == .orderedAscending
+        NodexShortcutCatalogOrder.precedes(
+            (lhs.serverDisplayName, lhs.containerName, lhs.id), (rhs.serverDisplayName, rhs.containerName, rhs.id))
     }
 }
 
@@ -569,7 +591,7 @@ struct OpenNodexTabIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult {
-        NodexIntentRouteStore.queue(
+        await NodexIntentRouteStore.queue(
             NodexIntentRoute(
                 tabIdentifier: tab.rawValue,
                 serverID: nil,
@@ -609,7 +631,7 @@ struct OpenServerInNodexIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult {
-        NodexIntentRouteStore.queue(
+        await NodexIntentRouteStore.queue(
             NodexIntentRoute(
                 tabIdentifier: tab.rawValue,
                 serverID: server.id,
@@ -634,7 +656,7 @@ struct RefreshCurrentServerIntent: AppIntent {
     static let supportedModes: IntentModes = .foreground(.immediate)
 
     func perform() async throws -> some IntentResult {
-        NodexIntentRouteStore.queue(
+        await NodexIntentRouteStore.queue(
             NodexIntentRoute(
                 tabIdentifier: NodexTabIntentValue.overview.rawValue,
                 serverID: nil,
@@ -669,7 +691,7 @@ struct RefreshServerInNodexIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult {
-        NodexIntentRouteStore.queue(
+        await NodexIntentRouteStore.queue(
             NodexIntentRoute(
                 tabIdentifier: NodexTabIntentValue.overview.rawValue,
                 serverID: server.id,
@@ -704,7 +726,7 @@ struct OpenServiceInNodexIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult {
-        NodexIntentRouteStore.queue(
+        await NodexIntentRouteStore.queue(
             NodexIntentRoute(
                 tabIdentifier: NodexTabIntentValue.services.rawValue,
                 serverID: service.serverID,
@@ -738,7 +760,7 @@ struct OpenContainerInNodexIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult {
-        NodexIntentRouteStore.queue(
+        await NodexIntentRouteStore.queue(
             NodexIntentRoute(
                 tabIdentifier: NodexTabIntentValue.docker.rawValue,
                 serverID: container.serverID,
@@ -778,7 +800,7 @@ struct RunServiceActionInNodexIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult {
-        NodexIntentRouteStore.queue(
+        await NodexIntentRouteStore.queue(
             NodexIntentRoute(
                 tabIdentifier: NodexTabIntentValue.services.rawValue,
                 serverID: service.serverID,
@@ -818,7 +840,7 @@ struct RunContainerActionInNodexIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult {
-        NodexIntentRouteStore.queue(
+        await NodexIntentRouteStore.queue(
             NodexIntentRoute(
                 tabIdentifier: NodexTabIntentValue.docker.rawValue,
                 serverID: container.serverID,
@@ -852,7 +874,7 @@ struct RunHealthChecksInNodexIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult {
-        NodexIntentRouteStore.queue(
+        await NodexIntentRouteStore.queue(
             NodexIntentRoute(
                 tabIdentifier: NodexTabIntentValue.settings.rawValue,
                 serverID: server.id,
@@ -886,7 +908,7 @@ struct OpenLogsInNodexIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult {
-        NodexIntentRouteStore.queue(
+        await NodexIntentRouteStore.queue(
             NodexIntentRoute(
                 tabIdentifier: NodexTabIntentValue.settings.rawValue,
                 serverID: server.id,
@@ -920,7 +942,7 @@ struct RunUptimeChecksInNodexIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult {
-        NodexIntentRouteStore.queue(
+        await NodexIntentRouteStore.queue(
             NodexIntentRoute(
                 tabIdentifier: NodexTabIntentValue.settings.rawValue,
                 serverID: server.id,
@@ -960,7 +982,7 @@ struct CreateSupportBundleInNodexIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult {
-        NodexIntentRouteStore.queue(
+        await NodexIntentRouteStore.queue(
             NodexIntentRoute(
                 tabIdentifier: NodexTabIntentValue.settings.rawValue,
                 serverID: server.id,

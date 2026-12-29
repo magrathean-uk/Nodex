@@ -88,7 +88,7 @@ struct ContentGate: View {
                 }
             case .inactive, .background:
                 // Whoever queued it under the lock left without unlocking.
-                if phase == .background, appLock.isLocked { dropQueuedAction() }
+                if phase == .background, appLock.isLocked { NodexIntentRouteStore.dropAction() }
                 appLock.sceneDidLeaveActive(toBackground: phase == .background, at: .now)
             @unknown default:
                 break
@@ -177,13 +177,6 @@ struct ContentGate: View {
         }
     }
 
-    /// A queued Shortcut can act on a server; an opened alert only shows its server and finding, so it waits.
-    private func dropQueuedAction() {
-        if let route = NodexIntentRouteStore.consume(), route.alertFindingID != nil {
-            NodexIntentRouteStore.queue(route)
-        }
-    }
-
     private func authenticateAppLock() {
         guard appLockEnabled else {
             appLock.setEnabled(false, at: .now)
@@ -217,7 +210,7 @@ struct ContentGate: View {
                     // An interruption by the system is no such refusal and keeps it.
                     switch (authError as? LAError)?.code {
                     case .userCancel:
-                        dropQueuedAction()
+                        NodexIntentRouteStore.dropAction()
                     case .authenticationFailed:
                         _ = NodexIntentRouteStore.consume()
                     default:

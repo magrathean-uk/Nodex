@@ -68,13 +68,26 @@ struct ShortcutCatalogueTests {
         return output.split(whereSeparator: \.isNewline).map(String.init)
     }
 
-    /// The load publishes a catalogue without a selection first, so the stored one has to be read before it.
+    /// The stored selection comes from the last publication, so a launch must not publish one without it.
     @Test(.timeLimit(.minutes(5)))
     func relaunchReturnsToTheServerThatWasSelected() throws {
         let lines = try Self.output.get()
         #expect(lines.contains("first-launch=lab-1"))
         #expect(lines.contains("relaunch=lab-2"))
         #expect(lines.contains("relaunch-after-deletion=lab-1"))
+    }
+
+    /// Each announcement makes the system read the names of the Shortcuts again.
+    @Test(.timeLimit(.minutes(5)))
+    func aLaunchAnnouncesOnceAndLaterSelectionsAreStillPublished() throws {
+        let lines = try Self.output.get()
+        for line in [
+            "launch restored announced=1 stored=lab-2", "launch deleted announced=1 stored=lab-1",
+            "launch empty announced=1 stored=none", "launch old-demo announced=1 stored=lab-1",
+            "selected-later announced=1 stored=lab-1",
+        ] {
+            #expect(lines.contains(line), "missing \(line) in \(lines)")
+        }
     }
 
     @Test(.timeLimit(.minutes(5)))
@@ -246,7 +259,11 @@ struct ShortcutCatalogueTests {
         func setModelContext(_ context: ModelContext) {}
         func load() {}
         func server(for id: UUID) -> HostConfig? { servers.first { $0.id == id } }
-        func removeUntouchedFixture(_ fixture: HostConfig, metricsStore: MetricsStore) -> Bool { false }
+        func removeUntouchedFixture(_ fixture: HostConfig, metricsStore: MetricsStore) -> Bool {
+            guard servers.contains(fixture) else { return false }
+            servers.removeAll { $0 == fixture }
+            return true
+        }
     }
 
     enum NodexAppShortcuts {
@@ -299,6 +316,31 @@ struct ShortcutCatalogueTests {
     let relaunch = launch([first, second])
     print("relaunch=\(relaunch.selectedName)")
     print("relaunch-after-deletion=\(launch([first]).selectedName)")
+
+    // How often a launch tells the system, and the selection that it stores for the next one.
+    func countLaunch(_ label: String, _ servers: [HostConfig], selected: HostConfig, before: UUID? = nil) -> AppViewModel {
+        NodexSystemSurfaceStorage.defaults.set(selected.id.uuidString, forKey: NodexSystemSurfaceStorage.selectedServerIDKey)
+        let model = AppViewModel(servers: servers)
+        if let before { model.selectedServerID = before }
+        NodexAppShortcuts.announced = 0
+        model.setModelContext(ModelContext())
+        showStored("launch \(label)", servers)
+        return model
+    }
+    func showStored(_ label: String, _ servers: [HostConfig]) {
+        let stored = NodexShortcutServerCatalogStore.selectedServerID()
+        let name = servers.first { $0.id == stored }?.displayName ?? "none"
+        print("\(label) announced=\(NodexAppShortcuts.announced) stored=\(name)")
+    }
+    let restored = countLaunch("restored", [first, second], selected: second)
+    NodexAppShortcuts.announced = 0
+    restored.selectedServerID = first.id
+    showStored("selected-later", [first, second])
+    _ = countLaunch("deleted", [first], selected: second)
+    _ = countLaunch("empty", [], selected: second)
+    // An older build left its demo server saved and selected.
+    let demo = AppViewModel.demoServerConfig
+    _ = countLaunch("old-demo", [demo, first], selected: first, before: demo.id)
 
     /// Whether the listing reached the store, whose copy is removed first, and how often the system was told.
     func list(_ names: [String], in model: AppViewModel, _ label: String) {

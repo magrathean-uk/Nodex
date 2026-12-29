@@ -215,13 +215,13 @@ extension AppViewModel {
         updateSystemSurfaceCatalog()
     }
 
+    /// Publishes nothing: the selection is not restored yet (`setModelContext`).
     func loadServers() {
         serverStore.load()
         serversLoadFailed = serverStore.loadFailed
         guard !serversLoadFailed else { return }
         servers = serverStore.servers
         favoriteServerIDs = serverStore.favoriteServerIDs
-        updateSystemSurfaceCatalog()
     }
 
     /// Retry on the screen that says the saved servers could not be read.
@@ -234,27 +234,29 @@ extension AppViewModel {
     func setModelContext(_ context: ModelContext) {
         self.modelContext = context
         serverStore.setModelContext(context)
-        // The stored selection is read first, because loading publishes the catalogue without one.
-        let lastSelectedID = NodexShortcutServerCatalogStore.selectedServerID()
         loadServers()
         guard !serversLoadFailed else { return }
         // Demo mode continues only while the saved demo row is exactly the fixture.
         if isDemoMode && serverStore.server(for: Self.demoServerConfig.id) != Self.demoServerConfig {
             isDemoMode = false
         }
+        var selection = selectedServerID
         // Older builds left the demo server saved after Exit; drop it while it is untouched.
         if !isDemoMode,
             serverStore.removeUntouchedFixture(Self.demoServerConfig, metricsStore: metricsStore)
         {
             servers = serverStore.servers
             favoriteServerIDs = serverStore.favoriteServerIDs
-            if selectedServerID == Self.demoServerConfig.id {
-                selectedServerID = nil
+            if selection == Self.demoServerConfig.id {
+                selection = nil
             }
         }
-        if selectedServerID == nil {
-            selectedServerID = (servers.first(where: { $0.id == lastSelectedID }) ?? servers.first)?.id
+        if selection == nil {
+            let lastSelectedID = NodexShortcutServerCatalogStore.selectedServerID()
+            selection = (servers.first(where: { $0.id == lastSelectedID }) ?? servers.first)?.id
         }
+        // The first publication of this launch, with the servers and the selection as they stay.
+        selectedServerID = selection
         updateSystemSurfaceCatalog()
     }
 
