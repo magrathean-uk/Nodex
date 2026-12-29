@@ -208,12 +208,7 @@ enum KeychainHelper {
             SimulatorSecretStoragePolicy.warningText
 
         static func backend(isUITest: Bool) -> SimulatorCredentialFallbackBackend {
-            switch SimulatorSecretStoragePolicy.storage(
-                for: SimulatorSecretStorageContext(
-                    isUITest: isUITest,
-                    hasUserDefaultsValue: false
-                )
-            ) {
+            switch SimulatorSecretStoragePolicy.storage(isUITest: isUITest) {
             case .inMemoryFallback:
                 return .inMemory
             case .userDefaultsFallback:
