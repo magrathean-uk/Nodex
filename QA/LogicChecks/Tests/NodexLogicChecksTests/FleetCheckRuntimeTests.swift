@@ -145,7 +145,13 @@ struct FleetCheckRuntimeTests {
             var autoConnect = true
             var fleetCheck = FleetCheckTracker()
             var fleetCheckTask: Task<Void, Never>?
-            func connectionIssue(for server: HostConfig) -> String? { nil }
+            /// Each look at a credential, by host name; the app's own reads the Keychain here.
+            var credentialLooks: [String] = []
+            var withoutCredential: Set<UUID> = []
+            func connectionIssue(for server: HostConfig) -> String? {
+                credentialLooks.append(server.hostname)
+                return withoutCredential.contains(server.id) ? "Saved credentials are missing." : nil
+            }
             func stopForHostKeyFailure(_ error: Error, serverID: UUID) { print("stopped the selected server") }
             /// Names the slot, as the app's hash does.
             static func signInMarker(for host: HostConfig) -> String {
@@ -294,6 +300,56 @@ struct FleetCheckRuntimeTests {
         #expect(lines.contains("asked ok-last"), "\(lines)")
         #expect(lines.contains("reason Host key changed"), "\(lines)")
         #expect(lines.contains("automatic 3"), "\(lines)")
+    }
+
+    /// The Keychain is asked only about a server that is due: not with Auto-connect off, not again within two minutes
+    /// and not for a server whose sign-in stands refused, which still says why it is skipped.
+    @Test(.timeLimit(.minutes(5)))
+    func credentialsAreLookedUpOnlyForServersThatAreDue() throws {
+        let lines = try run("""
+            func looks(_ model: AppViewModel) -> String {
+                defer { model.credentialLooks = [] }
+                return model.credentialLooks.isEmpty ? "none" : model.credentialLooks.joined(separator: ",")
+            }
+            let model = AppViewModel(["ok-1", "ok-held"])
+            model.sshClient.hold(model.servers[1].id, after: .hostKeyMismatch(host: "ok-held"))
+            model.autoConnect = false
+            await model.check()
+            print("off", looks(model), model.contacts.isEmpty, model.reason(1))
+            model.autoConnect = true
+            await model.check()
+            print("due", looks(model), model.contacts)
+            await model.check()
+            print("recent", looks(model), model.contacts)
+            await model.check(userAsked: true)
+            print("refresh", looks(model), model.contacts)
+            model.withoutCredential = [model.servers[0].id]
+            await model.check(userAsked: true)
+            print("missing", looks(model), model.contacts)
+            """)
+        #expect(lines.contains("off none true Host key changed"), "\(lines)")
+        #expect(lines.contains("due ok-1,ok-1 ok-1"), "once to join the queue and once before its turn: \(lines)")
+        #expect(lines.contains("recent none ok-1"), "\(lines)")
+        #expect(lines.contains("refresh ok-1,ok-1 ok-1,ok-1"), "\(lines)")
+        #expect(lines.contains("missing ok-1 ok-1,ok-1"), "\(lines)")
+    }
+
+    /// The credential of a server that waits in the queue is looked at again right before its turn.
+    @Test(.timeLimit(.minutes(5)))
+    func aCredentialEditedInTheQueueCountsAtItsTurn() throws {
+        let lines = try run("""
+            let model = AppViewModel(["ok-1", "ok-2", "ok-3", "ok-removed", "wrong-old"])
+            model.sshClient.isAnswering = false
+            model.refreshFleetReadings()
+            await waitUntil("three are asked") { model.sshClient.offered.count == 3 }
+            model.withoutCredential = [model.servers[3].id]
+            model.servers[4].hostname = "ok-new"
+            model.servers[4].authMethod = .password("slot-b")
+            model.sshClient.isAnswering = true
+            await model.fleetCheckTask?.value
+            print("asked", model.sshClient.contacts.dropFirst(3).joined(separator: ","))
+            """)
+        #expect(lines.contains("asked ok-new"), "\(lines)")
     }
 
     /// What arrives after a deletion, a reset or a new credential is about something that is gone.

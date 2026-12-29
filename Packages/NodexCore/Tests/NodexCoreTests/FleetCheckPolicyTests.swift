@@ -50,6 +50,31 @@ struct FleetCheckPolicyTests {
         #expect(requests(-3600, userAsked: false))
     }
 
+    /// A look may read the Keychain, so a server that waits, is being read or is not due costs none.
+    @Test func onlyAServerThatWouldJoinTheQueueIsLookedAt() {
+        let servers = (0..<5).map { _ in UUID() }
+        var tracker = FleetCheckTracker()
+        func looks(at seconds: TimeInterval, userAsked: Bool = false, readable: Bool = true) -> [UUID] {
+            var looked: [UUID] = []
+            _ = tracker.request(servers, at: t0.addingTimeInterval(seconds), userAsked: userAsked) {
+                looked.append($0)
+                return readable
+            }
+            return looked
+        }
+        #expect(looks(at: 0, readable: false) == servers)
+        #expect(!tracker.isRunning, "none of them can be read")
+        #expect(looks(at: 1) == servers, "a server that could not be read is still due")
+        let first = take(&tracker, at: 1)
+        #expect(first.count == 3)
+        #expect(looks(at: 2, userAsked: true).isEmpty, "three are being read and two wait")
+        #expect(end(first, in: &tracker) == [true, true, true])
+        #expect(end(take(&tracker, at: 3), in: &tracker) == [true, true])
+        tracker.stop()
+        #expect(looks(at: 60).isEmpty, "all were read a moment ago")
+        #expect(looks(at: 61, userAsked: true) == servers)
+    }
+
     /// A run that was cut short leaves nothing to repeat at the servers it reached; the others are still due.
     @Test func aRunThatWasCutShortCountsForTheServersItContacted() {
         var tracker = FleetCheckTracker()
