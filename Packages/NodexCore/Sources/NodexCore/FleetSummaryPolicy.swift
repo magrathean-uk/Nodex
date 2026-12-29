@@ -372,6 +372,8 @@ public final class FleetSummaryIndex {
     public private(set) var members: [FleetMember] = []
     public private(set) var membershipBuildCount = 0
     public private(set) var groupComputeCount = 0
+    /// How often a whole board was put together. A group card must not add to it.
+    public private(set) var boardBuildCount = 0
     private var groupOrder: [FleetGroupID] = []
     private var groupMembers: [FleetGroupID: [FleetMember]] = [:]
     private var readings: [UUID: FleetLatestReadings] = [:]
@@ -402,33 +404,32 @@ public final class FleetSummaryIndex {
         cache = cache.filter { !$0.value.memberIDs.contains(id) }
     }
 
+    /// The groups with a server that the filter keeps, in board order. Membership alone decides this.
+    public func groupIDs(filter: FleetFilter) -> [FleetGroupID] {
+        groupOrder.filter { id in
+            groupMembers[id]?.contains { FleetSummaryPolicy.contains(filter, $0) } ?? false
+        }
+    }
+
+    /// One group as `board` would show it, without the totals and the other groups. Nil when the filter
+    /// keeps none of its servers.
+    public func group(
+        _ id: FleetGroupID, filter: FleetFilter, now: Date, pollInterval: TimeInterval,
+        polledServerIDs: Set<UUID>? = nil
+    ) -> FleetGroupSummary? {
+        dropCacheUnlessBuilt(for: pollInterval, polledServerIDs)
+        return cachedGroup(id, filter: filter, now: now)
+    }
+
     public func board(
         filter: FleetFilter, now: Date, pollInterval: TimeInterval, polledServerIDs: Set<UUID>? = nil
     ) -> FleetBoard {
-        if pollInterval != cachedPollInterval || polledServerIDs != cachedPolledServerIDs {
-            cachedPollInterval = pollInterval
-            cachedPolledServerIDs = polledServerIDs
-            cache.removeAll()
-        }
-        let bucket = Int(now.timeIntervalSinceReferenceDate / 15)
+        dropCacheUnlessBuilt(for: pollInterval, polledServerIDs)
+        boardBuildCount += 1
         var total = FleetSummary()
         var groups: [FleetGroupSummary] = []
         for id in groupOrder {
-            let scoped = (groupMembers[id] ?? []).filter { FleetSummaryPolicy.contains(filter, $0) }
-            guard !scoped.isEmpty else { continue }
-            let key = CacheKey(filter: filter, group: id)
-            let group: FleetGroupSummary
-            if let hit = cache[key], hit.bucket == bucket {
-                group = hit.summary
-            } else {
-                groupComputeCount += 1
-                group = FleetGroupSummary(
-                    id: id,
-                    summary: FleetSummaryPolicy.summarise(
-                        scoped, readings: readings, now: now, pollInterval: pollInterval,
-                        polledServerIDs: polledServerIDs))
-                cache[key] = CacheEntry(summary: group, memberIDs: Set(scoped.map(\.id)), bucket: bucket)
-            }
+            guard let group = cachedGroup(id, filter: filter, now: now) else { continue }
             groups.append(group)
             total.serverCount += group.summary.serverCount
             total.coverage.merge(group.summary.coverage)
@@ -440,5 +441,29 @@ public final class FleetSummaryIndex {
         }
         total.exceptions.sort(by: FleetSummaryPolicy.ranked)
         return FleetBoard(total: total, groups: groups)
+    }
+
+    private func dropCacheUnlessBuilt(for pollInterval: TimeInterval, _ polledServerIDs: Set<UUID>?) {
+        guard pollInterval != cachedPollInterval || polledServerIDs != cachedPolledServerIDs else { return }
+        cachedPollInterval = pollInterval
+        cachedPolledServerIDs = polledServerIDs
+        cache.removeAll()
+    }
+
+    private func cachedGroup(_ id: FleetGroupID, filter: FleetFilter, now: Date) -> FleetGroupSummary? {
+        let bucket = Int(now.timeIntervalSinceReferenceDate / 15)
+        let key = CacheKey(filter: filter, group: id)
+        // Every change of membership empties the cache, so a hit needs no second look at the members.
+        if let hit = cache[key], hit.bucket == bucket { return hit.summary }
+        let scoped = (groupMembers[id] ?? []).filter { FleetSummaryPolicy.contains(filter, $0) }
+        guard !scoped.isEmpty else { return nil }
+        groupComputeCount += 1
+        let group = FleetGroupSummary(
+            id: id,
+            summary: FleetSummaryPolicy.summarise(
+                scoped, readings: readings, now: now, pollInterval: cachedPollInterval,
+                polledServerIDs: cachedPolledServerIDs))
+        cache[key] = CacheEntry(summary: group, memberIDs: Set(scoped.map(\.id)), bucket: bucket)
+        return group
     }
 }
