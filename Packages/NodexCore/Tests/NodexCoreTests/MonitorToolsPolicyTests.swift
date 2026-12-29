@@ -131,16 +131,67 @@ struct MonitorToolsPolicyTests {
         #expect(report.findings.contains { $0.message == "/data: [/dev/sdd1].corruption_errs is 3." })
     }
 
+    /// One disk with room, for `df` and `df -i` alike.
+    private static let healthyDisk = """
+    echo 'Filesystem Type 1B-blocks Used Available Use% Mounted on'
+    echo '/dev/sda2 ext4 50000 9000 41000 18% /'
+    """
+
     @Test
     func kernelLogFallsBackToTheJournalAndSaysWhenNeitherIsReadable() throws {
         let journal = "printf 'host kernel: I/O error, dev sda, sector 1\\n'"
         let read = StorageHealthPolicy.parse(
-            try run(StorageHealthPolicy.command, stubs: ["dmesg": "exit 1", "journalctl": journal]))
-        #expect(read.findings.contains { $0.title == "Filesystem errors" })
+            try run(
+                StorageHealthPolicy.command,
+                stubs: ["df": Self.healthyDisk, "dmesg": "exit 1", "journalctl": journal]))
+        #expect(read.findings.map(\.title) == ["SMART not checked", "Filesystem errors"])
 
         let refused = StorageHealthPolicy.parse(
-            try run(StorageHealthPolicy.command, stubs: ["dmesg": "exit 1", "journalctl": "exit 0"]))
-        #expect(refused.findings.contains { $0.title == "Kernel log not checked" })
+            try run(
+                StorageHealthPolicy.command,
+                stubs: ["df": Self.healthyDisk, "dmesg": "exit 1", "journalctl": "exit 0"]))
+        #expect(refused.findings.map(\.title) == ["SMART not checked", "Kernel log not checked"])
+    }
+
+    @Test
+    func storageProbeReadsTheFilesAndSystemDirectoriesOfTheServer() throws {
+        let stubs = ["df": Self.healthyDisk, "dmesg": "exit 0"]
+        let files = [
+            "/proc/mdstat": "md0 : active raid1 sdb1[1]\n      1000 blocks [2/1] [_U]\n",
+            "/proc/filesystems": "nodev\tzfs\n",
+            "/proc/mounts": "/dev/sdd1 /data btrfs rw 0 0\n"
+        ]
+        let withoutTools = StorageHealthPolicy.parse(try run(StorageHealthPolicy.command, stubs: stubs, files: files))
+        #expect(withoutTools.findings.map(\.title) == [
+            "SMART not checked", "RAID degraded", "ZFS pools not checked", "Btrfs devices not checked"
+        ])
+
+        // A login often has no system directory on its PATH; the command adds them.
+        let tools = [
+            "/dev/sda": "",
+            "/usr/local/sbin/smartctl":
+                "#!/bin/sh\necho 'SMART overall-health self-assessment test result: FAILED!'\n",
+            "/usr/sbin/zpool": "#!/bin/sh\nprintf '  pool: tank\\n state: DEGRADED\\n'\n",
+            "/sbin/btrfs": "#!/bin/sh\necho '[/dev/sdd1].corruption_errs  3'\n"
+        ]
+        let withTools = StorageHealthPolicy.parse(
+            try run(StorageHealthPolicy.command, stubs: stubs, files: files.merging(tools) { $1 }))
+        #expect(withTools.findings.map(\.title) == [
+            "SMART failure", "RAID degraded", "ZFS pool needs attention", "Btrfs device errors"
+        ])
+    }
+
+    /// The commands that add system directories to PATH must not reach those of the machine that runs the tests.
+    @Test(arguments: [
+        StorageHealthPolicy.command, SecurityUpdatePolicy.command,
+        AutoDiscoveryPolicy.hostCommand, AutoDiscoveryPolicy.containersCommand
+    ])
+    func probesSearchOnlyTheSyntheticServer(command: String) throws {
+        #expect(command.contains("export PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin"))
+        let output = try run(command + "\nprintf '\\n%s\\n' \"$PATH\"", stubs: [:])
+        let path = try #require(output.split(separator: "\n").last)
+        #expect(path.split(separator: ":").count >= 4, "\(path)")
+        #expect(path.split(separator: ":").allSatisfy { $0.contains("/nodex-tools-") }, "\(path)")
     }
 
     // MARK: - Security & Updates
@@ -203,17 +254,20 @@ struct MonitorToolsPolicyTests {
     // MARK: - Uptime, logs and support bundle
 
     @Test(arguments: [
-        ("printf ';; connection timed out; no servers could be reached\\n'; exit 9", false),
-        ("printf ';; communications error to 192.0.2.53#53: timed out\\n'; exit 0", false),
-        ("exit 0", false),
-        ("printf '192.0.2.10\\n'", true)
-    ])
-    func dnsCheckNeedsARealAnswerFromDig(dig: String, isUp: Bool) throws {
-        let command = UptimeCheckPolicy.command(for: [
-            .dns(id: UUID(), name: "DNS", host: "example.com", resolver: "192.0.2.53", enabled: true)
-        ])
-        let results = UptimeCheckPolicy.parse(try run(command, stubs: ["dig": dig, "getent": "exit 1"]))
-        #expect(results.map(\.isUp) == [isUp])
+        ("printf ';; connection timed out; no servers could be reached\\n'; exit 9", .down, "down"),
+        ("printf ';; communications error to 192.0.2.53#53: timed out\\n'; exit 0", .down, "down"),
+        ("exit 0", .down, "down"),
+        ("printf '192.0.2.10\\n'", .up, "up"),
+        (nil, .notChecked, "not checked (neither dig nor getent is installed on the server)")
+    ] as [(String?, UptimeCheckState, String)])
+    func dnsCheckNeedsARealAnswerFromDig(dig: String?, state: UptimeCheckState, outcome: String) throws {
+        let checks: [UptimeCheck] = [
+            .dns(id: UUID(), name: "Site", host: "example.com", resolver: "192.0.2.53", enabled: true)
+        ]
+        let stubs = dig.map { ["dig": $0, "getent": "exit 1"] } ?? [:]
+        let results = UptimeCheckPolicy.parse(try run(UptimeCheckPolicy.command(for: checks), stubs: stubs))
+        #expect(results.map(\.state) == [state])
+        #expect(UptimeCheckPolicy.report(results, for: checks) == "DNS Site (example.com): \(outcome)")
     }
 
     @Test
@@ -225,16 +279,117 @@ struct MonitorToolsPolicyTests {
         #expect(output == "host sshd[1234]: session opened\n")
     }
 
-    @Test
-    func supportBundleLeavesTheShellUsableForTheNextCommand() throws {
-        let bundle = SupportBundleCommandBuilder.archiveCommand(includeDocker: false)
-        let output = try run(bundle + "\nfalse\nprintf 'still here\\n'", stubs: [:])
-        #expect(output.hasSuffix("still here\n"))
+    /// GNU tar starts the gzip program for `-z`.
+    @Test(.enabled(if: ArchiveTool.gnu.path != nil, "GNU tar is not installed"))
+    func supportBundleIsCompleteWithGNUTarAndGzip() throws {
+        let gzip = try #require(Self.program("gzip"))
+        let bundle = try bundleRun(["tar": ArchiveTool.gnu.stub, "gzip": "exec '\(gzip)' \"$@\""])
+        #expect(bundle.status == "0")
+        try expectEveryFact(in: bundle.archive)
+
+        let withoutGzip = try bundleRun(["tar": ArchiveTool.gnu.stub])
+        #expect(withoutGzip.status != "0")
+        #expect(withoutGzip.archive.isEmpty)
+    }
+
+    /// The tar of macOS and FreeBSD compresses by itself, so it needs no gzip.
+    @Test(.enabled(if: ArchiveTool.bsd.path != nil, "BSD tar is not installed"))
+    func supportBundleIsCompleteWithBSDTarAlone() throws {
+        let bundle = try bundleRun(["tar": ArchiveTool.bsd.stub])
+        #expect(bundle.status == "0")
+        try expectEveryFact(in: bundle.archive)
+    }
+
+    @Test(arguments: ["mktemp", "mkdir", "tar", "base64"])
+    func aFailedSupportBundleSaysSoAndLeavesTheShellUsable(tool: String) throws {
+        // Writes the file that it is asked for: "-czf <archive> ...".
+        let tar = ["tar": ": > \"$2\""]
+        let bundle = try bundleRun(tar.merging([tool: "exit 3"]) { $1 })
+        #expect(bundle.status == "3")
+        #expect(bundle.archive.isEmpty)
+    }
+
+    private static let bundleFiles = [
+        "/proc/uptime": "100.00 50.00\n", "/proc/meminfo": "MemTotal: 1000 kB\n", "/etc/os-release": "ID=synthetic\n"
+    ]
+
+    /// Runs the archive command and then, in the same shell, a command that fails: the shell must go on after both.
+    private func bundleRun(_ stubs: [String: String]) throws -> (archive: Data, status: String) {
+        let facts = [
+            "df": Self.healthyDisk, "uname": "echo 'Linux synthetic'", "systemctl": "echo 'broken.service failed'"
+        ]
+        let output = try run(
+            SupportBundleCommandBuilder.archiveCommand(includeDocker: false)
+                + "\nprintf '\\nstatus=%s\\n' \"$?\"\nfalse\nprintf 'still here\\n'",
+            stubs: facts.merging(stubs) { $1 }, files: Self.bundleFiles)
+        let parts = output.components(separatedBy: "\nstatus=")
+        try #require(parts.count == 2, "\(output)")
+        let after = parts[1].split(separator: "\n").map(String.init)
+        try #require(after.count == 2, "\(output)")
+        #expect(after[1] == "still here")
+        return (try #require(Data(base64Encoded: parts[0], options: .ignoreUnknownCharacters)), after[0])
+    }
+
+    private func expectEveryFact(in archive: Data) throws {
+        let files = FileManager.default
+        let dir = files.temporaryDirectory.appendingPathComponent("nodex-unpacked-\(UUID().uuidString)", isDirectory: true)
+        try files.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: dir) }
+        let tar = Process()
+        tar.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        tar.arguments = ["tar", "-xzf", "-", "-C", dir.path]
+        let input = Pipe()
+        tar.standardInput = input
+        try tar.run()
+        input.fileHandleForWriting.write(archive)
+        try input.fileHandleForWriting.close()
+        tar.waitUntilExit()
+        try #require(tar.terminationStatus == 0)
+
+        let names = try files.contentsOfDirectory(atPath: dir.path)
+        #expect(names.sorted() == ["df.txt", "manifest.txt", "meminfo.txt", "os-release.txt", "systemd-failed.txt"])
+        func text(_ name: String) throws -> String {
+            try String(contentsOf: dir.appendingPathComponent(name), encoding: .utf8)
+        }
+        #expect(try text("manifest.txt").contains("\nkernel=Linux synthetic\nuptime=100.00 50.00\n"))
+        #expect(try text("meminfo.txt") == "MemTotal: 1000 kB\n")
+        #expect(try text("os-release.txt") == "ID=synthetic\n")
+        #expect(try text("df.txt").contains("/dev/sda2 ext4"))
+        #expect(try text("systemd-failed.txt") == "broken.service failed\n")
+    }
+
+    private enum ArchiveTool: String {
+        case gnu = "GNU tar"
+        case bsd = "bsdtar"
+
+        /// The first tar of this machine that names itself so.
+        var path: String? {
+            ["tar", "gtar", "bsdtar"].compactMap(MonitorToolsPolicyTests.program).first { path in
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: path)
+                process.arguments = ["--version"]
+                let pipe = Pipe()
+                process.standardOutput = pipe
+                process.standardError = FileHandle.nullDevice
+                guard (try? process.run()) != nil else { return false }
+                let version = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                process.waitUntilExit()
+                return version.contains(rawValue)
+            }
+        }
+
+        var stub: String { "exec '\(path ?? "/nonexistent/tar")' \"$@\"" }
+    }
+
+    private static func program(_ name: String) -> String? {
+        ["/usr/bin/", "/bin/", "/opt/homebrew/bin/", "/usr/local/bin/"]
+            .map { $0 + name }.first(where: FileManager.default.isExecutableFile(atPath:))
     }
 
     /// Runs a generated command under /bin/sh. PATH holds the stubs and the few standard tools the commands
-    /// use, so the package manager and services of the test machine stay out of the result.
-    func run(_ command: String, stubs: [String: String]) throws -> String {
+    /// use, and system paths lead to `files` (see SyntheticServer), so the tools, files and readings of the test
+    /// machine stay out of the result.
+    func run(_ command: String, stubs: [String: String], files serverFiles: [String: String] = [:]) throws -> String {
         let files = FileManager.default
         let dir = files.temporaryDirectory.appendingPathComponent("nodex-tools-\(UUID().uuidString)", isDirectory: true)
         try files.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -247,14 +402,18 @@ struct MonitorToolsPolicyTests {
             try "#!/bin/sh\n\(body)\n".write(to: url, atomically: true, encoding: .utf8)
             try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
         }
-        for tool in ["awk", "base64", "cat", "date", "df", "grep", "ls", "mktemp", "rm", "sed", "sort", "tail", "tar", "uname"] {
+        // A command that reads the machine itself, such as df or uname, must be a stub.
+        let tools = ["awk", "base64", "cat", "date", "grep", "ls", "mkdir", "mktemp", "rm", "sed", "sort", "tail"]
+        for tool in tools where scripts[tool] == nil {
             guard let source = ["/usr/bin/\(tool)", "/bin/\(tool)"].first(where: files.isExecutableFile(atPath:)) else { continue }
             try files.createSymbolicLink(atPath: dir.appendingPathComponent(tool).path, withDestinationPath: source)
         }
+        let root = dir.appendingPathComponent("server", isDirectory: true)
+        try SyntheticServer.create(serverFiles, root: root)
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = ["-c", command]
+        process.arguments = ["-c", SyntheticServer.command(command, root: root)]
         process.environment = ["PATH": dir.path, "TMPDIR": dir.path]
         let pipe = Pipe()
         process.standardOutput = pipe

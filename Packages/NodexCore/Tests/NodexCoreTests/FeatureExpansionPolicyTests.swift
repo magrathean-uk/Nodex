@@ -90,8 +90,9 @@ struct FeatureExpansionPolicyTests {
     @Test
     func healthRuleBulkTargetsAndRuleSetFollowSelectedServerMetadata() {
         let selectedID = UUID(uuidString: "00000000-0000-0000-0000-000000000001") ?? UUID()
-        let siblingID = UUID(uuidString: "00000000-0000-0000-0000-000000000002") ?? UUID()
+        let groupSiblingID = UUID(uuidString: "00000000-0000-0000-0000-000000000002") ?? UUID()
         let otherID = UUID(uuidString: "00000000-0000-0000-0000-000000000003") ?? UUID()
+        let tagSiblingID = UUID(uuidString: "00000000-0000-0000-0000-000000000004") ?? UUID()
 
         let targets = HealthRuleBulkApplyPolicy.availableTargets(
             selectedServerID: selectedID,
@@ -103,24 +104,37 @@ struct FeatureExpansionPolicyTests {
                     tags: ["docker", "edge"]
                 ),
                 HealthRuleTargetServer(
-                    id: siblingID,
+                    id: groupSiblingID,
                     displayName: "web-b",
                     groupName: "prod",
-                    tags: ["docker"]
+                    tags: ["web"]
                 ),
                 HealthRuleTargetServer(
                     id: otherID,
                     displayName: "gpu-a",
                     groupName: "gpu",
                     tags: ["llm"]
+                ),
+                HealthRuleTargetServer(
+                    id: tagSiblingID,
+                    displayName: "build-a",
+                    groupName: "staging",
+                    tags: ["docker"]
                 )
             ]
         )
 
-        #expect(targets.map(\.title).contains("This Server"))
-        #expect(targets.map(\.title).contains("Group: prod"))
-        #expect(targets.map(\.title).contains("Tag: docker"))
-        #expect(!targets.map(\.title).contains("Tag: edge"))
+        // A pack goes to these IDs, so a title over the wrong servers changes the rules of another server.
+        #expect(targets == [
+            HealthRuleBulkTarget(
+                kind: .currentServer, title: "This Server", subtitle: "web-a", serverIDs: [selectedID]),
+            HealthRuleBulkTarget(
+                kind: .group("prod"), title: "Group: prod", subtitle: "2 servers",
+                serverIDs: [selectedID, groupSiblingID]),
+            HealthRuleBulkTarget(
+                kind: .tag("docker"), title: "Tag: docker", subtitle: "2 servers",
+                serverIDs: [selectedID, tagSiblingID])
+        ])
 
         let dockerHostRules = HealthRuleBulkApplyPolicy.ruleSet(for: .dockerHost)
         #expect(dockerHostRules.contains {
@@ -131,6 +145,13 @@ struct FeatureExpansionPolicyTests {
             if case .portClosed(_, let port, _, _) = $0 { return port == 443 }
             return false
         })
+
+        let edited = HealthRule.threshold(id: UUID(), metric: .cpu, warning: 40, critical: 60, enabled: true)
+        let disabled = HealthRule.portClosed(id: UUID(), port: 443, severity: .critical, enabled: false)
+        let applied = HealthRulePackPolicy.adding(dockerHostRules, to: [edited, disabled])
+        #expect(Array(applied.prefix(2)) == [edited, disabled])
+        #expect(applied.count == dockerHostRules.count)
+        #expect(Set(applied.map(\.subject)) == Set(dockerHostRules.map(\.subject)))
     }
 
     @Test
@@ -476,24 +497,32 @@ struct FeatureExpansionPolicyTests {
         #expect(report.findings.contains { $0.title.contains("SSH") })
     }
 
-    @Test
-    func autoDiscoveryGroupsCommonLinuxWorkloads() {
-        let raw = """
-        [SERVICES]
-        nginx.service loaded active running nginx
-        postgresql.service loaded active running postgres
-        [CONTAINERS]
-        {"ID":"0123456789ab","Names":"web","Image":"nginx:latest","Labels":"com.docker.compose.project=site,com.docker.compose.service=web"}
-        [PROCESSES]
-        redis-server
-        """
+    /// A section without its last line was cut short. Its rows still count, and it is named as not checked.
+    @Test(arguments: [
+        (nil, []),
+        ("SERVICES", ["Services not checked"]),
+        ("PROCESSES", ["Processes not checked"]),
+        ("CONTAINERS", ["Containers not checked"])
+    ] as [(String?, [String])])
+    func autoDiscoveryGroupsCommonLinuxWorkloads(cutSection: String?, notChecked: [String]) {
+        let sections = [
+            ("SERVICES", """
+            nginx.service loaded active running nginx
+            postgresql.service loaded active running postgres
+            """),
+            ("PROCESSES", "redis-server"),
+            ("CONTAINERS", """
+            {"ID":"0123456789ab","Names":"web","Image":"nginx:latest","Labels":"com.docker.compose.project=site,com.docker.compose.service=web"}
+            """)
+        ]
+        let raw = sections
+            .map { "[\($0)]\n\($1)\n" + ($0 == cutSection ? "" : "NODEX:ok\n") }
+            .joined(separator: "\n")
 
-        let discovered = AutoDiscoveryPolicy.discover(from: raw).workloads
+        let report = AutoDiscoveryPolicy.discover(from: raw)
 
-        #expect(discovered.contains { $0.kind == .web && $0.name == "nginx" })
-        #expect(discovered.contains { $0.kind == .database && $0.name == "postgresql" })
-        #expect(discovered.contains { $0.kind == .container && $0.name == "site/web" })
-        #expect(discovered.contains { $0.kind == .cache && $0.name == "redis" })
+        #expect(Set(report.workloads.map(\.id)) == ["web|nginx", "database|postgresql", "container|site/web", "cache|redis"])
+        #expect(report.notChecked.map(\.title) == notChecked)
     }
 
     @Test
@@ -526,21 +555,31 @@ struct FeatureExpansionPolicyTests {
         #expect(command.contains("[TCP]"))
         #expect(command.contains("[DNS]"))
         #expect(command.contains("[PING]"))
+        for label in [
+            "web (https://example.com)", "ssh (127.0.0.1:22)", "dns (example.com)", "edge (198.51.100.10)"
+        ] {
+            #expect(command.contains(" '\(label)' "), "\(label)")
+        }
 
         let results = UptimeCheckPolicy.parse("""
         [HTTP]
-        web\t200\tok
+        web (https://example.com)\t200\tok
         [TCP]
-        ssh\tfail
+        ssh (127.0.0.1:22)\tfail
         [DNS]
-        dns\tok
+        dns (example.com)\tok
         [PING]
-        edge\tfail
+        edge (198.51.100.10)\tdenied
         """)
 
-        #expect(results.count == 4)
-        #expect(results.first(where: { $0.name == "ssh" })?.isUp == false)
-        #expect(results.first(where: { $0.name == "web" })?.detail == "200")
+        #expect(results.map(\.state) == [.up, .down, .up, .notChecked])
+        // Four answers for four checks: a name that matches no check would add a line for the missing answer.
+        #expect(UptimeCheckPolicy.report(results, for: checks) == """
+        HTTP web (https://example.com): up (200)
+        TCP ssh (127.0.0.1:22): down
+        DNS dns (example.com): up
+        Ping edge (198.51.100.10): not checked (this account may not send a ping)
+        """)
     }
 
     @Test
