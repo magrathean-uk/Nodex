@@ -95,8 +95,10 @@ public enum BackgroundProbePlanner {
     /// Whether an address plausibly means the same machine on every network. The other addresses only work on
     /// their own network or VPN, so from this device a silent one says nothing about the server.
     public static func isPublicHost(_ rawHost: String) -> Bool {
-        let host = rawHost.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        var host = rawHost.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             .trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        // The dot of the DNS root: "nas.home.arpa." is the same name as "nas.home.arpa".
+        if host.hasSuffix(".") { host.removeLast() }
 
         if host == "localhost" || host.hasSuffix(".localhost") { return false }
 
@@ -200,6 +202,26 @@ public enum BackgroundDialOutcome: Equatable, Sendable {
         case .sshNotAnswering: return "\(serverName): the SSH port is open, but SSH does not answer."
         case .timedOut: return "\(serverName): no answer from this device on the SSH endpoint."
         case .connected, .closedAtOnce, .nameNotResolved, .noRoute, .cancelled: return nil
+        }
+    }
+}
+
+/// What Health Rules says about the check of a server from this device; it agrees with
+/// `BackgroundDialOutcome.judgesServer(host:alertsWhenPrivateHostIsSilent:)`.
+public enum BackgroundReachabilityNote {
+    /// `dependsOnNetwork`: the address only works on its own network or VPN.
+    public static func text(dependsOnNetwork: Bool, alertsWhenSilent: Bool) -> String {
+        let ownNetwork = "Checked from this device. This address only works on its own network or VPN"
+        let notChecked = " If this device cannot look up the name or has no route to it, the server counts as not checked."
+        switch (dependsOnNetwork, alertsWhenSilent) {
+        case (false, _):
+            return "Checked from this device, even while it is locked. A server that does not answer counts as unreachable."
+                + notChecked
+        case (true, false):
+            return ownNetwork + ", so a server that does not answer counts as not checked, and no alert appears."
+        case (true, true):
+            return ownNetwork + ", but a server that does not answer counts as unreachable, also when this device is elsewhere."
+                + notChecked
         }
     }
 }

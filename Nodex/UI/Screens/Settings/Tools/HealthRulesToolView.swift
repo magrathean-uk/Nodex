@@ -186,10 +186,8 @@ struct HealthRulesToolView: View {
         let dependsOnNetwork = settings.backgroundChecksDependOnNetwork(for: settings.selectedServerID)
         CardRow(
             title: "Server reachability",
-            subtitle: dependsOnNetwork
-                ? "Checked from this device. This address only works on its own network or VPN: elsewhere the server "
-                    + "counts as not checked, and no alert appears."
-                : "Checked from this device, even while it is locked.",
+            subtitle: BackgroundReachabilityNote.text(
+                dependsOnNetwork: dependsOnNetwork, alertsWhenSilent: alertsWhenPrivateHostIsSilent),
             leadingIcon: "dot.radiowaves.left.and.right",
             leadingIconColor: DS.textSecondary,
             accessory: {
@@ -199,7 +197,7 @@ struct HealthRulesToolView: View {
         if dependsOnNetwork {
             CardRow(
                 title: "Alert When Silent",
-                subtitle: "Report the server as unreachable whenever it does not answer, also from another network.",
+                subtitle: "Report the server as unreachable when it does not answer, also from another network.",
                 leadingIcon: "house",
                 leadingIconColor: DS.textSecondary,
                 accessory: {
