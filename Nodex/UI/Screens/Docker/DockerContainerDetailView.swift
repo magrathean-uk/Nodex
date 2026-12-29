@@ -197,10 +197,10 @@ struct DockerContainerDetailView: View {
             if let project = container.composeProject {
                 CardRow(title: "Compose", subtitle: project)
             }
-            if let service = normalizedContainerLabel(container.composeService) {
+            if let service = ContainerLabelPolicy.shown(container.composeService) {
                 CardRow(title: "Service", subtitle: service)
             }
-            if let pod = normalizedContainerLabel(container.podName) {
+            if let pod = ContainerLabelPolicy.shown(container.podName) {
                 CardRow(title: "Pod", subtitle: pod)
             }
         }
@@ -554,13 +554,6 @@ struct DockerContainerDetailView: View {
     private var shortcutConfirmationTitle: String { shortcutConfirmation?.title ?? "Run Shortcut Action" }
 
     private var actionFailureTitle: String { actionFailure?.title ?? "Container action failed" }
-
-    private func normalizedContainerLabel(_ value: String?) -> String? {
-        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !trimmed.isEmpty
-        else { return nil }
-        return trimmed
-    }
 
     private func activitySummary(_ window: ActivityWindow?) -> String {
         guard let window else { return "the selected period" }

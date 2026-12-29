@@ -183,6 +183,7 @@ struct AlertsRefreshListingRuntimeTests {
             ("func refreshNow(scope:", "Nodex/App/AppViewModel+Polling.swift"),
             ("private func refreshServicesAndAlerts()", "Nodex/App/AppViewModel+Polling.swift"),
             ("func refreshAlertsNow()", "Nodex/App/AppViewModel+Alerts.swift"),
+            ("private func isCurrentAlertsRead(", "Nodex/App/AppViewModel+Alerts.swift"),
             ("private func readAlerts(", "Nodex/App/AppViewModel+Alerts.swift"),
             ("func refreshServices()", "Nodex/App/AppViewModel+Services.swift"),
             ("private var newerServicesAnswer:", "Nodex/App/AppViewModel+Services.swift"),

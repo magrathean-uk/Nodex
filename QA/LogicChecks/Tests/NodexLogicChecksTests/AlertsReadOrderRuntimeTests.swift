@@ -31,7 +31,7 @@ struct AlertsReadOrderRuntimeTests {
         struct AlertEngine: Sendable {
             static let gate = DispatchSemaphore(value: 0)
             static let entered = DispatchSemaphore(value: 0)
-            func aggregateAlerts(events: [LogEvent], services: [ServiceInfo], lookbackMinutes: Int) -> [AlertItem] {
+            func aggregateAlerts(events: [LogEvent], services: [ServiceInfo]) -> [AlertItem] {
                 if events.contains(where: { $0.message.hasPrefix("slow") }) {
                     Self.entered.signal()
                     Self.gate.wait()
