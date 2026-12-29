@@ -33,4 +33,13 @@ struct RetiredDashboardCodeTests {
         let start = try #require(text.range(of: "struct OnboardingView"))
         #expect(!String(text[start.lowerBound...]).contains("let draft"))
     }
+
+    /// Only Welcome staggers its cards. The connection steps move with the transition of the flow.
+    @Test func onlyWelcomeTakesAnAnimationTrigger() throws {
+        let folder = "Nodex/UI/Screens/Onboarding"
+        for step in ["OnboardingConnectionDetailsStep", "OnboardingConnectionAuthStep"] {
+            #expect(!(try source("\(folder)/\(step).swift")).contains("animationTrigger"), "\(step)")
+        }
+        #expect(try source("\(folder)/OnboardingWelcomeStep.swift").contains("trigger: animationTrigger"))
+    }
 }
