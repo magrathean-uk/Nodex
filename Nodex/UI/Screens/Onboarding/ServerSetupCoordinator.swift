@@ -116,7 +116,6 @@ final class ServerSetupPrefetch<Readings> {
 
 struct ServerSetupCredentialResult {
     let authMethod: AuthMethod
-    let authKeychainID: String?
     let sudoKeychainID: String?
 }
 
@@ -631,7 +630,6 @@ struct ServerSetupCoordinator {
             let sudoID = try saveSudoPassword(sudoPassword, serverID: serverID)
             return ServerSetupCredentialResult(
                 authMethod: authMethod,
-                authKeychainID: authMethod.keychainSecretID,
                 sudoKeychainID: sudoID
             )
         } catch {
@@ -667,10 +665,6 @@ struct ServerSetupCoordinator {
 
     func saveSudoPassword(_ password: String?, serverID: UUID) throws -> String? {
         try credentials.saveSudoPassword(password, serverID: serverID)
-    }
-
-    func saveString(_ value: String, id: String) throws {
-        try credentials.saveString(value, id: id)
     }
 
     func deleteSecret(id: String?) {

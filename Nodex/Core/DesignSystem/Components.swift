@@ -424,13 +424,6 @@ extension View {
             .controlSize(.large)
             .buttonSizing(.flexible)
     }
-
-    /// A secondary full-width action beside or under the main one.
-    func secondaryActionButton() -> some View {
-        buttonStyle(.glass)
-            .controlSize(.large)
-            .buttonSizing(.flexible)
-    }
 }
 
 // MARK: - EmptyStateCard
