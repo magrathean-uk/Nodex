@@ -25,6 +25,8 @@ struct HistoryView: View {
     @State private var clearFailedFor: String?
     /// The prepared result. It is only shown while its server and range match the picker.
     @State private var dataset: HistoryDataset?
+    /// The request whose stored readings could not be read. That is not an empty period.
+    @State private var unreadable: HistoryExportRequest?
     /// Moves once a minute so the period window rolls forward without a reading arriving.
     @State private var expiryTick = 0
     
@@ -68,7 +70,11 @@ struct HistoryView: View {
         let now = Date()
         let since = now.addingTimeInterval(-Double(key.hours) * 3600)
         // Storage stays on the main actor; the reduction below does not need it.
-        let observations = metricsStore.historyObservations(for: key.serverID, since: since)
+        guard let observations = metricsStore.historyObservations(for: key.serverID, since: since) else {
+            unreadable = HistoryExportRequest(serverID: key.serverID, hours: key.hours)
+            return
+        }
+        unreadable = nil
         let built = await Task.detached(priority: .userInitiated) {
             HistoryDatasetBuilder.build(observations, key: key, now: now)
         }.value
@@ -90,7 +96,13 @@ struct HistoryView: View {
         ) {
             periodPicker
 
-            if let shown, shown.hasReadings {
+            if unreadable == currentRequest {
+                Card {
+                    Text(HistoryPeriodPolicy.unreadableExplanation(serverName: viewModel.hostConfig.displayName))
+                        .foregroundStyle(DS.textSecondary)
+                    Button("Try Again") { expiryTick += 1 }
+                }
+            } else if let shown, shown.hasReadings {
                 // A series with no readings in this period reserves no chart.
                 ForEach(shown.populated, id: \.metric) { item in
                     chartSection(item, color: color(for: item.metric),
@@ -285,10 +297,15 @@ struct HistoryView: View {
     private func exportData() {
         let request = currentRequest
         let since = Calendar.current.date(byAdding: .hour, value: -request.hours, to: Date()) ?? Date()
-        // Every qualifying observation, whatever the charts reduce; only the formatting leaves the main actor.
-        let observations = metricsStore.historyObservations(for: request.serverID, since: since)
-        exportState = .preparing
         showingExport = true
+        // Every qualifying observation, whatever the charts reduce; only the formatting leaves the main actor.
+        guard let observations = metricsStore.historyObservations(for: request.serverID, since: since) else {
+            exportState = .failed("The stored readings could not be read.")
+            return
+        }
+        exportState = .preparing
+        // The store answers again, so the screen need not wait for its next try.
+        if unreadable == request { expiryTick += 1 }
 
         let sanitizedHostName = viewModel.hostConfig.displayName
             .components(separatedBy: CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_ ")).inverted)
