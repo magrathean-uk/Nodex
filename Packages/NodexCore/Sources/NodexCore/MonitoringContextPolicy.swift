@@ -129,8 +129,18 @@ public enum InitialSyncPolicy {
     }
 
     /// Controls appear on a stall or a failure; neither needs a sample.
-    public static func offersEscape(elapsed: TimeInterval, hasFailed: Bool) -> Bool {
-        hasFailed || elapsed >= stallAfter
+    public static func offersEscape(hasStalled: Bool, hasFailed: Bool) -> Bool {
+        hasFailed || hasStalled
+    }
+
+    /// Sleeps once, until the attempt has stalled. False when it was cancelled before, because the attempt ended.
+    /// A wall clock that was set back does not make the wait longer than a whole one.
+    public static func waitForStall(
+        attemptStart: Date, now: Date = Date(), clock: some Clock<Duration> = ContinuousClock()
+    ) async -> Bool {
+        let left = min(stallAfter, stallAfter - now.timeIntervalSince(attemptStart))
+        if left > 0 { try? await clock.sleep(until: clock.now.advanced(by: .seconds(left)), tolerance: nil) }
+        return !Task.isCancelled
     }
 
     /// An optional step is ticked only by a success observed in this attempt. `failed` is the outcome of the
