@@ -639,9 +639,11 @@ struct ConnectionLifecycleRuntimeTests {
     /// later reads would ask the server selected then, which nobody wanted refreshed.
     @Test(.timeLimit(.minutes(5)))
     func aRefreshOfSeveralReadsEndsWithItsServer() throws {
+        // The alerts check owns the service listing on a healthy connection. This fake records the whole check
+        // as one read; AlertsRefreshListingRuntimeTests covers the listing and journal inside it.
         let reads = [
-            "overview": ["fast-poll", "alerts"], "all": ["fast-poll", "services", "alerts"],
-            "alerts": ["alerts", "services"], "docker": ["capabilities", "docker"],
+            "overview": ["fast-poll", "alerts"], "all": ["fast-poll", "alerts"],
+            "alerts": ["alerts"], "docker": ["capabilities", "docker"],
         ]
         try Self.expectLines(reads.flatMap { scope, commands in
             let all = commands.map { "a.example:" + $0 }
@@ -1497,7 +1499,7 @@ struct ConnectionLifecycleRuntimeTests {
     @MainActor func obsoleteRefreshes() async {
         typealias Scope = AppViewModel.RefreshScope
         let scopes: [(Scope, [String])] = [
-            (.overview, ["fast-poll"]), (.all, ["fast-poll", "services"]), (.alerts, ["alerts"]), (.docker, ["capabilities"]),
+            (.overview, ["fast-poll"]), (.all, ["fast-poll"]), (.alerts, []), (.docker, ["capabilities"]),
         ]
         func run(_ scope: Scope, hold command: String?, _ end: (AppViewModel, Task<RefreshFeedback, Never>) -> Void) async
             -> (reads: String, feedback: RefreshFeedback)
