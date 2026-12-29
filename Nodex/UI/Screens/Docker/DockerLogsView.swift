@@ -1,3 +1,4 @@
+import Accessibility
 import SwiftUI
 import NodexCore
 
@@ -33,6 +34,8 @@ struct DockerLogsView: View {
     /// What the newest load asked for: the log shown, or the one being fetched in its place.
     @State private var readScope: LogReadScope?
     @State private var search = ""
+    /// Why the current search was not saved.
+    @State private var saveProblem: String?
     @State private var windowMinutes = 180
     @State private var windowEnd: Date?
     @State private var isLoading = true
@@ -198,6 +201,11 @@ struct DockerLogsView: View {
             } label: {
                 Label("Save Current Search", systemImage: "plus.circle")
             }
+            if let saveProblem {
+                Label(saveProblem, systemImage: "exclamationmark.triangle")
+                    .font(.subheadline)
+                    .foregroundStyle(DS.destructive)
+            }
         }
     }
 
@@ -248,21 +256,34 @@ struct DockerLogsView: View {
     }
 
     private func saveCurrentSearch() {
-        guard
-            let savedSearch = try? SavedLogSearchPolicy.makeDocker(
-                name: nil,
-                minutesBack: windowMinutes,
-                containerID: container.id,
-                search: trimmedSearch
+        do {
+            viewModel.saveLogSearch(
+                try SavedLogSearchPolicy.makeDocker(
+                    name: nil,
+                    minutesBack: windowMinutes,
+                    containerID: container.id,
+                    search: trimmedSearch
+                )
             )
-        else { return }
-        viewModel.saveLogSearch(savedSearch)
+            saveProblem = nil
+        } catch {
+            let problem = switch error {
+            case CommandSafetyError.tooLong("Docker log search", let max):
+                String(localized: "Not saved: the search is longer than \(max) characters.")
+            default:
+                String(localized: "Not saved: \(error.localizedDescription)")
+            }
+            saveProblem = problem
+            // The message appears below the button, where VoiceOver would not notice it.
+            AccessibilityNotification.Announcement(problem).post()
+        }
     }
 
     private func apply(_ savedSearch: SavedLogSearch) {
         search = savedSearch.search ?? ""
         windowMinutes = savedSearch.minutesBack
         windowEnd = nil
+        saveProblem = nil
         Task { await loadLogs() }
     }
 }

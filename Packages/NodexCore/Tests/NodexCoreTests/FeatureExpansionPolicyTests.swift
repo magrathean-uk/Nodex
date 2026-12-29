@@ -626,6 +626,24 @@ struct FeatureExpansionPolicyTests {
         #expect(merged[0].minutesBack == 240)
     }
 
+    /// The limit counts what is left after trimming, so spaces around a search never refuse it.
+    @Test
+    func savedDockerSearchAllowsOneHundredAndTwentyCharactersWithoutTheSpacesAround() throws {
+        func saved(_ search: String) throws -> SavedLogSearch {
+            try SavedLogSearchPolicy.makeDocker(
+                name: nil, minutesBack: 180, containerID: "123456789abc", search: search)
+        }
+        let longest = String(repeating: "x", count: 120)
+
+        for search in [longest, "  \(longest)\n"] {
+            #expect(try saved(search).search == longest)
+            #expect(try saved(search).containerID == "123456789abc")
+        }
+        for search in [longest + "x", "  \(longest)x\n"] {
+            #expect(throws: CommandSafetyError.tooLong("Docker log search", max: 120)) { try saved(search) }
+        }
+    }
+
     @Test
     func containerIncidentTimelineMergesEventsLogsAndActionsNewestFirst() {
         let now = Date(timeIntervalSince1970: 1_720_000_000)
