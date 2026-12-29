@@ -175,6 +175,37 @@ struct BackgroundRunQueueTests {
 struct BackgroundDialJudgementTests {
     private let failures: [BackgroundDialOutcome] = [.timedOut, .refused, .sshNotAnswering]
 
+    /// The dot of the DNS root changes nothing about where a name leads.
+    @Test(arguments: [
+        "nas.home.arpa", "NAS.Local", "db.internal", "localhost", "nas", "192.168.1.10", "100.100.1.1",
+        "example.com", "ops.example.org", "203.0.113.7",
+    ])
+    func aFinalDotDoesNotChangeTheKindOfAHost(_ host: String) {
+        let isPublic = ["example.com", "ops.example.org", "203.0.113.7"].contains(host)
+        for name in [host, host + "."] {
+            #expect(BackgroundProbePlanner.isPublicHost(name) == isPublic, "\(name)")
+            #expect(BackgroundProbePlanner.isExternallyProbeable(urlString: "https://\(name)/health") == isPublic, "\(name)")
+            #expect(BackgroundSignInRule.pausesAfterHostKeyChange(host: name) == isPublic, "\(name)")
+            #expect(BackgroundDialOutcome.timedOut.judgesServer(host: name, alertsWhenPrivateHostIsSilent: false) == isPublic)
+        }
+    }
+
+    /// The text beside the switch follows the policy for silence, and for a name or route that this device lacks.
+    @Test(arguments: ["nas.home.arpa.", "203.0.113.7"], [false, true])
+    func theReachabilityNoteAgreesWithThePolicy(host: String, alertsWhenSilent: Bool) {
+        let note = BackgroundReachabilityNote.text(
+            dependsOnNetwork: !BackgroundProbePlanner.isPublicHost(host), alertsWhenSilent: alertsWhenSilent)
+        let silenceCounts = BackgroundDialOutcome.timedOut.judgesServer(
+            host: host, alertsWhenPrivateHostIsSilent: alertsWhenSilent)
+        #expect(note.contains("does not answer counts as unreachable") == silenceCounts, "\(note)")
+        #expect(note.contains("no alert appears") == !silenceCounts, "\(note)")
+        for outcome in [BackgroundDialOutcome.nameNotResolved, .noRoute] {
+            #expect(!outcome.judgesServer(host: host, alertsWhenPrivateHostIsSilent: alertsWhenSilent))
+        }
+        #expect(note.contains("cannot look up the name or has no route to it, the server counts as not checked") == silenceCounts)
+        #expect(note.contains("only works on its own network or VPN") == !BackgroundProbePlanner.isPublicHost(host))
+    }
+
     /// Away from home or without the VPN these addresses lead nowhere, or to somebody else's device.
     @Test(arguments: ["192.168.1.10", "10.0.0.5", "100.64.0.7", "nas.local", "nas", "NAS.home.arpa", "fd12::1", "[fe80::1]"])
     func silenceAtAPrivateAddressIsNoOutageUnlessAskedFor(host: String) {
