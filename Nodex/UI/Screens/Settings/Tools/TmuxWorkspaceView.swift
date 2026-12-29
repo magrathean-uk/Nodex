@@ -95,7 +95,7 @@ struct TmuxWorkspaceView: View {
                     leadingIconColor: server.tmuxEnabled ? DS.success : DS.textSecondary,
                     accessory: {
                         Button(server.tmuxEnabled ? "Disable" : "Enable") {
-                            Task { await toggleWorkspace(enabled: !server.tmuxEnabled) }
+                            Task { await toggleWorkspace(enabled: !server.tmuxEnabled, on: server.id) }
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
@@ -209,10 +209,10 @@ struct TmuxWorkspaceView: View {
         Task { await capture(automatic: true) }
     }
 
-    private func toggleWorkspace(enabled: Bool) async {
-        let serverID = settings.selectedServerID
+    /// `serverID` is the server whose row was tapped: this can start after a switch.
+    private func toggleWorkspace(enabled: Bool, on serverID: UUID) async {
         await runAction {
-            await settings.setTmuxWorkspaceEnabled(enabled)
+            await settings.setTmuxWorkspaceEnabled(enabled, expectedServerID: serverID)
         }
         if enabled, settings.selectedServerID == serverID, isReachable {
             await capture(automatic: true)

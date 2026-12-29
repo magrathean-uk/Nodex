@@ -6,11 +6,6 @@ import Testing
 /// client withholds a reply until the scenario releases it, so the order of the replies is fixed.
 struct SnippetProgressRuntimeTests {
     private static let screen = #"""
-        extension HostConfig { var displayName: String { tmuxSessionName ?? "" } }
-        extension SettingsState {
-            var snippetTargetName: String { viewModel.hostConfig.displayName }
-            var snippetTargetID: UUID { viewModel.hostConfig.id }
-        }
         @MainActor
         final class SnippetsScreen {
             let settings: SettingsState
@@ -31,7 +26,7 @@ struct SnippetProgressRuntimeTests {
             _ label: String, _ second: QuickCommandSnippet, firstFails: Bool = false, switches: Bool = false
         ) async {
             let vm = AppViewModel()
-            vm.hostConfig.tmuxSessionName = "web-1"
+            vm.hostConfig.displayName = "web-1"
             let client = vm.sshClient
             let screen = SnippetsScreen(SettingsState(viewModel: vm))
             func show(_ step: String) {
@@ -53,7 +48,7 @@ struct SnippetProgressRuntimeTests {
             }
             await waitUntil("the second send has joined the queue") { vm.tmuxSendTail != tail }
             show("both")
-            if switches { vm.hostConfig = HostConfig(tmuxSessionName: "web-2") }
+            if switches { vm.hostConfig = HostConfig(displayName: "web-2") }
             let sent = await client.sent.count
             await client.holdNextLiteralWrite()
             await client.releaseHeld()

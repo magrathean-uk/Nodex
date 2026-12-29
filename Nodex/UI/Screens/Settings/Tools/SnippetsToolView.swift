@@ -157,8 +157,11 @@ struct SnippetsToolView: View {
     private func tap(_ snippet: QuickCommandSnippet) {
         switch snippet.mode {
         case .insertOnly:
+            // Taken at the tap: the task can start after a switch.
+            let serverID = settings.snippetTargetID
+            let serverName = settings.snippetTargetName
             Task {
-                await run(snippet, on: settings.snippetTargetName) { await settings.runSnippet(snippet) }
+                await run(snippet, on: serverName) { await settings.runSnippet(snippet, tappedOn: serverID) }
             }
         case .sendWithConfirmation:
             pendingSnippet = PendingSnippetRun(
