@@ -373,7 +373,7 @@ struct ActionOutcomeRuntimeTests {
         try ConnectionLifecycleRuntimeTests.declaration(
             "enum QuickActionResult: Sendable {", in: "Nodex/Models/Models.swift") + "\n\n"
             + ConnectionLifecycleRuntimeTests.declaration(
-                "extension QuickActionResult {", in: "Nodex/App/AppViewModel+Services.swift") + "\n\n"
+                "extension QuickActionResult {", in: "Nodex/App/AppViewModel+ServiceActions.swift") + "\n\n"
     }
 
     static let viewModel = #"""
@@ -464,7 +464,7 @@ struct ActionOutcomeRuntimeTests {
         let models = try ConnectionLifecycleRuntimeTests.declaration(
             "enum ServerPowerAction: String, CaseIterable, Equatable, Sendable {", in: "Nodex/Models/Models.swift")
         let handler = try ConnectionLifecycleRuntimeTests.declaration(
-            "func serverPowerAction(", in: "Nodex/App/AppViewModel+Services.swift")
+            "func serverPowerAction(", in: "Nodex/App/AppViewModel+ServiceActions.swift")
         let extra = try Self.quickActionResult() + Self.viewModel + models
             + "\n\nextension AppViewModel {\n" + handler + "\n}\n"
         Self.expect(try Self.run(extra: extra, scenarios: Self.powerScenarios), [
@@ -558,7 +558,7 @@ struct ActionOutcomeRuntimeTests {
         let models = try ConnectionLifecycleRuntimeTests.declaration(
             "enum ServiceAction: String, CaseIterable, Equatable, Sendable {", in: "Nodex/Models/Models.swift")
         let manage = try ConnectionLifecycleRuntimeTests.declaration(
-            "func manageService(", in: "Nodex/App/AppViewModel+Services.swift")
+            "func manageService(", in: "Nodex/App/AppViewModel+ServiceActions.swift")
         let extra = try Self.quickActionResult() + Self.viewModel + models
             + "\n\nextension AppViewModel {\n" + manage + "\n}\n"
         let refusal = "fail:The active server changed. Nothing was sent."
@@ -789,7 +789,7 @@ struct ActionOutcomeRuntimeTests {
             try ConnectionLifecycleRuntimeTests.declaration(start, in: path)
                 .replacingOccurrences(of: "Date()", with: "Clock.now()")
         }
-        let services = "Nodex/App/AppViewModel+Services.swift"
+        let services = "Nodex/App/AppViewModel+ServiceActions.swift"
         let models = try ["enum ServiceAction: String, ", "enum ServerPowerAction: String, "].map {
             try ConnectionLifecycleRuntimeTests.declaration($0, in: "Nodex/Models/Models.swift")
         }
@@ -1293,7 +1293,7 @@ struct ActionOutcomeRuntimeTests {
     /// behind it, because it would then run minutes after the user confirmed it. A status check is no action.
     @Test(.timeLimit(.minutes(5)))
     func aSecondActionIsRefusedWhileOneRuns() throws {
-        let services = "Nodex/App/AppViewModel+Services.swift"
+        let services = "Nodex/App/AppViewModel+ServiceActions.swift"
         let models = try ["enum ServiceAction: String", "enum ServerPowerAction: String"].map {
             try ConnectionLifecycleRuntimeTests.declaration($0, in: "Nodex/Models/Models.swift")
         }.joined(separator: "\n\n")
