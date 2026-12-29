@@ -51,8 +51,25 @@ struct BackgroundCheckReportTests {
         let down = report(rowStatus: .unreachable, unannounced: [.critical])
         #expect(down.status == .findings(.critical))
         #expect(down.findings.count == 1)
-        // One alert that was announced as a warning and has become critical since is one finding.
-        #expect(report(firing: [.warning], unannounced: [.warning]).findings.count == 1)
+    }
+
+    /// A fault keeps its finding ID when it gets worse, so the later severity takes the place of the announced one.
+    @Test func anAnnouncedWarningThatBecameCriticalIsOneCriticalFinding() {
+        let ruleID = UUID()
+        func report(unannouncedID: String) -> BackgroundCheckReport {
+            var state = BackgroundAlertState()
+            state.lastCheckedAt[server] = now
+            state.firing[server] = ["disk:/": FiringAlert(ruleID: ruleID, title: "Disk", severity: .warning)]
+            state.unannounced[server] = [
+                unannouncedID: FiringAlert(ruleID: ruleID, title: "Disk", severity: .critical)
+            ]
+            return .make(serverID: server, serverName: "web-a", isEnabled: true, state: state, row: nil, now: now)
+        }
+        let escalated = report(unannouncedID: "disk:/")
+        #expect(escalated.status == .findings(.critical))
+        #expect(escalated.findings.map(\.severity) == [.critical])
+        // The same rule can find a second fault, which is a finding of its own.
+        #expect(report(unannouncedID: "disk:/srv").findings.map(\.severity) == [.critical, .warning])
     }
 
     /// A rule that was added since, or that came with an app update, was in no check yet.

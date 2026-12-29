@@ -46,11 +46,17 @@ struct FeatureExpansionSourceTests {
     /// `AppLockState` only locks if the gate reports every scene change to it.
     @Test
     func appLockReceivesEverySceneChange() throws {
-        let text = try SourceHarness.text("Nodex/UI/Navigation/ContentGate.swift")
-
-        #expect(text.contains("case .inactive, .background:"))
-        #expect(text.contains("appLock.sceneDidLeaveActive(toBackground: phase == .background, at: .now)"))
-        #expect(text.contains("if appLock.sceneDidBecomeActive(at: .now) {"))
+        let callback = SourceScan.stripCommentsAndStrings(try ConnectionLifecycleRuntimeTests.declaration(
+            ".onChange(of: scenePhase)", in: "Nodex/UI/Navigation/ContentGate.swift"))
+        // The second argument is the new phase. The first would lock the app on its return and unlock it on leaving.
+        let start = #"^\.onChange\(of: scenePhase\) \{ _, phase in\s*switch phase \{\s*case \.active:"#
+        let opening = try #require(callback.range(of: start, options: .regularExpression), "\(callback)")
+        let left = try #require(callback.range(of: "case .inactive, .background:"))
+        let others = try #require(callback.range(of: "@unknown default:"))
+        try #require(opening.upperBound <= left.lowerBound && left.upperBound <= others.lowerBound)
+        #expect(callback[opening.upperBound..<left.lowerBound].contains("if appLock.sceneDidBecomeActive(at: .now) {"))
+        #expect(callback[left.upperBound..<others.lowerBound].contains(
+            "appLock.sceneDidLeaveActive(toBackground: phase == .background, at: .now)"))
     }
 
     /// The decisions about polling are tested in NodexCore; a copy in the app would shadow them.
