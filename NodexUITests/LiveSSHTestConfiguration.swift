@@ -1,18 +1,26 @@
 import Foundation
 
 struct UITestLaunchConfiguration {
+    /// Wipes the saved servers, credentials and known hosts at launch.
+    static let resetArgument = "-NODEX_UI_TEST_RESET"
+
     let directKeyImport: Bool
     /// False starts the app again with what an earlier launch of the same test saved.
     var resetsState = true
 
     var arguments: [String] {
         var values = ["-NODEX_UI_TESTING"]
-        if resetsState { values.append("-NODEX_UI_TEST_RESET") }
+        if resetsState { values.append(Self.resetArgument) }
         values += ["-ApplePersistenceIgnoreState", "YES"]
         if directKeyImport {
             values.append("-NODEX_UI_TEST_DIRECT_KEY_IMPORT")
         }
         return values
+    }
+
+    /// The key for the direct import. Only a launch that imports a key gets one.
+    static func environment(importing key: UITestKeyFixture) -> [String: String] {
+        ["NODEX_UI_TEST_KEY_NAME": key.name, "NODEX_UI_TEST_KEY_TEXT": key.text]
     }
 }
 

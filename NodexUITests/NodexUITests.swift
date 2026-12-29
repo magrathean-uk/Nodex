@@ -67,26 +67,39 @@ final class NodexUITests: XCTestCase {
         tap(back)
         XCTAssertEqual(app.textFields["onboarding.serverName"].value as? String, "Saved draft")
         XCTAssertEqual(app.textFields["onboarding.host"].value as? String, "example.invalid")
+        XCTAssertEqual(app.textFields["onboarding.port"].value as? String, "2222")
         tap(back)
         XCTAssertTrue(app.buttons["onboarding.tryDemo"].waitForExistence(timeout: 5))
     }
 
+    /// The list filters while the search has a text, and shows its rows again once the text is cleared.
     @MainActor
     func testDemoSearchCanBeCleared() throws {
         let app = configuredApp(directImport: false)
         launchIntoDemoMode(app)
 
-        for (tab, placeholder) in [("Services", "Search services"), ("Containers", "Search containers")] {
+        for (tab, placeholder, demoRow, noMatches) in [
+            ("Services", "Search services", "cron.service", "No matches"),
+            ("Containers", "Search containers", "nginx-proxy", "No matching containers"),
+        ] {
             openRootTab(tab, in: app)
             let search = app.searchFields[placeholder]
             XCTAssertTrue(search.waitForExistence(timeout: 10))
+            let row = element(containing: demoRow, in: app)
+            let emptyState = element(containing: noMatches, in: app)
+            XCTAssertTrue(row.waitForExistence(timeout: 15), "\(tab) does not list \(demoRow)")
+            XCTAssertFalse(emptyState.exists, "\(tab) reports no matches without a search")
             tap(search)
             search.typeText("no-matching-nodex-item")
+            XCTAssertTrue(emptyState.waitForExistence(timeout: 5), "\(tab) does not say that nothing matches")
+            XCTAssertTrue(row.waitForNonExistence(timeout: 5), "\(tab) still lists \(demoRow) during the search")
             let clear = search.buttons["Clear text"]
             XCTAssertTrue(clear.waitForExistence(timeout: 5))
             tap(clear)
             XCTAssertTrue((search.value as? String) == placeholder || (search.value as? String) == "")
             XCTAssertTrue(clear.waitForNonExistence(timeout: 3))
+            XCTAssertTrue(row.waitForExistence(timeout: 5), "\(tab) does not list \(demoRow) after clearing")
+            XCTAssertTrue(emptyState.waitForNonExistence(timeout: 5), "\(tab) still reports no matches after clearing")
             // End the search session so the tab bar comes back before the next tab.
             let closeSearch = app.navigationBars.buttons["Close"]
             if closeSearch.exists {
@@ -109,11 +122,11 @@ final class NodexUITests: XCTestCase {
             timeout: 15
         )
         // The system stepper: its value carries the interval; its two buttons step it.
-        let stepper = app.steppers.firstMatch
-        let increase = app.buttons.matching(
+        let stepper = app.steppers.matching(identifier: "settings.pollInterval").firstMatch
+        let increase = stepper.buttons.matching(
             NSPredicate(format: "label CONTAINS[c] 'Increment' OR identifier CONTAINS[c] 'Increment'")
         ).firstMatch
-        let decrease = app.buttons.matching(
+        let decrease = stepper.buttons.matching(
             NSPredicate(format: "label CONTAINS[c] 'Decrement' OR identifier CONTAINS[c] 'Decrement'")
         ).firstMatch
         if !increase.exists || !decrease.exists || !stepper.exists {
@@ -126,12 +139,22 @@ final class NodexUITests: XCTestCase {
         XCTAssertTrue(stepper.exists)
         XCTAssertTrue(increase.exists)
         XCTAssertTrue(decrease.exists)
-        let initialValue = stepper.value as? String
-        XCTAssertNotNil(initialValue)
+        // The demo server polls every 2 seconds, and one step is one second.
+        assertValue(of: stepper, becomes: "2 seconds")
         tap(increase)
-        XCTAssertNotEqual(stepper.value as? String, initialValue)
+        assertValue(of: stepper, becomes: "3 seconds")
         tap(decrease)
-        XCTAssertEqual(stepper.value as? String, initialValue)
+        assertValue(of: stepper, becomes: "2 seconds")
+    }
+
+    /// The exact text that VoiceOver reads as the value of the control.
+    @MainActor
+    private func assertValue(of element: XCUIElement, becomes expected: String) {
+        let becomes = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == %@", expected), object: element)
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [becomes], timeout: 3), .completed,
+            "The value is \(String(describing: element.value)) and not \(expected)")
     }
 
     @MainActor
@@ -249,7 +272,7 @@ final class NodexUITests: XCTestCase {
             "Set NODEX_UI_TEST_LIVE_HOST and NODEX_UI_TEST_LIVE_USERNAME to run live Nodex onboarding."
         )
 
-        let app = configuredApp()
+        let app = try configuredApp(importing: XCTUnwrap(live.key))
         app.launch()
 
         tap(waitForPrimaryButton(in: app, title: "Get Started", timeout: 10))
@@ -346,17 +369,19 @@ final class NodexUITests: XCTestCase {
         }
     }
 
-    /// Whether the row shows a number, and not that it is waiting or has nothing to show.
+    /// Whether the row shows a number that was just measured, and not an old one, that it is waiting or that it has
+    /// nothing to show. The identifier can be on the row and on parts of it, so their texts are read together.
     @MainActor
     private func waitForPercentage(_ identifier: String, in app: XCUIApplication, timeout: TimeInterval) -> Bool {
         let rows = app.descendants(matching: .any).matching(identifier: identifier)
         let deadline = Date().addingTimeInterval(timeout)
         repeat {
+            var texts: [String] = []
             for row in rows.allElementsBoundByIndex where row.exists {
-                var texts = [row.label, row.value as? String ?? ""]
+                texts += [row.label, row.value as? String ?? ""]
                 for text in row.staticTexts.allElementsBoundByIndex where text.exists { texts.append(text.label) }
-                if texts.contains(where: { $0.range(of: "[0-9]+%", options: .regularExpression) != nil }) { return true }
             }
+            if UITestOutcomeRules.isCurrentPercentage(texts) { return true }
             RunLoop.current.run(until: Date().addingTimeInterval(0.5))
         } while Date() < deadline
         return false
@@ -380,7 +405,7 @@ final class NodexUITests: XCTestCase {
         let live = try requireLiveSSHConfiguration(
             "Set NODEX_UI_TEST_LIVE_HOST/USERNAME to run the live screenshot tour."
         )
-        let app = configuredApp()
+        let app = try configuredApp(importing: XCTUnwrap(live.key))
         app.launch()
 
         liveConnectViaKey(app, live)
@@ -464,7 +489,7 @@ final class NodexUITests: XCTestCase {
             throw XCTSkip("Set NODEX_UI_TEST_LIVE_SUDO_SERVICE to run the live sudo test.")
         }
 
-        let app = configuredApp()
+        let app = try configuredApp(importing: XCTUnwrap(live.key))
         app.launch()
         let sudoPassword = runtimeConfigurationValue(forKey: "NODEX_UI_TEST_LIVE_SUDO_PASSWORD")
         let useSavedSudo = runtimeConfigurationValue(forKey: "NODEX_UI_TEST_LIVE_USE_SAVED_SUDO") == "1"
@@ -498,7 +523,7 @@ final class NodexUITests: XCTestCase {
             throw XCTSkip("Requires a password-protected sudo fixture service.")
         }
 
-        let app = configuredApp()
+        let app = try configuredApp(importing: XCTUnwrap(live.key))
         app.launch()
         openLiveFixtureService(service, in: app, live: live, includeSudoPassword: false)
 
@@ -517,6 +542,18 @@ final class NodexUITests: XCTestCase {
         let failed = scrollToElement(in: app, identifier: "Failed", fallbackLabel: "Failed", timeout: 45)
         XCTAssertTrue(failed.exists, "Wrong sudo password was accepted")
         liveSaveScreenshot("sudo-wrong-password-\(live.name)")
+        let rows = commandOutputRows(in: app)
+        XCTAssertTrue(
+            UITestOutcomeRules.showsWrongPassword(forAction: "Restart", rows: rows),
+            "Restart did not fail because of the password: \(rows)")
+    }
+
+    /// The texts of each row that carries the Failed chip.
+    @MainActor
+    private func commandOutputRows(in app: XCUIApplication) -> [[String]] {
+        app.cells.containing(NSPredicate(format: "label == %@", "Failed")).allElementsBoundByIndex.map { row in
+            row.staticTexts.allElementsBoundByIndex.map { $0.label }
+        }
     }
 
     /// Restart asks first. The dialog's button carries the same name as the row that opened it and comes after it.
@@ -623,13 +660,18 @@ final class NodexUITests: XCTestCase {
     }
 
     @MainActor
-    private func configuredApp(directImport: Bool = true) -> XCUIApplication {
+    private func configuredApp(directImport: Bool) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments += UITestLaunchConfiguration(directKeyImport: directImport).arguments
-        if let fixture = keyFixture() {
-            app.launchEnvironment["NODEX_UI_TEST_KEY_NAME"] = fixture.name
-            app.launchEnvironment["NODEX_UI_TEST_KEY_TEXT"] = fixture.text
-        }
+        return app
+    }
+
+    /// For a sign-in with a key: hands over the one that the live configuration has already read and checked, so
+    /// that it is not read again and cannot go missing in between.
+    @MainActor
+    private func configuredApp(importing key: UITestKeyFixture) -> XCUIApplication {
+        let app = configuredApp(directImport: true)
+        app.launchEnvironment.merge(UITestLaunchConfiguration.environment(importing: key)) { $1 }
         return app
     }
 
@@ -681,11 +723,6 @@ final class NodexUITests: XCTestCase {
 
     private func runtimeConfigurationValue(forKey key: String) -> String? {
         runtimeConfiguration.value(forKey: key)
-    }
-
-    private func keyFixture() -> UITestKeyFixture? {
-        // A setting that cannot be read fails the live tests, which need the key.
-        try? UITestKeyFixture.load(read: runtimeConfigurationValue(forKey:))
     }
 
     @MainActor
@@ -861,6 +898,8 @@ final class NodexUITests: XCTestCase {
         return identified
     }
 
+    /// Answers the question about the host key and returns the button that ends a successful sign-in. After a reset
+    /// it fails when that question never came.
     @MainActor
     private func waitForConnectedPrimaryButton(
         in app: XCUIApplication,
@@ -872,23 +911,33 @@ final class NodexUITests: XCTestCase {
         let trustButton = app.buttons["knownHostsPrompt.trust"]
         let trustButtonByTitle = app.buttons["Trust"]
         let status = app.descendants(matching: .any)["onboarding.authStatus"]
+        var promptWasAnswered = false
+        func assertHostTrustWasProved() {
+            let problem = UITestOutcomeRules.hostTrustProblem(
+                launchArguments: app.launchArguments, promptWasAnswered: promptWasAnswered)
+            XCTAssertNil(problem)
+        }
 
         repeat {
             if trustButton.exists {
                 tap(trustButton)
+                promptWasAnswered = true
                 continue
             }
 
             if trustButtonByTitle.exists {
                 tap(trustButtonByTitle)
+                promptWasAnswered = true
                 continue
             }
 
             if identified.exists, identified.isEnabled, element(identified, matchesTitle: "Continue") {
+                assertHostTrustWasProved()
                 return identified
             }
 
             if titled.exists, titled.isEnabled {
+                assertHostTrustWasProved()
                 return titled
             }
 
