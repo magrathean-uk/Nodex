@@ -38,7 +38,7 @@ folder if `/work` does not exist:
 
 ```sh
 bash fuzz/hostman-build.sh
-bash fuzz/smoke.sh     # 60 s per target, CPUs 2-3
+bash fuzz/smoke.sh     # 60 s per target, CPUs 2-3; exits with 1 when a target failed, crashed or was missing
 ```
 
 ## Campaign
@@ -52,7 +52,7 @@ Flags worth knowing:
   reports them although RSS stays flat. The first report is kept as `crashes-smoke/nodex-core-input/leak-*`.
 - `NODEX_FUZZ_KAT=<dir>` makes `openssh-key` run one file per key from `<dir>` and print the result;
   `NODEX_FUZZ_KAT=selftest` prints BcryptKDF and AES-256-CTR known answers, which `kat-ref.py` checks against python
-  `bcrypt` and `cryptography`.
+  `bcrypt` and `cryptography`. It exits with 1 on a difference and when it got nothing to compare.
 
 ## Seeds and dictionaries
 
