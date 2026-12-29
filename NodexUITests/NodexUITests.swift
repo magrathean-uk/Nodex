@@ -72,14 +72,15 @@ final class NodexUITests: XCTestCase {
         XCTAssertTrue(app.buttons["onboarding.tryDemo"].waitForExistence(timeout: 5))
     }
 
-    /// The list filters while the search has a text, and shows its rows again once the text is cleared.
+    /// The list filters while the search has a text, and shows its rows again once the text is cleared. Each row is the
+    /// first of its list: the keyboard stays, and a row below it might not exist.
     @MainActor
     func testDemoSearchCanBeCleared() throws {
         let app = configuredApp(directImport: false)
         launchIntoDemoMode(app)
 
         for (tab, placeholder, demoRow, noMatches) in [
-            ("Services", "Search services", "cron.service", "No matches"),
+            ("Services", "Search services", "ssh.service", "No matches"),
             ("Containers", "Search containers", "nginx-proxy", "No matching containers"),
         ] {
             openRootTab(tab, in: app)
