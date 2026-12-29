@@ -34,6 +34,33 @@ struct SettingsOutcomePolicyTests {
             + "1 without a user name). Add a password or key to each new server before you connect.")
     }
 
+    /// #176: a host whose row was not saved is not counted as added, nor in what was left out of the added ones.
+    @Test func importReportsOnlySavedHosts() {
+        let plan = SSHConfigImportPolicy.plan(
+            candidates: [
+                SSHConfigHostCandidate(alias: "a", hostname: "a.example.test", username: "ops", identityFile: "~/.ssh/id_ed25519"),
+                SSHConfigHostCandidate(alias: "b", hostname: "b.example.test", username: "ops", localForwards: [SSHConfigForwardRule(bindPort: 8080, targetHost: "localhost", targetPort: 80)]),
+                SSHConfigHostCandidate(alias: "c", hostname: "c.example.test", username: "ops"),
+                SSHConfigHostCandidate(alias: "d", hostname: "d.example.test"),
+            ],
+            saved: [(hostname: "c.example.test", port: 22, username: "ops")],
+            isDemoMode: false
+        )
+        #expect(plan.outcome(saved: plan.additions) == plan.summary)
+        #expect(plan.summary == SSHConfigImportSummary(added: 2, skipped: 1, rejected: [.missingUser], withoutKeyFile: 1, withoutForwards: 1))
+
+        let second = plan.outcome(saved: [plan.additions[1]])
+        #expect(second == SSHConfigImportSummary(added: 1, skipped: 1, rejected: [.missingUser], withoutForwards: 1, notSaved: 1))
+        #expect(second.message == "Added 1 host, skipped 1 already saved, rejected 1 (1 without a user name). "
+            + "1 host could not be saved. Parse and import again to retry. "
+            + "Add a password or key to each new server before you connect. Local forwards were not imported for 1 host.")
+
+        let none = plan.outcome(saved: [])
+        #expect(none == SSHConfigImportSummary(skipped: 1, rejected: [.missingUser], notSaved: 2))
+        #expect(none.message == "Added 0 hosts, skipped 1 already saved, rejected 1 (1 without a user name). "
+            + "2 hosts could not be saved. Parse and import again to retry.")
+    }
+
     @Test func demoModeAddsNothingAndSaysSo() {
         let plan = SSHConfigImportPolicy.plan(
             candidates: [SSHConfigHostCandidate(alias: "a", hostname: "a.example.test", username: "ops")],
