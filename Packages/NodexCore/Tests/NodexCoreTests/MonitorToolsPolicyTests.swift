@@ -382,7 +382,7 @@ struct MonitorToolsPolicyTests {
         var stub: String { "exec '\(path ?? "/nonexistent/tar")' \"$@\"" }
     }
 
-    private static func program(_ name: String) -> String? {
+    static func program(_ name: String) -> String? {
         ["/usr/bin/", "/bin/", "/opt/homebrew/bin/", "/usr/local/bin/"]
             .map { $0 + name }.first(where: FileManager.default.isExecutableFile(atPath:))
     }

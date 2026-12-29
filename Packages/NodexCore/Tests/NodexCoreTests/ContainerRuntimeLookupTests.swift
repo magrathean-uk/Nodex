@@ -125,7 +125,18 @@ struct ContainerRuntimeLookupTests {
 
     /// A shell that ends on the change of a readonly PATH must still run a runtime that is on it.
     @Test func aReadonlyPathStopsNeitherACommandNorTheSupportBundle() throws {
-        let stubs = ["docker": "echo \"ran $1\"", "systemctl": "exit 0", "mkdir": "exec /bin/mkdir \"$@\"", "gzip": "exec /usr/bin/gzip \"$@\""]
+        let tar = try #require(MonitorToolsPolicyTests.program("tar"))
+        let gzip = try #require(MonitorToolsPolicyTests.program("gzip"))
+        let stubs = [
+            "docker": "echo \"ran $1\"",
+            "systemctl": "exit 0",
+            "gzip": "exec '\(gzip)' \"$@\"",
+            "tar": """
+                [ "$(cat "$4/docker-ps.txt")" = "ran ps" ] || exit 1
+                [ "$(cat "$4/docker-stats.txt")" = "ran stats" ] || exit 1
+                exec '\(tar)' "$@"
+                """,
+        ]
         func run(_ command: String) throws -> String {
             try MonitorToolsPolicyTests().run("readonly PATH\n\(command)", stubs: stubs)
         }
