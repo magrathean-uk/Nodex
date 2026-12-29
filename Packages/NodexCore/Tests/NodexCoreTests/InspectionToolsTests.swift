@@ -5,6 +5,7 @@ import Testing
 
 /// Security & Updates, Discovery, Integrations and Anomalies: what they count, and that they say what they
 /// could not read. The commands run under /bin/sh with stubs (see MonitorToolsPolicyTests.run).
+@Suite(.shellRunDiagnostics)
 struct InspectionToolsTests {
     private func run(_ command: String, stubs: [String: String]) throws -> String {
         try MonitorToolsPolicyTests().run(command, stubs: stubs)

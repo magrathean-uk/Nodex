@@ -4,6 +4,7 @@ import Testing
 @testable import NodexCore
 
 /// Which actions a container offers, what a failure means, and when the capability probe asks for sudo.
+@Suite(.shellRunDiagnostics)
 struct ContainerRuntimeAccessTests {
     @Test func actionsFollowTheState() {
         #expect(DockerCommandPolicy.actions(forState: "running") == [.stop, .restart])
@@ -67,24 +68,9 @@ struct ContainerRuntimeAccessTests {
 
     /// Runs the probe in sh with stand-ins for docker and sudo that come first in the search path.
     private func probe(docker: String, sudo: String) throws -> ParsedCapabilities {
-        let folder = FileManager.default.temporaryDirectory
-            .appendingPathComponent("nodex-runtime-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        for (name, body) in [("docker", docker), ("sudo", sudo)] {
-            let file = folder.appendingPathComponent(name)
-            try "#!/bin/sh\n\(body)\n".write(to: file, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
-        }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = ["-c", DockerCommandPolicy.runtimeProbe]
-        process.environment = ["PATH": "\(folder.path):/usr/bin:/bin"]
-        let output = Pipe()
-        process.standardOutput = output
-        try process.run()
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        return CapabilityProbeParser.parse(String(decoding: data, as: UTF8.self))
+        let fixture = try ShellFixture("runtime", standIns: ["docker": docker, "sudo": sudo])
+        defer { fixture.remove() }
+        return CapabilityProbeParser.parse(
+            try fixture.run(DockerCommandPolicy.runtimeProbe, path: ["/usr/bin", "/bin"]).output)
     }
 }
