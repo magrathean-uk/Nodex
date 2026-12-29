@@ -244,7 +244,6 @@ final class AppViewModel {
     var lastFastPollDate: Date?
     var lastMetricPersistedAt: Date?
     var lastMetricPersistenceSnapshot: MetricPersistenceSnapshot?
-    var lastPollInterval: TimeInterval = 2.0
     let minimumPollInterval: TimeInterval = 2.0
     var alertHistoryByServerID: [UUID: [String: AlertItem]] = [:]
     var alertOverridesByServerID: [UUID: [String: AlertLocalState]] = [:]

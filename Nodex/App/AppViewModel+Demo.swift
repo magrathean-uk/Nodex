@@ -68,7 +68,6 @@ extension AppViewModel {
         isReconnecting = false
         reconnectAttempt = 0
         consecutiveFailures = 0
-        lastPollInterval = minimumPollInterval
         journalUseRoot = false
         temperatures = SystemTemperatures()
         alertHistoryByServerID.removeAll()

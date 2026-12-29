@@ -131,7 +131,6 @@ extension AppViewModel {
         let previousCPUSummary = baselineInterval == nil ? nil : self.previousCPUSummary
         let previousNetDevRaw = baselineInterval == nil ? nil : self.pollingService.previousNetDevRaw
         let lastPollInterval = baselineInterval ?? configuredPollInterval
-        self.lastPollInterval = lastPollInterval
         let monitoringService = self.monitoringService
         let res = await Task.detached(priority: .medium) {
             return await monitoringService.parseFastPoll(

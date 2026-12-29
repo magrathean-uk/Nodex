@@ -257,21 +257,6 @@ enum NodexTabIntentValue: String, AppEnum {
             .settings: "Settings",
         ]
     }
-
-    var rootTab: RootTab {
-        switch self {
-        case .overview:
-            return .overview
-        case .network:
-            return .network
-        case .services:
-            return .services
-        case .docker:
-            return .docker
-        case .settings:
-            return .settings
-        }
-    }
 }
 
 enum NodexServiceShortcutActionValue: String, AppEnum {
