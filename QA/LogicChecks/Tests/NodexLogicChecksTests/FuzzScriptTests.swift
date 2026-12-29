@@ -87,6 +87,9 @@ struct FuzzScriptTests {
         let result = try Self.smoke(["openssh-key": Self.good], only: "openssh-key renamed-target")
         #expect(result.status == 1)
         #expect(result.output.contains("failed or missing: renamed-target"), "\(result.output)")
+        // A name that begins like a real one starts nothing.
+        let similar = try Self.smoke(["openssh-key": Self.good], only: "openssh-key-v2")
+        #expect(similar.status == 1 && !similar.output.contains("rc="), "\(similar.output)")
     }
 
     /// `kat-ref.py` with stand-ins for the two packages: the expected values are 0a0b and 0c0d.
