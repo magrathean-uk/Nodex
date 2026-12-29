@@ -59,6 +59,8 @@ public struct FleetCheckTracker: Equatable, Sendable {
     private struct Failure: Equatable, Sendable {
         var reason: FleetCheckFailure
         var at: Date
+        /// The date of the newest reading when the attempt failed. That reading is older, whatever the dates say.
+        var sampleBefore: Date?
     }
 
     public private(set) var isRunning = false
@@ -145,8 +147,11 @@ public struct FleetCheckTracker: Equatable, Sendable {
         failures[serverID] = nil
     }
 
-    public mutating func recordFailure(_ reason: FleetCheckFailure, from serverID: UUID, at date: Date) {
-        failures[serverID] = Failure(reason: reason, at: date)
+    /// `lastSampleAt` is the date of the newest reading that the app has of the server by then.
+    public mutating func recordFailure(
+        _ reason: FleetCheckFailure, from serverID: UUID, at date: Date, lastSampleAt: Date?
+    ) {
+        failures[serverID] = Failure(reason: reason, at: date, sampleBefore: lastSampleAt)
     }
 
     /// Why the newest attempt brought nothing; nil when a reading arrived since, from this check or another way.
@@ -154,10 +159,9 @@ public struct FleetCheckTracker: Equatable, Sendable {
     /// failure, nor that the failure is newer than a reading.
     public func failure(of serverID: UUID, lastSampleAt: Date?, now: Date) -> FleetCheckFailure? {
         guard let failure = failures[serverID] else { return nil }
-        if let lastSampleAt, lastSampleAt == failure.at || ClockPolicy.replaces(lastSampleAt, failure.at, now: now) {
-            return nil
-        }
-        return failure.reason
+        guard let lastSampleAt, lastSampleAt != failure.sampleBefore else { return failure.reason }
+        let arrivedSince = lastSampleAt == failure.at || ClockPolicy.replaces(lastSampleAt, failure.at, now: now)
+        return arrivedSince ? nil : failure.reason
     }
 
     /// The servers whose newest attempt brought nothing come first, so that a short list does not leave them out.

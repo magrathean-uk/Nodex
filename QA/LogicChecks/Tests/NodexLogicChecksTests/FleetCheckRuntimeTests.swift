@@ -130,6 +130,13 @@ struct FleetCheckRuntimeTests {
         }
         @MainActor final class Metrics {
             var readings: [UUID: Date] = [:]
+            var latestReadings: [UUID: FleetLatestReadings] {
+                readings.mapValues { date in
+                    var latest = FleetLatestReadings()
+                    latest.record(timestamp: date, cpu: nil, memory: nil, disk: nil)
+                    return latest
+                }
+            }
             func recordLatestReading(
                 serverId: UUID, cpu: Double?, memory: Double?, disk: Double?, diskObservedAt: Date?, timestamp: Date
             ) { readings[serverId] = timestamp }

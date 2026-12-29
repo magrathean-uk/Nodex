@@ -105,7 +105,7 @@ struct FleetCheckPolicyTests {
         let server = UUID()
         #expect(request([server], at: 0, in: &tracker))
         let old = take(&tracker)
-        tracker.recordFailure(.signInRejected, from: server, at: t0)
+        tracker.recordFailure(.signInRejected, from: server, at: t0, lastSampleAt: nil)
         tracker.forget(server)
         #expect(tracker.failure(of: server, lastSampleAt: nil, now: t0) == nil)
         #expect(!request([server], at: 1, in: &tracker), "the run goes on")
@@ -118,10 +118,10 @@ struct FleetCheckPolicyTests {
         var tracker = FleetCheckTracker()
         let servers = (0..<7).map { FleetUnpolledServer(id: UUID(), name: "s\($0)", lastSampleAt: t0, worst: nil) }
         #expect(tracker.failuresFirst(servers, now: t0) == servers)
-        tracker.recordFailure(.signInRejected, from: servers[6].id, at: t0.addingTimeInterval(1))
-        tracker.recordFailure(.noAnswer, from: servers[3].id, at: t0.addingTimeInterval(1))
+        tracker.recordFailure(.signInRejected, from: servers[6].id, at: t0.addingTimeInterval(1), lastSampleAt: nil)
+        tracker.recordFailure(.noAnswer, from: servers[3].id, at: t0.addingTimeInterval(1), lastSampleAt: nil)
         // A reading that is newer than the failure ends it.
-        tracker.recordFailure(.noAnswer, from: servers[5].id, at: t0.addingTimeInterval(-1))
+        tracker.recordFailure(.noAnswer, from: servers[5].id, at: t0.addingTimeInterval(-1), lastSampleAt: nil)
         #expect(tracker.failuresFirst(servers, now: t0).map(\.name) == ["s3", "s6", "s0", "s1", "s2", "s4", "s5"])
     }
 
@@ -140,7 +140,7 @@ struct FleetCheckPolicyTests {
         var tracker = FleetCheckTracker()
         let server = UUID()
         #expect(tracker.failure(of: server, lastSampleAt: nil, now: t0) == nil)
-        tracker.recordFailure(.signInRejected, from: server, at: t0)
+        tracker.recordFailure(.signInRejected, from: server, at: t0, lastSampleAt: nil)
         #expect(tracker.failure(of: server, lastSampleAt: nil, now: t0) == .signInRejected)
         #expect(tracker.failure(of: server, lastSampleAt: t0.addingTimeInterval(-60), now: t0) == .signInRejected)
         #expect(tracker.failure(of: server, lastSampleAt: t0.addingTimeInterval(5), now: t0) == nil)

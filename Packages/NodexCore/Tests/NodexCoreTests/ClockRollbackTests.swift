@@ -77,7 +77,7 @@ struct ClockRollbackTests {
     @Test func aFutureReadingDoesNotHideANewerFailure() {
         let server = UUID()
         var tracker = FleetCheckTracker()
-        tracker.recordFailure(.noAnswer, from: server, at: now)
+        tracker.recordFailure(.noAnswer, from: server, at: now, lastSampleAt: nil)
         #expect(tracker.failure(of: server, lastSampleAt: at(day), now: now) == .noAnswer)
         #expect(tracker.failure(of: server, lastSampleAt: at(61), now: now) == .noAnswer)
         // Within the tolerance it is an ordinary newer reading, and so is one that really came later.
@@ -94,12 +94,25 @@ struct ClockRollbackTests {
     @Test func aGenuineReadingEndsAFailureThatIsDatedAhead() {
         let server = UUID()
         var tracker = FleetCheckTracker()
-        tracker.recordFailure(.signInRejected, from: server, at: at(day))
+        tracker.recordFailure(.signInRejected, from: server, at: at(day), lastSampleAt: nil)
         #expect(tracker.failure(of: server, lastSampleAt: nil, now: now) == .signInRejected)
         #expect(tracker.failure(of: server, lastSampleAt: now, now: now) == nil)
         // Both from before the correction: their order still tells which came last.
         #expect(tracker.failure(of: server, lastSampleAt: at(day - 5), now: now) == .signInRejected)
         #expect(tracker.failure(of: server, lastSampleAt: at(day + 5), now: now) == nil)
+    }
+
+    /// The server was read, then the clock ran a day ahead, a check failed and the clock was set back. The reading
+    /// is dated right and the failure is not, but the reading is still the older one.
+    @Test func anOlderReadingNeverEndsAFailureThatIsDatedAhead() {
+        let server = UUID()
+        for before in [at(-300), at(day - 300)] {
+            var tracker = FleetCheckTracker()
+            tracker.recordFailure(.noAnswer, from: server, at: at(day), lastSampleAt: before)
+            #expect(tracker.failure(of: server, lastSampleAt: before, now: now) == .noAnswer)
+            #expect(tracker.failure(of: server, lastSampleAt: before, now: at(day)) == .noAnswer)
+            #expect(tracker.failure(of: server, lastSampleAt: at(5), now: at(5)) == nil, "a new reading ends it")
+        }
     }
 
     // MARK: Network and slow readings
