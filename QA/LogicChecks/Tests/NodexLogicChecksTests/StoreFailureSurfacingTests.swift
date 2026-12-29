@@ -273,9 +273,7 @@ struct StoreFailureSurfacingTests {
 
             Task { @MainActor in
                 do {
-                    let directory = FileManager.default.temporaryDirectory
-                        .appendingPathComponent("nodex-partial-\\(UUID().uuidString)", isDirectory: true)
-                    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                    let directory = harnessDirectory
                     let store = directory.appendingPathComponent("Nodex.store")
                     let suite = "nodex-partial-\\(UUID().uuidString)"
                     let defaults = UserDefaults(suiteName: suite)!
@@ -352,7 +350,6 @@ struct StoreFailureSurfacingTests {
                     print("RESULT:other=\\(defaults.string(forKey: "com.nodex.other") ?? "nil")")
 
                     defaults.removePersistentDomain(forName: suite)
-                    try? FileManager.default.removeItem(at: directory)
                     exit(0)
                 } catch {
                     print(error)
