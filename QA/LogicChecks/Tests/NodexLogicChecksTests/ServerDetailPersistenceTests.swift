@@ -893,7 +893,7 @@ struct ServerDetailPersistenceTests {
     /// A key-file passphrase and a sudo password under an older ID: the saved row reads these items, so a refused row
     /// save leaves every item as it was, the next launch still reads them, and a retry writes the change once.
     static let refusedEditScenarios = fileStoreProgram("""
-            let keyPath = temp.appendingPathComponent("id_file").path
+            let keyPath = harnessDirectory.appendingPathComponent("id_file").path
             /// Only its own passphrase opens the key file, so each edit replaces the file as well.
             func keyFile(_ contents: String) throws { try contents.write(toFile: keyPath, atomically: true, encoding: .utf8) }
             /// What the row reads through its references, and the IDs of all items.

@@ -170,19 +170,6 @@ struct SnippetModeRuntimeTests {
         return output.split(whereSeparator: \.isNewline).map(String.init)
     }
 
-    /// Runs one snippet the way a tap does (no confirmation yet) and prints what reached the workspace.
-    static let tapScenarios = #"""
-        func tap(_ label: String, _ mode: QuickCommandSnippetMode) async {
-            let vm = await AppViewModel()
-            let state = await SettingsState(viewModel: vm)
-            let snippet = QuickCommandSnippet(title: "t", command: "df -hPT", mode: mode)
-            _ = await state.runSnippet(snippet, tappedOn: vm.hostConfig.id)
-            print("\(label) \(await vm.sshClient.sent)")
-        }
-        await tap("insert", .insertOnly)
-        await tap("confirm", .sendWithConfirmation)
-        """#
-
     static let confirmedScenarios = #"""
         func confirmed(_ label: String, named: (HostConfig) -> UUID) async {
             let vm = await AppViewModel()

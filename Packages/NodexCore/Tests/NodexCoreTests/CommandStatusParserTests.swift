@@ -1,3 +1,4 @@
+import Testing
 import XCTest
 
 @testable import NodexCore
@@ -14,42 +15,6 @@ import XCTest
 /// the output to this parser. Locking in the parser contract here
 /// means any drift in either side fails fast.
 final class CommandStatusParserTests: XCTestCase {
-
-    // MARK: - Defaults
-
-    // MARK: - Happy-path parsing
-
-    func testParsesBodyAndStatusFromCanonicalMarker() {
-        let parser = CommandStatusParser()
-        let id = "abcdef"
-        let output = "hello world\n__NODEX_STATUS__\(id)__0\n"
-        let result = parser.parse(output: output, id: id)
-        XCTAssertNotNil(result)
-        XCTAssertEqual(result?.body, "hello world\n")
-        XCTAssertEqual(result?.exitCode, 0)
-    }
-
-    func testParsesNonZeroExitCode() {
-        let parser = CommandStatusParser()
-        let id = "test123"
-        let output = "stderr-mimicking output\n__NODEX_STATUS__\(id)__127\n"
-        let result = parser.parse(output: output, id: id)
-        XCTAssertEqual(result?.exitCode, 127)
-        XCTAssertEqual(result?.body, "stderr-mimicking output\n")
-    }
-
-    func testAcceptsAllPosixExitCodeBoundaries() {
-        let parser = CommandStatusParser()
-        let id = "boundary"
-        // Sweep every code in the accepted range: -1 (timeout sentinel),
-        // 0 (success), 1..127 (typical), 128..255 (signal-derived).
-        let codes: [Int] = [-1, 0, 1, 64, 127, 128, 200, 254, 255]
-        for code in codes {
-            let output = "x\n__NODEX_STATUS__\(id)__\(code)\n"
-            let result = parser.parse(output: output, id: id)
-            XCTAssertEqual(result?.exitCode, code, "code=\(code)")
-        }
-    }
 
     // MARK: - Failure modes
 
@@ -110,24 +75,30 @@ final class CommandStatusParserTests: XCTestCase {
         XCTAssertEqual(result?.exitCode, 0)
         XCTAssertTrue(result?.body.contains("ignored body") == true)
     }
+}
 
-    // MARK: - Body preservation
-
-    func testMultilineBodyIsPreservedExactly() {
-        let parser = CommandStatusParser()
-        let id = "multi"
-        let body = "line1\nline2\n  indented\n"
-        let output = "\(body)__NODEX_STATUS__\(id)__0\n"
-        let result = parser.parse(output: output, id: id)
-        XCTAssertEqual(result?.body, body)
-    }
-
-    func testEmptyBodyParsesCleanly() {
-        let parser = CommandStatusParser()
-        let id = "empty"
-        let output = "__NODEX_STATUS__\(id)__0\n"
-        let result = parser.parse(output: output, id: id)
-        XCTAssertEqual(result?.body, "")
-        XCTAssertEqual(result?.exitCode, 0)
+struct CommandStatusAcceptedTests {
+    @Test("status-accepted", arguments: [
+        ("hello world\n", "abcdef", 0),  // canonical marker
+        ("stderr-mimicking output\n", "test123", 127),  // non-zero exit code
+        // Boundaries of the accepted range: -1 (timeout sentinel), 0 (success),
+        // 1...127 (typical), 128...255 (signal-derived).
+        ("x\n", "boundary", -1),
+        ("x\n", "boundary", 0),
+        ("x\n", "boundary", 1),
+        ("x\n", "boundary", 64),
+        ("x\n", "boundary", 127),
+        ("x\n", "boundary", 128),
+        ("x\n", "boundary", 200),
+        ("x\n", "boundary", 254),
+        ("x\n", "boundary", 255),
+        ("line1\nline2\n  indented\n", "multi", 0),  // a multiline body is preserved exactly
+        ("", "empty", 0),  // empty body
+    ] as [(String, String, Int)])
+    func statusAccepted(_ row: (body: String, id: String, exitCode: Int)) throws {
+        let output = "\(row.body)__NODEX_STATUS__\(row.id)__\(row.exitCode)\n"
+        let result = try #require(CommandStatusParser().parse(output: output, id: row.id))
+        #expect(result.body == row.body)
+        #expect(result.exitCode == row.exitCode)
     }
 }

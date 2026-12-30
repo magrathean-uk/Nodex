@@ -255,30 +255,3 @@ enum SourceScanError: Error, CustomStringConvertible {
         }
     }
 }
-
-/// Matcher for tracked generated-state and secret paths (repo-relative, `/` separated).
-/// Mirrored by the regex in `QA/fast-checks.sh`.
-enum TrackedPathGuard {
-    static let forbiddenDirectories: Set<String> = ["DerivedData", ".build", "xcuserdata"]
-    static let forbiddenSuffixes = [
-        ".mobileprovision", ".p12", ".p8", ".pem", ".key", ".log", ".xcuserstate",
-    ]
-    /// The names ssh-keygen gives a key. The public half counts too: its comment names an account and a computer.
-    static let forbiddenPrefixes = ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"]
-
-    /// Reason the path must not be tracked, or nil when it is fine.
-    static func violation(for path: String) -> String? {
-        let parts = path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
-        guard let name = parts.last else { return nil }
-        if let dir = parts.dropLast().first(where: { forbiddenDirectories.contains($0) }) {
-            return "\(path) is generated or local state under \(dir)/"
-        }
-        let lower = name.lowercased()
-        if lower == ".env" || lower.hasPrefix(".env.") || forbiddenSuffixes.contains(where: { lower.hasSuffix($0) })
-            || forbiddenPrefixes.contains(where: { lower.hasPrefix($0) })
-        {
-            return "\(path) is secret or runtime output"
-        }
-        return nil
-    }
-}

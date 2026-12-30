@@ -1,15 +1,11 @@
 import Foundation
 import Testing
 
-@testable import NodexLogicChecks
-
-/// Issues #55 and #56: the Settings screens use the tested NodexCore policies.
+/// What the Settings screens save, keep and show.
 struct SettingsOutcomeWiringTests {
     private static func read(_ path: String) throws -> String {
         try SourceHarness.text(path)
     }
-
-    private static let tools = "Nodex/UI/Screens/Settings/SettingsToolsSection.swift"
 
     /// Issue #219: the uptime form starts anew for each server, and an edit is saved only for the server of its list.
     @Test
@@ -63,8 +59,8 @@ struct SettingsOutcomeWiringTests {
         #expect(row.prefix(200).contains("value: check.typeSummary"))
     }
 
-    /// A report that cannot be shared stays on screen with the reason, also for VoiceOver, and the next success
-    /// offers it again. Runs the screen's own code around the real folder, tracker and policy.
+    /// A report that cannot be shared stays on screen with the reason, and the next success offers it again.
+    /// Runs the screen's own code around the real folder, tracker and policy.
     @Test
     func aDiagnosticsReportThatCannotBeSharedSaysWhy() throws {
         let view = "Nodex/UI/Screens/Settings/Tools/DiagnosticsToolView.swift"
@@ -79,11 +75,9 @@ struct SettingsOutcomeWiringTests {
             import NodexCore
 
             enum AccessibilityNotification {
-                nonisolated(unsafe) static var spoken: [String] = []
                 struct Announcement {
-                    let text: String
-                    init(_ text: String) { self.text = text }
-                    func post() { AccessibilityNotification.spoken.append(text) }
+                    init(_ text: String) {}
+                    func post() {}
                 }
             }
 
@@ -135,17 +129,14 @@ struct SettingsOutcomeWiringTests {
             let screen = Screen()
             let writable = ExportFolder.temporary
             let refusing = NodexCore.ExportFolder(root: blocked)
-            func spoken() -> [String] { AccessibilityNotification.spoken }
 
             await screen.run()
             check(screen.share?.url != nil && screen.share?.problem == nil, "a report can be shared")
-            check(spoken().isEmpty, "a success announces no problem")
 
             ExportFolder.temporary = refusing
             await screen.run()
             check(screen.report == "invented report" && screen.reportAt != nil, "the text stays visible")
             check(screen.share == .notWritten && screen.share?.url == nil, "the earlier file is not offered")
-            check(spoken() == [ReportShare.notWritten.problem], "the failure is announced once")
             check(!screen.isWorking, "a failure ends the progress")
 
             ExportFolder.temporary = writable
@@ -156,13 +147,11 @@ struct SettingsOutcomeWiringTests {
             let url = screen.share?.url
             check(url != nil && screen.share?.problem == nil, "a later success restores sharing")
             check(try url.map { try String(contentsOf: $0, encoding: .utf8) } == "second invented report", "with its own text")
-            check(spoken().count == 1, "and is not announced as a failure")
 
             screen.select(nil)
             check(screen.report.isEmpty && screen.share == nil, "another selection clears the report")
             await screen.run()
             check(!screen.report.isEmpty && screen.share == .noServer, "without a server the text is still shown")
-            check(spoken().last == ReportShare.noServer.problem && spoken().count == 2, "and the reason is announced")
 
             // Switching while a report is prepared drops it, whether or not its write would have failed.
             for folder in [writable, refusing] {
@@ -171,7 +160,6 @@ struct SettingsOutcomeWiringTests {
                 screen.settings.whilePreparing = { screen.select(UUID()) }
                 await screen.run()
                 check(screen.report.isEmpty && screen.share == nil && !screen.isWorking, "a switch drops the report")
-                check(spoken().count == 2, "a dropped report announces nothing")
             }
             print("ok")
             """

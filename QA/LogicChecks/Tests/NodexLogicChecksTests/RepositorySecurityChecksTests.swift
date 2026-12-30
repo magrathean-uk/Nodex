@@ -7,7 +7,7 @@ struct RepositorySecurityChecksTests {
     private static let keyMarkerFiles = "^(" + [
         #"\.gitleaks\.toml"#,
         #"Nodex/Services/SSH/Encryption/OpenSSHKeyParser\.swift"#,
-        #"QA/LogicChecks/Tests/NodexLogicChecksTests/(RedactionPropertyTests|SourceRedactionChecksTests)\.swift"#,
+        #"QA/LogicChecks/Tests/NodexLogicChecksTests/RedactionPropertyTests\.swift"#,
         #"QA/SSHRuntimeChecks/Tests/SSHRuntimeChecksTests/OpenSSHKeyHeaderBoundsTests\.swift"#,
         #"fuzz/(seeds|crashes-smoke|dicts)/.*"#,
         #"fuzz/Sources/openssh-key/Harness\.swift"#,

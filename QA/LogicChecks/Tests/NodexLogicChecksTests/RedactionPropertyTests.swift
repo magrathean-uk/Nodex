@@ -9,7 +9,7 @@ import Testing
 /// secrets — sacred rule per docs/SSH_COMMAND_PIPELINE.md:21 ("passwords are
 /// not placed in command text, SwiftData, or logs").
 ///
-/// Tests grouped by the regex pattern they exercise:
+/// The exact table covers these patterns:
 ///   1. password / passphrase / token / secret / api_key / private_key keyword + separator
 ///   2. username / user keyword
 ///   3. Authorization: Bearer <token>
@@ -17,227 +17,93 @@ import Testing
 ///   5. ssh-rsa / ssh-ed25519 / ecdsa-... public-key lines
 ///   6. SHA256:<base64> fingerprints
 ///
-/// Plus: quoted values, URL credentials, cookie headers, AWS access-key IDs,
-/// idempotency, non-secret content preservation, and sweep "no leak".
+/// Plus: quoted values, URL credentials, cookie headers and AWS access-key IDs.
+/// Separate tests cover idempotency and non-secret content preservation.
 struct RedactionPropertyTests {
     private func redact(_ s: String) -> String {
         RedactionLogic.redactedSSHLogMessage(s)
     }
 
-    // MARK: - Pattern 1: secret-keyword + separator
+    // MARK: - Exact redaction table
 
-    @Test
-    func redactsPasswordEqualsValue() {
-        #expect(redact("password=topsecret") == "password=[redacted]")
-        #expect(redact("PASSWORD=Top$ecret!") == "PASSWORD=[redacted]")
-        #expect(redact("Password=hunter2") == "Password=[redacted]")
-    }
+    /// An invented key block, laid out like a file, which is the form that the secret scanner knows to be harmless.
+    private static let openSSHBlock = """
+        -----BEGIN OPENSSH PRIVATE KEY-----
+        b3BlbnNzaC1rZXktdjEAAAAACmFlczI1Ni1nY20AAAAGYmNyeXB0AAAA
+        KEY DATA HERE
+        -----END OPENSSH PRIVATE KEY-----
+        """
 
-    @Test
-    func redactsPasswordColonValue() {
-        #expect(redact("password: topsecret") == "password=[redacted]")
-        #expect(redact("password:topsecret") == "password=[redacted]")
-    }
+    /// Input and the whole redacted output.
+    private static let exactRows: [(String, String)] = [
+        // Secret keyword and separator
+        ("password=topsecret", "password=[redacted]"),
+        ("PASSWORD=Top$ecret!", "PASSWORD=[redacted]"),
+        ("Password=hunter2", "Password=[redacted]"),
+        ("password: topsecret", "password=[redacted]"),
+        ("password:topsecret", "password=[redacted]"),
+        ("passphrase=correcthorsebattery", "passphrase=[redacted]"),
+        ("Passphrase: foobar", "Passphrase=[redacted]"),
+        ("token=abc.def.ghi", "token=[redacted]"),
+        ("token: jwt-payload-xyz", "token=[redacted]"),
+        ("secret=value123", "secret=[redacted]"),
+        // API key: hyphenated, underscored and squashed forms all match
+        ("api_key=AAAA-BBBB", "api_key=[redacted]"),
+        ("api-key=AAAA-BBBB", "api-key=[redacted]"),
+        ("apikey=AAAA-BBBB", "apikey=[redacted]"),
+        ("API_KEY: AAAA-BBBB", "API_KEY=[redacted]"),
+        // Keyword form, distinct from a BEGIN/END key block
+        ("private_key=abcdef", "private_key=[redacted]"),
+        ("private-key=abcdef", "private-key=[redacted]"),
+        ("privatekey=abcdef", "privatekey=[redacted]"),
+        // Command-line flag and shell env var
+        ("mysql --password=topsecret -h db.example", "mysql --password=[redacted] -h db.example"),
+        ("export TOKEN=abc123-xyz; run.sh", "export TOKEN=[redacted]; run.sh"),
+        // The value stops at a space, comma or semicolon; what follows stays
+        ("password=secret cmd=foo", "password=[redacted] cmd=foo"),
+        ("password=secret,user=bob", "password=[redacted],user=[redacted]"),
+        ("password=secret;next=1", "password=[redacted];next=1"),
+        // Quoted values with spaces
+        ("password=\"correct horse battery staple\" next=1", "password=[redacted] next=1"),
+        ("passphrase: 'a secret with spaces'; next=1", "passphrase=[redacted]; next=1"),
+        // User name
+        ("user=bob", "user=[redacted]"),
+        ("username=alice", "username=[redacted]"),
+        ("USER: charlie", "USER=[redacted]"),
+        ("Username: dave", "Username=[redacted]"),
+        // Authorization header, in any case, and a long JWT
+        ("Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig", "Authorization: Bearer [redacted]"),
+        ("authorization: bearer abc.def.ghi", "Authorization: Bearer [redacted]"),
+        ("AUTHORIZATION: BEARER short_token", "Authorization: Bearer [redacted]"),
+        ("Authorization: Bearer \(String(repeating: "x", count: 200))", "Authorization: Bearer [redacted]"),
+        // Private key blocks: OpenSSH, RSA, ED25519 and one inside a log
+        (openSSHBlock, "[redacted private key]"),
+        ("-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAxxxx\n-----END RSA PRIVATE KEY-----", "[redacted private key]"),
+        ("-----BEGIN ED25519 PRIVATE KEY-----\nmulti\nline\npayload\n-----END ED25519 PRIVATE KEY-----", "[redacted private key]"),
+        (
+            "connecting...\n-----BEGIN OPENSSH PRIVATE KEY-----\npayload\n-----END OPENSSH PRIVATE KEY-----\ndone",
+            "connecting...\n[redacted private key]\ndone"
+        ),
+        // Public keys; 50 base64 characters are enough to match
+        ("ssh-rsa \(String(repeating: "AB", count: 25)) user@host", "[redacted public key] user@host"),
+        ("host alpha ssh-ed25519 \(String(repeating: "C", count: 50))", "host alpha [redacted public key]"),
+        ("ecdsa-sha2-nistp256 \(String(repeating: "D", count: 50)) comment", "[redacted public key] comment"),
+        // Fingerprint
+        ("host fingerprint SHA256:\(String(repeating: "x", count: 43))=", "host fingerprint SHA256:[redacted]"),
+        // URL credentials
+        ("fetching from https://alice:secret123@example.com/path", "fetching from https://[redacted]@example.com/path"),
+        // Cookie header; the other lines stay
+        ("Cookie: session=abc123-xyz; theme=dark\nHost: example.com", "Cookie: [redacted]\nHost: example.com"),
+        // AWS access key ID. The secret beside it has no name to find it by.
+        (
+            "aws config: AKIAIOSFODNN7EXAMPLE / wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+            "aws config: [redacted AWS access key] / wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+        ),
+    ]
 
-    @Test
-    func redactsPassphrase() {
-        #expect(redact("passphrase=correcthorsebattery") == "passphrase=[redacted]")
-        #expect(redact("Passphrase: foobar") == "Passphrase=[redacted]")
-    }
-
-    @Test
-    func redactsToken() {
-        #expect(redact("token=abc.def.ghi") == "token=[redacted]")
-        #expect(redact("token: jwt-payload-xyz") == "token=[redacted]")
-    }
-
-    @Test
-    func redactsSecret() {
-        #expect(redact("secret=value123") == "secret=[redacted]")
-    }
-
-    @Test
-    func redactsApiKeyVariants() {
-        // Hyphenated, underscored, and squashed forms must all match.
-        #expect(redact("api_key=AAAA-BBBB") == "api_key=[redacted]")
-        #expect(redact("api-key=AAAA-BBBB") == "api-key=[redacted]")
-        #expect(redact("apikey=AAAA-BBBB") == "apikey=[redacted]")
-        #expect(redact("API_KEY: AAAA-BBBB") == "API_KEY=[redacted]")
-    }
-
-    @Test
-    func redactsPrivateKeyKeyword() {
-        // Keyword-form "private_key=value" — distinct from BEGIN/END key block.
-        #expect(redact("private_key=abcdef") == "private_key=[redacted]")
-        #expect(redact("private-key=abcdef") == "private-key=[redacted]")
-        #expect(redact("privatekey=abcdef") == "privatekey=[redacted]")
-    }
-
-    @Test
-    func redactsCommandLineFlagPasswordEquals() {
-        // Real-world: mysql --password=topsecret -h db.example
-        let input = "mysql --password=topsecret -h db.example"
-        let output = redact(input)
-        #expect(output == "mysql --password=[redacted] -h db.example")
-        #expect(!output.contains("topsecret"))
-    }
-
-    @Test
-    func redactsExportEnvVarWithSecret() {
-        // Shell-style env var assignment.
-        let input = "export TOKEN=abc123-xyz; run.sh"
-        let output = redact(input)
-        // Note: the regex uses \b(token|...) — TOKEN matches case-insensitive.
-        #expect(output.contains("TOKEN=[redacted]"))
-        #expect(!output.contains("abc123-xyz"))
-    }
-
-    @Test
-    func redactionStopsAtWhitespaceCommaSemicolon() {
-        // The regex captures up to but not including space, comma, semicolon.
-        // Other tokens after the secret must be preserved verbatim.
-        #expect(redact("password=secret cmd=foo") == "password=[redacted] cmd=foo")
-        #expect(redact("password=secret,user=bob") == "password=[redacted],user=[redacted]")
-        #expect(redact("password=secret;next=1") == "password=[redacted];next=1")
-    }
-
-    @Test
-    func redactsQuotedSecretValuesWithSpaces() {
-        let doubleQuoted = "password=\"correct horse battery staple\" next=1"
-        #expect(redact(doubleQuoted) == "password=[redacted] next=1")
-
-        let singleQuoted = "passphrase: 'a secret with spaces'; next=1"
-        #expect(redact(singleQuoted) == "passphrase=[redacted]; next=1")
-    }
-
-    // MARK: - Pattern 2: username / user
-
-    @Test
-    func redactsUsernameAndUserKeywords() {
-        #expect(redact("user=bob") == "user=[redacted]")
-        #expect(redact("username=alice") == "username=[redacted]")
-        #expect(redact("USER: charlie") == "USER=[redacted]")
-        #expect(redact("Username: dave") == "Username=[redacted]")
-    }
-
-    // MARK: - Pattern 3: Authorization: Bearer
-
-    @Test
-    func redactsAuthorizationBearer() {
-        #expect(
-            redact("Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig")
-                == "Authorization: Bearer [redacted]"
-        )
-        // Case insensitivity on the header keyword
-        #expect(
-            redact("authorization: bearer abc.def.ghi")
-                == "Authorization: Bearer [redacted]"
-        )
-        #expect(
-            redact("AUTHORIZATION: BEARER short_token")
-                == "Authorization: Bearer [redacted]"
-        )
-    }
-
-    @Test
-    func redactsBearerWithLongJWT() {
-        let jwt = String(repeating: "x", count: 200)
-        let input = "Authorization: Bearer \(jwt)"
-        let output = redact(input)
-        #expect(output == "Authorization: Bearer [redacted]")
-        #expect(!output.contains(jwt))
-    }
-
-    // MARK: - Pattern 4: PRIVATE KEY blocks
-
-    @Test
-    func redactsOpenSSHPrivateKeyBlock() {
-        let block = """
-            -----BEGIN OPENSSH PRIVATE KEY-----
-            b3BlbnNzaC1rZXktdjEAAAAACmFlczI1Ni1nY20AAAAGYmNyeXB0AAAA
-            KEY DATA HERE
-            -----END OPENSSH PRIVATE KEY-----
-            """
-        #expect(redact(block) == "[redacted private key]")
-    }
-
-    @Test
-    func redactsRSAPrivateKeyBlock() {
-        let block = """
-            -----BEGIN RSA PRIVATE KEY-----
-            MIIEowIBAAKCAQEAxxxx
-            -----END RSA PRIVATE KEY-----
-            """
-        #expect(redact(block) == "[redacted private key]")
-    }
-
-    @Test
-    func redactsED25519PrivateKeyBlock() {
-        let block = """
-            -----BEGIN ED25519 PRIVATE KEY-----
-            multi
-            line
-            payload
-            -----END ED25519 PRIVATE KEY-----
-            """
-        #expect(redact(block) == "[redacted private key]")
-    }
-
-    @Test
-    func redactsPrivateKeyBlockEmbeddedInLog() {
-        let log = """
-            connecting...
-            -----BEGIN OPENSSH PRIVATE KEY-----
-            payload
-            -----END OPENSSH PRIVATE KEY-----
-            done
-            """
-        let output = redact(log)
-        #expect(output.contains("[redacted private key]"))
-        #expect(!output.contains("payload"))
-        #expect(output.contains("connecting..."))
-        #expect(output.contains("done"))
-    }
-
-    // MARK: - Pattern 5: SSH public keys
-
-    @Test
-    func redactsSSHRSAPublicKey() {
-        // Real-world ssh-rsa line is base64 of ~370 chars; 50 chars suffices.
-        let key = String(repeating: "AB", count: 25)  // 50 base64 chars
-        let input = "ssh-rsa \(key) user@host"
-        let output = redact(input)
-        #expect(output.contains("[redacted public key]"))
-        #expect(!output.contains(key))
-    }
-
-    @Test
-    func redactsSSHED25519PublicKey() {
-        let key = String(repeating: "C", count: 50)
-        let input = "host alpha ssh-ed25519 \(key)"
-        let output = redact(input)
-        #expect(output.contains("[redacted public key]"))
-        #expect(!output.contains(key))
-    }
-
-    @Test
-    func redactsECDSAPublicKey() {
-        let key = String(repeating: "D", count: 50)
-        let input = "ecdsa-sha2-nistp256 \(key) comment"
-        let output = redact(input)
-        #expect(output.contains("[redacted public key]"))
-        #expect(!output.contains(key))
-    }
-
-    // MARK: - Pattern 6: SHA256 fingerprints
-
-    @Test
-    func redactsSHA256Fingerprint() {
-        let fp = "SHA256:" + String(repeating: "x", count: 43) + "="
-        let input = "host fingerprint \(fp)"
-        let output = redact(input)
-        #expect(output.contains("SHA256:[redacted]"))
-        #expect(!output.contains(String(repeating: "x", count: 30)))
+    @Test("exact redaction table", arguments: exactRows)
+    func exactRedaction(input: String, expected: String) {
+        #expect(redact(input) == expected)
     }
 
     // MARK: - Cross-cutting properties
@@ -276,31 +142,5 @@ struct RedactionPropertyTests {
         for input in benign {
             #expect(redact(input) == input, "input=\(input)")
         }
-    }
-
-    @Test
-    func redactsURLEmbeddedCredentials() {
-        let input = "fetching from https://alice:secret123@example.com/path"
-        let output = redact(input)
-        #expect(output == "fetching from https://[redacted]@example.com/path")
-        #expect(!output.contains("alice"))
-        #expect(!output.contains("secret123"))
-    }
-
-    @Test
-    func redactsHTTPCookieHeadersWithoutAffectingOtherLines() {
-        let input = "Cookie: session=abc123-xyz; theme=dark\nHost: example.com"
-        let output = redact(input)
-        #expect(output == "Cookie: [redacted]\nHost: example.com")
-        #expect(!output.contains("abc123-xyz"))
-    }
-
-    @Test
-    func redactsAWSAccessKeyIDs() {
-        let input = "aws config: AKIAIOSFODNN7EXAMPLE / wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
-        let output = redact(input)
-        #expect(output.contains("[redacted AWS access key]"))
-        #expect(!output.contains("AKIAIOSFODNN7EXAMPLE"))
-        #expect(output.contains("aws config:"))
     }
 }

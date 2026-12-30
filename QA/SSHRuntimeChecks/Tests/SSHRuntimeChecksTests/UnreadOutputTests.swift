@@ -115,11 +115,9 @@ struct UnreadOutputTests {
     /// Both ends are closed afterwards, whether `read` succeeds or not.
     private static func connected(
         _ handler: @escaping @Sendable () -> any ChannelHandler,
-        observe: (Channel) -> Void = { _ in },
         read: (Channel) async throws -> Void
     ) async throws {
         let server = try await talkativeServer(), source = SSHDataFromSocket()
-        observe(server)
         var client: Channel?
         let result: Result<Void, any Error>
         do {
@@ -144,20 +142,17 @@ struct UnreadOutputTests {
         try result.get()
     }
 
-    /// `counts` is false for a reader that never says what it has read, so that the server waits for good.
-    private static func readShell(
-        counts: Bool = true, limit: Duration = .seconds(60), observe: (Channel) -> Void = { _ in }
-    ) async throws -> Received {
+    private static func readShell() async throws -> Received {
         let box = StreamContinuationBox<[UInt8]>()
         let output = AsyncStream<[UInt8]> { box.continuation = $0 }
         var received = Received()
-        try await connected({ PTYInboundHandler(outputBox: box) }, observe: observe) { channel in
+        try await connected({ PTYInboundHandler(outputBox: box) }) { channel in
             let session = PTYShellSession(channel: channel, output: output, outputBox: box)
-            received = try await within(limit) {
+            received = try await within(.seconds(60)) {
                 var received = Received()
                 for await chunk in session.output {
                     received.take(chunk)
-                    if counts { session.didRead(chunk) }
+                    session.didRead(chunk)
                 }
                 return received
             }
@@ -165,19 +160,17 @@ struct UnreadOutputTests {
         return received
     }
 
-    private static func readLiveStream(
-        counts: Bool = true, limit: Duration = .seconds(60), observe: (Channel) -> Void = { _ in }
-    ) async throws -> Received {
+    private static func readLiveStream() async throws -> Received {
         let unread = UnreadOutput()
         let (pieces, continuation) = AsyncThrowingStream<String, Error>.makeStream()
         var received = Received()
         try await connected({
             SSHSessionStreamHandler(
                 command: "journalctl -f", continuation: continuation, streamChild: StreamChildCloser(), unread: unread)
-        }, observe: observe) { _ in
-            received = try await within(limit) {
+        }) { _ in
+            received = try await within(.seconds(60)) {
                 var received = Received()
-                for try await piece in counts ? unread.counting(pieces) : pieces { received.take(piece) }
+                for try await piece in unread.counting(pieces) { received.take(piece) }
                 return received
             }
         }

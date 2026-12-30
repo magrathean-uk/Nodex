@@ -59,15 +59,15 @@ struct AlertValidityRuntimeTests {
         """#
 
     private static func run(_ declarations: String, _ scenarios: String) throws -> [String] {
-        let suite = "nodex.harness.\(UUID().uuidString)"
         return try SourceHarness.run(
             sourceFiles: ["Nodex/App/BackgroundAlertStore.swift", "Nodex/App/NodexSystemSurfaceStore.swift"],
             program: prelude + SourceHarness.waitUntil + declarations + """
 
-                BackgroundAlertStore.defaults = UserDefaults(suiteName: "\(suite)")!
+                let suiteName = "nodex.harness.\\(UUID().uuidString)"
+                BackgroundAlertStore.defaults = UserDefaults(suiteName: suiteName)!
                 Task { @MainActor in
                 \(scenarios)
-                    UserDefaults.standard.removePersistentDomain(forName: "\(suite)")
+                    UserDefaults.standard.removePersistentDomain(forName: suiteName)
                     exit(0)
                 }
                 dispatchMain()

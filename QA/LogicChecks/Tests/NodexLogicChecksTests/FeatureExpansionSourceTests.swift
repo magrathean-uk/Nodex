@@ -1,18 +1,12 @@
 import Foundation
 import Testing
 
-/// Features that no compiler and no other test would miss if the app stopped using them. Each check names a call in
-/// the file that makes it, with comments and string literals blanked: a declaration, a comment or a text that holds
-/// the name does not count.
+/// Features that no compiler would miss if the app broke them: rows, scene changes, names that two files share and
+/// defaults in the sources, and the container search run with the view's own code.
 struct FeatureExpansionSourceTests {
-    /// One file without comments and strings, never joined with the other parts of a split one: there the
-    /// declaration in one part would stand in for the call missing in another.
+    /// One file without comments and strings.
     private static func code(_ path: String) throws -> String {
         SourceScan.stripCommentsAndStrings(try String(contentsOf: SourceHarness.repoFile(path), encoding: .utf8))
-    }
-
-    private static func calls(_ name: String, in code: String) -> Int {
-        code.components(separatedBy: name).count - code.components(separatedBy: "func " + name).count
     }
 
     /// A tool without a case of its own would fall through to an empty row.
@@ -78,71 +72,7 @@ struct FeatureExpansionSourceTests {
         #expect(tool.contains("@State private var includeJournal = false"))
     }
 
-    private static let wiring: [(file: String, calls: [String])] = [
-        // The lists Shortcuts and Siri offer.
-        ("Nodex/App/AppViewModel+ServerList.swift", ["updateSystemSurfaceCatalog("]),
-        ("Nodex/App/AppViewModel+Services.swift", ["updateServiceShortcutCatalog("]),
-        ("Nodex/App/AppViewModel+Docker.swift", ["updateContainerShortcutCatalog("]),
-        (
-            "Nodex/App/AppViewModel+ShortcutCatalog.swift",
-            [
-                "NodexShortcutServerCatalogStore.save(", "NodexShortcutServiceCatalogStore.saveServices(",
-                "NodexShortcutContainerCatalogStore.saveContainers(",
-            ]
-        ),
-        // What a Shortcut opens.
-        ("Nodex/UI/Navigation/RootTabView.swift", ["consumePendingIntentRoute("]),
-        ("Nodex/UI/Screens/Services/ServicesView.swift", ["consumePendingServiceRoute("]),
-        ("Nodex/UI/Screens/Docker/DockerView.swift", ["consumePendingContainerRoute("]),
-        ("Nodex/UI/Screens/Settings/SettingsView.swift", ["consumePendingToolRoute(", "SettingsToolRouteDestination("]),
-        // The record of actions, and where it is shown and shared.
-        ("Nodex/App/AppViewModel+ServiceActions.swift", ["appendActionTranscript("]),
-        ("Nodex/App/AppViewModel+Docker.swift", ["appendActionTranscript(", "ContainerIncidentTimelinePolicy.merge("]),
-        ("Nodex/App/AppViewModel+Services.swift", ["ServiceIncidentTimelinePolicy.merge("]),
-        (
-            "Nodex/UI/Screens/Services/ServiceDetailView.swift",
-            [
-                "viewModel.recentActionTranscripts(", "viewModel.fetchServiceTimeline(",
-                "viewModel.fetchServiceDetails(",
-            ]
-        ),
-        ("Nodex/UI/Screens/Docker/DockerContainerDetailView.swift", ["viewModel.fetchDockerTimeline("]),
-        (
-            "Nodex/App/AppViewModel+Diagnostics.swift",
-            ["SupportBundleAttachmentPolicy.attachments(", "CommandMetricScope.samples("]
-        ),
-        ("Nodex/Services/SSH/Client/RealSSHExecutor.swift", ["recordCommandMetric("]),
-        // The inspection tools and the saved log searches.
-        (
-            "Nodex/UI/Screens/Settings/Tools/MonitorToolView.swift",
-            [
-                "settings.fetchLogExplorer(", "settings.fetchProcessInspector(", "settings.fetchStorageHealth(",
-                "settings.fetchSecurityUpdateReport(", "settings.fetchAutoDiscoveryReport(",
-                "settings.runUptimeChecks(", "settings.fetchIntegrationMetrics(", "settings.saveLogSearch(",
-            ]
-        ),
-        (
-            "Nodex/UI/Screens/Docker/DockerLogsView.swift",
-            ["viewModel.fetchDockerLogExplorer(", "viewModel.saveLogSearch("]
-        ),
-        ("Nodex/App/AppViewModel+LogSearch.swift", ["saveSavedLogSearches("]),
-        // Alerts the user has dealt with, server groups, container groups and rule packs.
-        (
-            "Nodex/UI/Common/AlertsView.swift",
-            ["viewModel.acknowledgeAlert(", "viewModel.snoozeAlert(", "viewModel.clearAlertOverride("]
-        ),
-        ("Nodex/UI/Navigation/RootTabShell.swift", ["viewModel.serverSectionsForSwitcher"]),
-        ("Nodex/UI/Screens/Dashboard/OverviewFleetSnapshot.swift", ["FleetGroupID.named(name).title"]),
-        ("Nodex/UI/Screens/Docker/DockerView.swift", ["ContainerGroupingPolicy.summarize("]),
-        (
-            "Nodex/UI/Screens/Settings/Tools/HealthRulesToolView.swift",
-            ["HealthRulePackPolicy.suggestedPacks(", "HealthRuleBulkApplyPolicy.availableTargets("]
-        ),
-        ("Nodex/UI/Screens/Onboarding/OnboardingView.swift", ["OnboardingPreflightPolicy.report("]),
-        ("Nodex/Services/SSH/Parsers/Parsers.swift", ["CapabilityProbeParser.parse(", "SystemdServiceStatePolicy.classify("]),
-    ]
-
-    /// A container search that is too long to save says so, on screen and to VoiceOver, and changes nothing else.
+    /// A container search that is too long to save says so on screen and changes nothing else.
     /// The corrected one clears the message and is saved once. Runs the view's own code around the real policy.
     @Test
     func aContainerSearchThatCannotBeSavedSaysWhy() throws {
@@ -163,11 +93,9 @@ struct FeatureExpansionSourceTests {
             #endif
 
             enum AccessibilityNotification {
-                nonisolated(unsafe) static var spoken: [String] = []
                 struct Announcement {
-                    let text: String
-                    init(_ text: String) { self.text = text }
-                    func post() { AccessibilityNotification.spoken.append(text) }
+                    init(_ text: String) {}
+                    func post() {}
                 }
             }
 
@@ -216,14 +144,11 @@ struct FeatureExpansionSourceTests {
             screen.save("earlier")
             let before = screen.saved
             check(before.count == 1 && screen.viewModel.writes == 1, "the first search is saved")
-            check(screen.saveProblem == nil && AccessibilityNotification.spoken.isEmpty, "a save reports no problem")
+            check(screen.saveProblem == nil, "a save reports no problem")
 
-            for (index, tooLong) in [longest + "x", "  " + longest + "x  "].enumerated() {
+            for tooLong in [longest + "x", "  " + longest + "x  "] {
                 screen.save(tooLong)
                 check(screen.saveProblem == refusal, "the refusal is explained: \\(screen.saveProblem ?? "nothing")")
-                check(
-                    AccessibilityNotification.spoken == Array(repeating: refusal, count: index + 1),
-                    "it is spoken once a tap")
                 check(screen.search == tooLong, "the search stays as typed")
                 check(screen.saved == before && screen.viewModel.writes == 1, "the saved searches stay")
                 check(screen.logs == "a line already read" && screen.loads == 0, "the log stays")

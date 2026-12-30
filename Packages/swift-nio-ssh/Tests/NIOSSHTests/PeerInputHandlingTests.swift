@@ -290,7 +290,7 @@ private final class ReadRecorder: ChannelInboundHandler {
     }
 }
 
-/// A scheme with a separate MAC, for the parser and the negotiation. It never handles a whole packet.
+/// A scheme with a separate MAC, for the parser. It never handles a whole packet.
 private final class ProtectionWithMAC: NIOSSHTransportProtection {
     static var cipherName: String { "cipher@example.com" }
     static var macNames: [String] { ["hmac-sha2-256"] }

@@ -22,7 +22,7 @@ struct FleetCheckRuntimeTests {
         ])
         let program = """
             import NodexCore
-            let suiteName = "nodex.harness.\(UUID().uuidString)"
+            let suiteName = "nodex.harness.\\(UUID().uuidString)"
             BackgroundAlertStore.defaults = UserDefaults(suiteName: suiteName)!
             defer { UserDefaults.standard.removePersistentDomain(forName: suiteName) }
 

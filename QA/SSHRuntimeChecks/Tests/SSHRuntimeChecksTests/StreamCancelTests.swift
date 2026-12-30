@@ -9,12 +9,6 @@ import Testing
 /// still opening. SSHClient.executeStream records the stop and the child under one lock (StreamChildCloser),
 /// so the child is closed as soon as it exists and nothing keeps running on the server.
 struct StreamCancelTests {
-    static func openChild() throws -> EmbeddedChannel {
-        let child = EmbeddedChannel()
-        try child.connect(to: SocketAddress(ipAddress: "192.0.2.1", port: 22)).wait()
-        return child
-    }
-
     static func isOpen(_ child: EmbeddedChannel) -> Bool {
         child.embeddedEventLoop.run()
         return child.isActive

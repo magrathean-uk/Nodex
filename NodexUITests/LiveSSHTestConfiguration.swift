@@ -116,7 +116,7 @@ struct LiveSSHTestConfiguration {
     /// Every setting of a live run. One of them alone says that a live run was meant.
     static let settings = [
         "HOST", "USERNAME", "NAME", "PORT", "PASSWORD", "SUDO_SERVICE", "SUDO_PASSWORD", "USE_SAVED_SUDO",
-        "REQUIRE_SUDO_PASSWORD", "TOUR",
+        "REQUIRE_SUDO_PASSWORD",
     ].map { "NODEX_UI_TEST_LIVE_\($0)" }
 
     let host: String

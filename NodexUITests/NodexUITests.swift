@@ -120,16 +120,6 @@ final class NodexUITests: XCTestCase {
         }
     }
 
-    /// The exact text that VoiceOver reads as the value of the control.
-    @MainActor
-    private func assertValue(of element: XCUIElement, becomes expected: String) {
-        let becomes = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "value == %@", expected), object: element)
-        XCTAssertEqual(
-            XCTWaiter.wait(for: [becomes], timeout: 3), .completed,
-            "The value is \(String(describing: element.value)) and not \(expected)")
-    }
-
     @MainActor
     func testDemoModeSettingsToolsOpen() throws {
         let app = configuredApp(directImport: false)
@@ -514,7 +504,7 @@ final class NodexUITests: XCTestCase {
         includeSudoPassword: Bool = true
     ) {
         liveConnectViaKey(app, live, includeSudoPassword: includeSudoPassword)
-        // Let onboarding hand over to the main interface before switching tabs, as the tour does.
+        // Let onboarding hand over to the main interface before switching tabs.
         XCTAssertTrue(waitForRootTab("Overview", in: app, timeout: 30).exists)
         settleConnectedScreen(in: app, seconds: 3)
         openRootTab("Services", in: app)
@@ -576,22 +566,6 @@ final class NodexUITests: XCTestCase {
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
-    }
-
-    @MainActor
-    @discardableResult
-    private func tapByLabelIfPresent(_ label: String, in app: XCUIApplication, timeout: TimeInterval) -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
-        repeat {
-            for candidate in [app.buttons[label], app.staticTexts[label], app.otherElements[label]]
-            where candidate.exists && candidate.isHittable {
-                tap(candidate)
-                return true
-            }
-            app.swipeUp()
-            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
-        } while Date() < deadline
-        return false
     }
 
     @MainActor
@@ -692,14 +666,6 @@ final class NodexUITests: XCTestCase {
         scrollIntoViewIfNeeded(usernameField, in: app)
         usernameField.clearAndTypeText(username)
         dismissKeyboardIfPresent(in: app)
-    }
-
-    /// While readings arrive, the line under Overview's title starts with "Live"; no card repeats it.
-    @MainActor
-    private func waitForLiveReadings(in app: XCUIApplication, timeout: TimeInterval) -> Bool {
-        app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label CONTAINS 'Live · '"))
-            .firstMatch.waitForExistence(timeout: timeout)
     }
 
     @MainActor

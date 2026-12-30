@@ -8,7 +8,7 @@ struct ForegroundAlertReconcileTests {
         let program = """
             import Foundation
             import NodexCore
-            let suiteName = "nodex.harness.\(UUID().uuidString)"
+            let suiteName = "nodex.harness.\\(UUID().uuidString)"
             BackgroundAlertStore.defaults = UserDefaults(suiteName: suiteName)!
             defer { UserDefaults.standard.removePersistentDomain(forName: suiteName) }
             let server = UUID()

@@ -17,70 +17,48 @@ struct BackgroundProbePlannerTests {
         .httpCheck(id: UUID(), name: "check", url: url, severity: .critical, enabled: enabled)
     }
 
-    // MARK: - URL classification: external (publicly resolvable)
+    // MARK: - URL classification
 
-    @Test func publicDomainWithPortIsExternal() {
-        #expect(BackgroundProbePlanner.isExternallyProbeable(urlString: "http://status.example.co.uk:8080/ping"))
-    }
-
-    @Test func octet172OutsidePrivateRangeIsExternal() {
-        // 172.16/12 spans 172.16–172.31 only.
-        #expect(BackgroundProbePlanner.isExternallyProbeable(urlString: "https://172.32.0.1/"))
-        #expect(BackgroundProbePlanner.isExternallyProbeable(urlString: "https://172.15.0.1/"))
-    }
-
-    @Test func globalIPv6IsExternal() {
-        #expect(BackgroundProbePlanner.isExternallyProbeable(urlString: "https://[2001:db8::1]/health"))
-    }
-
-    // MARK: - URL classification: on-host only
-
-    @Test func loopbackStaysOnHost() {
-        #expect(!BackgroundProbePlanner.isExternallyProbeable(urlString: "https://127.0.0.1/"))
-        #expect(!BackgroundProbePlanner.isExternallyProbeable(urlString: "http://127.99.3.4:8080/x"))
-        #expect(!BackgroundProbePlanner.isExternallyProbeable(urlString: "http://localhost/health"))
-        #expect(!BackgroundProbePlanner.isExternallyProbeable(urlString: "http://api.localhost/health"))
-        #expect(!BackgroundProbePlanner.isExternallyProbeable(urlString: "http://[::1]/health"))
-    }
-
-    @Test func rfc1918StaysOnHost() {
-        #expect(!BackgroundProbePlanner.isExternallyProbeable(urlString: "http://10.0.0.5/"))
-        #expect(!BackgroundProbePlanner.isExternallyProbeable(urlString: "http://192.168.1.10:3000/"))
-        #expect(!BackgroundProbePlanner.isExternallyProbeable(urlString: "http://172.16.0.1/"))
-        #expect(!BackgroundProbePlanner.isExternallyProbeable(urlString: "http://172.31.255.254/"))
-    }
-
-    @Test func linkLocalAndCGNATStayOnHost() {
-        #expect(!BackgroundProbePlanner.isExternallyProbeable(urlString: "http://169.254.1.1/"))
-        // CGNAT 100.64/10 also covers Tailscale addresses.
-        #expect(!BackgroundProbePlanner.isExternallyProbeable(urlString: "http://100.64.0.1/"))
-        #expect(!BackgroundProbePlanner.isExternallyProbeable(urlString: "http://100.127.255.254/"))
-    }
-
-    @Test func cgnatBoundaryIsExact() {
-        // 100.63 and 100.128 sit outside 100.64/10.
-        #expect(BackgroundProbePlanner.isExternallyProbeable(urlString: "http://100.63.0.1/"))
-        #expect(BackgroundProbePlanner.isExternallyProbeable(urlString: "http://100.128.0.1/"))
-    }
-
-    @Test func localIPv6RangesStayOnHost() {
-        #expect(!BackgroundProbePlanner.isExternallyProbeable(urlString: "http://[fe80::1]/"))
-        #expect(!BackgroundProbePlanner.isExternallyProbeable(urlString: "http://[fd12:3456::1]/"))
-        #expect(!BackgroundProbePlanner.isExternallyProbeable(urlString: "http://[fc00::1]/"))
-    }
-
-    @Test func internalDNSSuffixesStayOnHost() {
-        #expect(!BackgroundProbePlanner.isExternallyProbeable(urlString: "https://nas.local/"))
-        #expect(!BackgroundProbePlanner.isExternallyProbeable(urlString: "https://git.internal/"))
-        #expect(!BackgroundProbePlanner.isExternallyProbeable(urlString: "https://printer.lan/"))
-        #expect(!BackgroundProbePlanner.isExternallyProbeable(urlString: "https://router.home.arpa/"))
-    }
-
-    @Test func nonHTTPSchemesAndGarbageStayOnHost() {
-        #expect(!BackgroundProbePlanner.isExternallyProbeable(urlString: "ftp://example.com/"))
-        #expect(!BackgroundProbePlanner.isExternallyProbeable(urlString: "file:///etc/passwd"))
-        #expect(!BackgroundProbePlanner.isExternallyProbeable(urlString: ""))
-        #expect(!BackgroundProbePlanner.isExternallyProbeable(urlString: "not a url"))
+    @Test(arguments: [
+        // External (publicly resolvable)
+        ("http://status.example.co.uk:8080/ping", true),  // public domain with a port
+        ("https://172.32.0.1/", true),  // 172.16/12 spans 172.16–172.31 only
+        ("https://172.15.0.1/", true),
+        ("https://[2001:db8::1]/health", true),  // global IPv6
+        // On-host only: loopback
+        ("https://127.0.0.1/", false),
+        ("http://127.99.3.4:8080/x", false),
+        ("http://localhost/health", false),
+        ("http://api.localhost/health", false),
+        ("http://[::1]/health", false),
+        // RFC 1918
+        ("http://10.0.0.5/", false),
+        ("http://192.168.1.10:3000/", false),
+        ("http://172.16.0.1/", false),
+        ("http://172.31.255.254/", false),
+        // Link-local, and CGNAT 100.64/10, which also covers Tailscale addresses
+        ("http://169.254.1.1/", false),
+        ("http://100.64.0.1/", false),
+        ("http://100.127.255.254/", false),
+        ("http://100.63.0.1/", true),  // 100.63 and 100.128 sit outside 100.64/10
+        ("http://100.128.0.1/", true),
+        // Local IPv6 ranges
+        ("http://[fe80::1]/", false),
+        ("http://[fd12:3456::1]/", false),
+        ("http://[fc00::1]/", false),
+        // Internal DNS suffixes
+        ("https://nas.local/", false),
+        ("https://git.internal/", false),
+        ("https://printer.lan/", false),
+        ("https://router.home.arpa/", false),
+        // Other schemes and garbage
+        ("ftp://example.com/", false),
+        ("file:///etc/passwd", false),
+        ("", false),
+        ("not a url", false),
+    ] as [(String, Bool)])
+    func urlClassification(url: String, isExternal: Bool) {
+        #expect(BackgroundProbePlanner.isExternallyProbeable(urlString: url) == isExternal)
     }
 
     // MARK: - Plan splitting

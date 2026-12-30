@@ -1,40 +1,9 @@
+import Testing
 import XCTest
 
 @testable import NodexCore
 
 final class SystemdServiceStatePolicyTests: XCTestCase {
-    func testActiveRunningIsRunning() {
-        XCTAssertEqual(
-            SystemdServiceStatePolicy.classify(load: "loaded", active: "active", sub: "running"),
-            .running
-        )
-    }
-
-    func testActiveExitedOneshotIsExitedNotRunning() {
-        XCTAssertEqual(
-            SystemdServiceStatePolicy.classify(load: "loaded", active: "active", sub: "exited"),
-            .other("exited")
-        )
-    }
-
-    func testFinishedOneshotWithFailedResultIsStillFailed() {
-        XCTAssertEqual(
-            SystemdServiceStatePolicy.classify(load: "loaded", active: "active", sub: "exited", result: "exit-code"),
-            .failed
-        )
-    }
-
-    func testRunningCountExcludesFinishedOneshots() {
-        let units: [(String, String)] = [
-            ("active", "running"), ("active", "exited"), ("active", "exited"),
-            ("active", "listening"), ("inactive", "dead"), ("failed", "failed"),
-        ]
-        let running = units.filter {
-            SystemdServiceStatePolicy.classify(load: "loaded", active: $0.0, sub: $0.1) == .running
-        }
-        XCTAssertEqual(running.count, 2)
-    }
-
     /// systemd reports a reload in the active state; the process keeps running.
     func testReloadingIsStillRunning() {
         for sub in ["reload", "reload-signal", "reload-notify"] {
@@ -63,17 +32,6 @@ final class SystemdServiceStatePolicyTests: XCTestCase {
         XCTAssertNil(SystemdServiceStatePolicy.transitionLabel(active: "inactive"))
     }
 
-    func testMaskedUnitIsNotJustStopped() {
-        XCTAssertEqual(
-            SystemdServiceStatePolicy.classify(load: "masked", active: "inactive", sub: "dead"),
-            .other("masked")
-        )
-        XCTAssertEqual(
-            SystemdServiceStatePolicy.classify(load: "masked", active: "active", sub: "running"),
-            .running
-        )
-    }
-
     func testOnlyAnUnusedNameCountsAsNotInstalled() {
         XCTAssertTrue(SystemdServiceStatePolicy.isNotInstalled(load: "not-found", active: "inactive"))
         XCTAssertFalse(SystemdServiceStatePolicy.isNotInstalled(load: "not-found", active: "failed"))
@@ -87,42 +45,41 @@ final class SystemdServiceStatePolicyTests: XCTestCase {
         XCTAssertFalse(SystemdServiceStatePolicy.isActiveStateWord(""))
         XCTAssertFalse(SystemdServiceStatePolicy.isActiveStateWord("Failed to connect to bus: No such file or directory"))
     }
+}
 
-    func testAutoRestartIsFailedAttentionState() {
-        XCTAssertEqual(
-            SystemdServiceStatePolicy.classify(load: "loaded", active: "activating", sub: "auto-restart"),
-            .failed
-        )
+struct SystemdUnitClassificationTests {
+    struct Unit: Sendable {
+        var load = "loaded"
+        let active: String
+        let sub: String
+        var result: String? = nil
+        var preferredFailed = false
+        let expected: CanonicalSystemdServiceState
     }
 
-    func testFailedResultForcesFailedState() {
-        XCTAssertEqual(
-            SystemdServiceStatePolicy.classify(
-                load: "loaded",
-                active: "inactive",
-                sub: "dead",
-                result: "exit-code"
-            ),
-            .failed
-        )
-    }
-
-    func testInactiveDeadIsStopped() {
-        XCTAssertEqual(
-            SystemdServiceStatePolicy.classify(load: "loaded", active: "inactive", sub: "dead"),
-            .stopped
-        )
-    }
-
-    func testPreferredFailedOverridesOtherState() {
-        XCTAssertEqual(
-            SystemdServiceStatePolicy.classify(
-                load: "loaded",
-                active: "active",
-                sub: "running",
-                preferredFailed: true
-            ),
-            .failed
-        )
+    @Test(arguments: [
+        Unit(active: "active", sub: "running", expected: .running),
+        Unit(active: "active", sub: "listening", expected: .running),
+        // A finished oneshot is exited, not running.
+        Unit(active: "active", sub: "exited", expected: .other("exited")),
+        // A finished oneshot with a failed result is still failed.
+        Unit(active: "active", sub: "exited", result: "exit-code", expected: .failed),
+        Unit(active: "inactive", sub: "dead", expected: .stopped),
+        Unit(active: "failed", sub: "failed", expected: .failed),
+        // A masked unit is not just stopped.
+        Unit(load: "masked", active: "inactive", sub: "dead", expected: .other("masked")),
+        Unit(load: "masked", active: "active", sub: "running", expected: .running),
+        // Auto-restart needs attention.
+        Unit(active: "activating", sub: "auto-restart", expected: .failed),
+        // A failed result forces the failed state.
+        Unit(active: "inactive", sub: "dead", result: "exit-code", expected: .failed),
+        // A preferred failure overrides any other state.
+        Unit(active: "active", sub: "running", preferredFailed: true, expected: .failed),
+    ])
+    func classifyUnit(_ unit: Unit) {
+        let state = SystemdServiceStatePolicy.classify(
+            load: unit.load, active: unit.active, sub: unit.sub,
+            result: unit.result, preferredFailed: unit.preferredFailed)
+        #expect(state == unit.expected)
     }
 }

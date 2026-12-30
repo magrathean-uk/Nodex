@@ -1,8 +1,7 @@
 import Foundation
-import NodexCore
 import Testing
 
-/// The licences of the shipped code ask for their notices in every copy, so the app carries them and shows them.
+/// The licences of the shipped code ask for their notices in every copy, so the app carries them.
 struct ThirdPartyNoticesTests {
     private static let bundled = [
         "NOTICE", "docs/legal/third-party-notices.md", "Packages/swift-nio-ssh/LICENSE.txt",

@@ -98,12 +98,15 @@ failure as a blocker.
   - `KeychainAccessibilityChecksTests`; single-surface Keychain
     access in Models.swift, strict accessibility tier, iCloud-sync
     disabled, no weaker tier anywhere.
-  - `NIOSSHAlgorithmAllowlistTests`; vendored NIOSSH bundles exactly
-    the listed AES-GCM and AES-CTR (encrypt-then-MAC) schemes,
-    elliptic-curve and hybrid key exchanges and host key algorithms.
-    Tripwire on a vendored checkout bump that adds a weak scheme.
+  - `NIOSSHAlgorithmAllowlistTests`; app code leaves the algorithm lists
+    of NIOSSH alone.
   - `SSHStatusMarkerCheckTests`; producer (`SSHDirectCommandRunner`)
     and consumer (`CommandStatusParser`) marker shape stay in sync.
+- QA/SSHRuntimeChecks suites:
+  - `HostKeyExchangeTests` and `HybridNegotiationTests`; the client offers
+    exactly the listed ciphers, MACs, key exchanges and host key
+    algorithms. Tripwire on a bump of the vendored NIOSSH that adds a weak
+    one.
 - Code-shape invariants:
   - `MetricRecordData` retains
     `#Index<MetricRecordData>([\.serverId, \.timestamp], [\.timestamp])`

@@ -2,44 +2,28 @@ import Testing
 @testable import NodexLogicChecks
 
 struct ServerInputNormalizerTests {
-    /// Only the single colon before a port that is still missing goes; "::" ends a valid address.
-    @Test func trailingColonGoesOnlyBeforeAMissingPort() {
-        #expect(ServerInputNormalizerLogic.host("example.com:") == "example.com")
-        #expect(ServerInputNormalizerLogic.host("2001:db8::") == "2001:db8::")
-        #expect(ServerInputNormalizerLogic.host("[2001:db8::]:2222") == "2001:db8::")
-    }
-
-    /// The name of an ssh:// link lands in the username field, so the password of the link must not come with it.
-    @Test func passwordInALinkIsNotPartOfTheUsername() {
-        let components = ServerInputNormalizerLogic.connectionComponents(from: "ssh://alice:secret@example.com:2222")
-        #expect(components.username == "alice")
-        #expect(components.host == "example.com")
-        #expect(components.port == 2222)
-    }
-
-    @Test func pastedSSHURLExtractsHostUsernameAndPort() {
-        let components = ServerInputNormalizerLogic.connectionComponents(
-            from: " ssh://alice@example.com:2222/var/log "
-        )
-        #expect(components.host == "example.com")
-        #expect(components.username == "alice")
-        #expect(components.port == 2222)
-    }
-
-    @Test func bracketedIPv6PreservesAddressAndPort() {
-        let components = ServerInputNormalizerLogic.connectionComponents(
-            from: "ssh://root@[2001:db8::7]:2201"
-        )
-        #expect(components.host == "2001:db8::7")
-        #expect(components.username == "root")
-        #expect(components.port == 2201)
-    }
-
-    @Test func plainUserAtHostWithoutPortParsesUsername() {
-        let components = ServerInputNormalizerLogic.connectionComponents(from: "deploy@node-01.internal")
-        #expect(components.host == "node-01.internal")
-        #expect(components.username == "deploy")
-        #expect(components.port == nil)
+    @Test(arguments: [
+        // Only the single colon before a port that is still missing goes; "::" ends a valid address.
+        ("example.com:", .init(host: "example.com", username: nil, port: nil)),
+        ("2001:db8::", .init(host: "2001:db8::", username: nil, port: nil)),
+        ("[2001:db8::]:2222", .init(host: "2001:db8::", username: nil, port: 2222)),
+        // The name of an ssh:// link lands in the username field, so the password of the link must not come with it.
+        ("ssh://alice:secret@example.com:2222", .init(host: "example.com", username: "alice", port: 2222)),
+        // Pasted SSH URL with spaces and a path
+        (" ssh://alice@example.com:2222/var/log ", .init(host: "example.com", username: "alice", port: 2222)),
+        // Bracketed IPv6 keeps address and port
+        ("ssh://root@[2001:db8::7]:2201", .init(host: "2001:db8::7", username: "root", port: 2201)),
+        // user@host without a port
+        ("deploy@node-01.internal", .init(host: "node-01.internal", username: "deploy", port: nil)),
+        // Empty input
+        ("", .init(host: "", username: nil, port: nil)),
+        // Host name alone, and with a port only
+        ("example.com", .init(host: "example.com", username: nil, port: nil)),
+        ("example.com:2222", .init(host: "example.com", username: nil, port: 2222)),
+    ] as [(String, ServerInputConnectionComponentsLogic)])
+    func connectionComponentsTable(input: String, expected: ServerInputConnectionComponentsLogic) {
+        #expect(ServerInputNormalizerLogic.connectionComponents(from: input) == expected)
+        #expect(ServerInputNormalizerLogic.host(input) == expected.host)
     }
 
     @Test func usernameNormalizationTrimsWhitespace() {
@@ -80,27 +64,6 @@ struct ServerInputNormalizerTests {
         #expect(r1.port == 22)
         let r2 = ServerInputNormalizerLogic.sanitizedPort(from: " 2222 (alt) ", fallback: 22)
         #expect(r2.port == 2222)
-    }
-
-    @Test func emptyInputReturnsEmptyComponents() {
-        let components = ServerInputNormalizerLogic.connectionComponents(from: "")
-        #expect(components.host == "")
-        #expect(components.username == nil)
-        #expect(components.port == nil)
-    }
-
-    @Test func plainHostnameWithoutSchemeOrUser() {
-        let components = ServerInputNormalizerLogic.connectionComponents(from: "example.com")
-        #expect(components.host == "example.com")
-        #expect(components.username == nil)
-        #expect(components.port == nil)
-    }
-
-    @Test func hostnameWithPortOnly() {
-        let components = ServerInputNormalizerLogic.connectionComponents(from: "example.com:2222")
-        #expect(components.host == "example.com")
-        #expect(components.username == nil)
-        #expect(components.port == 2222)
     }
 
     @Test func displayNamePreservesNonEmptyInput() {

@@ -1,26 +1,12 @@
 import Foundation
 import Testing
 
-@testable import NodexLogicChecks
-
-/// Source-level guards on the SSH algorithms that Nodex inherits from its copy of NIOSSH:
-///   - **Transport protection**: AES-GCM first, then AES-CTR with HMAC-SHA2 in encrypt-then-MAC mode for servers
-///     without GCM. No CBC, no RC4, no SHA-1 or MD5.
-///   - **Key exchange**: ML-KEM hybrid when available, plus Curve25519 and NIST P-256 / P-384 / P-521 elliptic
-///     curves (no `diffie-hellman-group1-sha1`, no `dhgroup14-sha1`).
-///   - **Host keys**: Ed25519 and ECDSA from the library. The app registers RSA itself.
+/// No app source changes the SSH algorithms that Nodex inherits from its copy of NIOSSH (catches a "support my old
+/// server" change). The app registers RSA itself.
 ///
-/// These tests pin two contracts:
-///   1. The copy at `Packages/swift-nio-ssh/` lists exactly these algorithms, so an update that adds one fails here.
-///   2. No app source changes the lists (catches a "support my old server" change).
-///
-/// `HostKeyExchangeTests` and `HybridNegotiationTests` in QA/SSHRuntimeChecks check the names that go over the wire.
+/// `HostKeyExchangeTests` in QA/SSHRuntimeChecks checks the host key, cipher and MAC names that go over the wire,
+/// and `HybridNegotiationTests` the key exchange names that a client offers by default.
 struct NIOSSHAlgorithmAllowlistTests {
-    private static let connectionStateMachinePath =
-        "Packages/swift-nio-ssh/Sources/NIOSSH/Connection State Machine/SSHConnectionStateMachine.swift"
-    private static let keyExchangeStateMachinePath =
-        "Packages/swift-nio-ssh/Sources/NIOSSH/Key Exchange/SSHKeyExchangeStateMachine.swift"
-
     /// The app takes the lists as they are: no assignment, no append and no registration of its own cipher or key
     /// exchange, in any file. The RSA key types are the one thing it registers.
     @Test
@@ -42,22 +28,5 @@ struct NIOSSHAlgorithmAllowlistTests {
             if source.contains("NIOSSHAlgorithms.register(") { registrations.append(file.lastPathComponent) }
         }
         #expect(registrations == ["RSAKeySupport.swift"])
-    }
-
-    /// The elements of an array literal, without its comments.
-    private static func elements(of declaration: String, in path: String) throws -> [String] {
-        let source = try SourceHarness.text(path)
-            .split(separator: "\n", omittingEmptySubsequences: false)
-            .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
-            .joined(separator: "\n")
-        // Past the type annotation, which has brackets of its own.
-        let name = try #require(source.range(of: declaration), "\(declaration) not found in \(path)")
-        let equals = try #require(source.range(of: "=", range: name.upperBound..<source.endIndex))
-        let open = try #require(source.range(of: "[", range: equals.upperBound..<source.endIndex))
-        let close = try #require(source.range(of: "]", range: open.upperBound..<source.endIndex))
-        return source[open.upperBound..<close.lowerBound]
-            .split(separator: ",")
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
     }
 }

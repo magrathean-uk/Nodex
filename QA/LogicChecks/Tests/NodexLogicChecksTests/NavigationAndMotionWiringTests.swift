@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-/// Wiring guards for #42, #57 and #59. The decisions are tested by calling NodexCore (`RootNavigationPolicyTests`).
+/// Wiring guards for the busy state of the tabs, the fleet board and the fleet check.
 struct NavigationAndMotionWiringTests {
     private func source(_ path: String) throws -> String {
         SourceScan.stripCommentsAndStrings(try SourceHarness.text(path))
@@ -14,9 +14,6 @@ struct NavigationAndMotionWiringTests {
         #expect(root.contains("ScopedBusyTracker"))
         #expect(!root.contains("isToolbarRefreshing ="))
     }
-
-    /// The names and symbols of the tabs come from `RootDestination`, not from strings of the app's own.
-    private static func namesASymbol(_ code: String) -> Bool { code.contains("gearshape") }
 
     /// Every group card has a clock of its own, so only the summary card may put a whole board together.
     @Test func fleetGroupCardsReadOnlyTheirOwnGroup() throws {
