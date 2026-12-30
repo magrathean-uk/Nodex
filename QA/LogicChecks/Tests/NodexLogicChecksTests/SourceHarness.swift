@@ -181,6 +181,7 @@ struct SourceHarness {
     }()
 
     private static let compilerVersion = OncePerKey<String>()
+    private static let unkeyed = "unkeyed-"
 
     /// The key for a build, or nil where nothing is used again. `core` is the key of the NodexCore sources.
     private static func key(_ flags: [String], files: [URL] = [], headers: [URL] = [], core: String? = nil) -> String? {
@@ -247,8 +248,8 @@ struct SourceHarness {
         let temporary = store.appendingPathComponent("new-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: temporary) }
         try? FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
-        // Copied first and then renamed, so that a killed run leaves no half of an entry under a key.
-        try? FileManager.default.copyItem(at: item, to: temporary)
+        // Copied first and then renamed, so that neither a killed run nor a failed copy leaves half of an entry under a key.
+        guard (try? FileManager.default.copyItem(at: item, to: temporary)) != nil else { return nil }
         try? FileManager.default.moveItem(at: temporary, to: store.appendingPathComponent(key))
         return stored(key)
     }
@@ -292,7 +293,7 @@ struct SourceHarness {
         }
         // Without a key it is stored under a name that nobody asks for, to go away with the build folder all the same.
         let known = coreKey.flatMap { $0 == currentNodexCoreKey().flatMap { key(flags, core: $0) } ? $0 : nil }
-        guard let entry = keep(directory, as: known ?? "unkeyed-\(UUID().uuidString)") else { return directory }
+        guard let entry = keep(directory, as: known ?? unkeyed + UUID().uuidString) else { return directory }
         try? FileManager.default.removeItem(at: directory)
         return entry
     }
@@ -456,9 +457,13 @@ struct SourceHarness {
             .map { (try? FileManager.default.copyItem(at: $0, to: binaryURL)) != nil } ?? false
         if !reused {
             var linkArguments: [String] = []
+            var coreIsKnown = true
             if linkNodexCore {
                 let coreDirectory = try (optimized ? optimizedNodexCoreBuild : nodexCoreBuild).get()
                 linkArguments = ["-I", coreDirectory.path, "-L", coreDirectory.path, "-lNodexCore"]
+                // A library without a key may hold other sources than the present ones, and so would the program.
+                coreIsKnown = coreDirectory.deletingLastPathComponent().path == store.path
+                    && !coreDirectory.lastPathComponent.hasPrefix(unkeyed)
             }
             if let header {
                 linkArguments += ["-import-objc-header", header.path]
@@ -469,7 +474,7 @@ struct SourceHarness {
                 throw SourceHarnessError.compileFailed(compileOutput)
             }
             // A source that somebody edited during the compile may be in the program, but not in its key.
-            if let wanted, wanted == programKey(core: linkNodexCore ? currentNodexCoreKey() : nil) {
+            if let wanted, coreIsKnown, wanted == programKey(core: linkNodexCore ? currentNodexCoreKey() : nil) {
                 _ = keep(binaryURL, as: wanted)
             }
         }

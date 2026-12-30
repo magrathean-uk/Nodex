@@ -53,22 +53,18 @@ Run these while you work, and `QA/fast-checks.sh` once before the merge. A file 
 |---|---|
 | Documents, `marketing/` | `QA/fast-checks.sh --guards-only` |
 | A text, colour or spacing in a view | Build `Nodex Dev` and look at it |
-| One file under `Nodex/` or `NodexWidgets/` | The `LogicChecks` suites that name the file, see below; then build `Nodex Dev` |
+| One file under `Nodex/` or `NodexWidgets/` | The `LogicChecks` suites that read the file, see below; then build `Nodex Dev` |
 | `Models.swift`, `MetricsStore.swift`, `MetricRecordData.swift`, `Logging.swift` | All of `LogicChecks`, because about half of its programs use them |
-| `Nodex/Services/SSH` | The `LogicChecks` suites that name the file, and `SSHRuntimeChecks` |
+| `Nodex/Services/SSH` | The `LogicChecks` suites that read the file, and `SSHRuntimeChecks` |
 | `Packages/NodexCore` | `NodexCore` while you work; `LogicChecks` before the merge |
 | `Packages/swift-nio-ssh`, `Packages/SSHPlatformCrypto` | The package's own suite and `SSHRuntimeChecks` |
 | `Packages/SSHHybridKEX`, `Packages/magrathean-stats`, `Packages/magrathean-telemetry` | The package's own suite |
 
-A logic test names each app file that it reads, so the name of the changed file finds its suites:
+`QA/logic-tests-for.sh` finds the logic suites that read a file, also through a file list that one suite borrows from another. The suites that read the whole tree are always among them; they compile nothing.
 
 ```bash
-f='AppViewModel+ServiceActions.swift'
-swift test --package-path QA/LogicChecks --filter "$(grep -l "/$f\"" QA/LogicChecks/Tests/NodexLogicChecksTests/*.swift | xargs grep -hoE '^(final class|struct) [A-Za-z]+Tests' | awk '{print $NF}' | sort -u | paste -sd'|' -)|CodeShapeTests|KeychainAccessibilityChecksTests|RepositorySecurityChecksTests|SourceRedactionChecksTests"
+swift test --package-path QA/LogicChecks --filter "$(QA/logic-tests-for.sh Nodex/App/AppViewModel+Alerts.swift)"
 ```
-
-- The last four suites read the whole tree and compile nothing.
-- Some files were split by subject, and their tests name the first file: `splitFiles` in `SourceHarness.swift` lists them. For `AppViewModel+Alerts.swift`, search for `AppViewModel+Services.swift` too.
 
 ### Adding a test
 

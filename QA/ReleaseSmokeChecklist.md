@@ -89,9 +89,9 @@ failure as a blocker.
   - `SSHConnectTimingLogicTests`; connect-phase timing aggregator
     (used in a debug build with `NODEX_SSH_CONNECT_TIMING=1`).
 - QA/LogicChecks suites:
-  - `SSHRuntimePolicyLogicTests`; shell-runner reset + sudo-wrap
-    formula; `-S`/`-A`/`--password` must never appear in wrapped
-    output; auth/parse failures must never trip a reset.
+  - `SSHRuntimePolicyLogicTests`; shell-runner reset, and the sudo
+    wrapper through a real shell; auth/parse failures must never trip a
+    reset. `NodexCorePolicyTests` pins the wrapper to `sudo -n`.
   - `RedactionPropertyTests`; covered secret-shape redaction, including
     quoted values, URL user-info credentials, HTTP cookie headers, and AWS
     access-key IDs; each case remains idempotent and leak-free.

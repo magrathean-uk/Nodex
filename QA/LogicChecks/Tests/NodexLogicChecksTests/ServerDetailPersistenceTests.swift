@@ -944,7 +944,8 @@ struct ServerDetailPersistenceTests {
             // The Keychain refuses the new passphrase: that is known before the row is saved, so the edit counts as
             // incomplete and a new address does not connect by itself.
             do {
-                let env = Env(context: try open("passphraseRefused").mainContext)
+                let container = try open("passphraseRefused")
+                let env = Env(context: container.mainContext)
                 let id = UUID()
                 try env.vault.saveString("old-pass", id: KeychainID.authPassphrase(for: id))
                 env.store.add(makeServer(id, auth: .keyFile(keyPath)))
@@ -962,7 +963,8 @@ struct ServerDetailPersistenceTests {
 
             // Only the last write fails: the old passphrase and the draft stay, and the failure is named.
             do {
-                let env = Env(context: try open("passphraseFails").mainContext)
+                let container = try open("passphraseFails")
+                let env = Env(context: container.mainContext)
                 let id = UUID()
                 try env.vault.saveString("old-pass", id: KeychainID.authPassphrase(for: id))
                 env.store.add(makeServer(id, auth: .keyFile(keyPath)))
