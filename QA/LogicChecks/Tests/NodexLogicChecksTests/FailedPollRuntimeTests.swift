@@ -33,7 +33,7 @@ struct FailedPollRuntimeTests {
                 @MainActor func connected(_ tag: String) async -> AppViewModel {
                     let model = AppViewModel()
                     let server = HostConfig(authMethod: .password(keychainID: "auth-\(tag)"))
-                    AppCredentialStore.live.ids.insert("auth-\(tag)")
+                    AppCredentialStore.live.insert("auth-\(tag)")
                     model.serverStore.servers = [server]
                     model.servers = [server]
                     model.selectedServerID = server.id

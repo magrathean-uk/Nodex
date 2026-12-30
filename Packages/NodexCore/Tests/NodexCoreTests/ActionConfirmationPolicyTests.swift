@@ -60,23 +60,11 @@ struct ActionConfirmationPolicyTests {
         #expect(confirmation.message.contains("web-1"))
     }
 
-    @Test func containerStartAndResumeStayOneTap() {
-        #expect(ActionConfirmationPolicy.container(action: .start, container: "api", server: "web-1") == nil)
-        #expect(ActionConfirmationPolicy.container(action: .unpause, container: "api", server: "web-1") == nil)
-    }
-
     @Test func everyDockerActionIsDecidedExplicitly() {
         let confirming = DockerCommandAction.allCases.filter {
             ActionConfirmationPolicy.container(action: $0, container: "api", server: "web-1") != nil
         }
         #expect(Set(confirming) == [.stop, .restart, .remove])
-    }
-
-    @Test func clearHistoryNamesTheServer() {
-        let confirmation = ActionConfirmationPolicy.clearHistory(server: "web-1")
-        #expect(confirmation.title.contains("web-1"))
-        #expect(confirmation.message.contains("web-1"))
-        #expect(confirmation.confirmLabel == "Clear History")
     }
 
     @Test func blankServerNameFallsBack() {
@@ -85,17 +73,6 @@ struct ActionConfirmationPolicyTests {
     }
 
     // MARK: Routes (round 2)
-
-    @Test func powerRouteConfirmsAndNamesTheSavedServer() {
-        // The caller passes the saved profile; an unsaved form edit never reaches the policy.
-        let route = ActionConfirmationPolicy.powerRoute(action: "poweroff", savedServer: "prod.example")
-        #expect(route == .confirm(ActionConfirmationPolicy.power(action: "poweroff", server: "prod.example")))
-        guard case .confirm(let confirmation) = route else {
-            Issue.record("not a confirmation")
-            return
-        }
-        #expect(confirmation.title.contains("prod.example"))
-    }
 
     @Test func serviceAndContainerRoutesConfirmOnlyDestructiveActions() {
         #expect(

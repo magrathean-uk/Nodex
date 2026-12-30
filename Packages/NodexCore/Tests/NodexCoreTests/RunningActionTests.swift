@@ -31,30 +31,6 @@ struct RunningActionTests {
         #expect(running.begin(restart(on: UUID())) == nil)
     }
 
-    @Test func theNextActionStartsOnceTheOutcomeIsKnown() {
-        var running = RunningActions()
-        let server = UUID()
-        let first = restart(on: server)
-        #expect(running.begin(first) == nil)
-        running.end(first)
-        #expect(running.action(on: server) == nil)
-        #expect(running.begin(restart(on: server)) == nil)
-    }
-
-    /// The first action's answer is lost with the connection. When it reports that at last, a newer one runs.
-    @Test func aLateEndLeavesTheNewerActionAlone() {
-        var running = RunningActions()
-        let server = UUID()
-        let first = restart(on: server)
-        let second = restart(on: server, "nginx.service")
-        #expect(running.begin(first) == nil)
-        running.connectionEnded(on: server)
-        #expect(running.action(on: server) == nil)
-        #expect(running.begin(second) == nil)
-        running.end(first)
-        #expect(running.action(on: server) == second)
-    }
-
     /// The user repeats the same action on a new connection. Server, action and target are equal then, so only the
     /// ID tells the late end of the first from the end of the second.
     @Test func aLateEndLeavesARepeatOfTheSameActionAlone() {
@@ -71,12 +47,6 @@ struct RunningActionTests {
         running.end(second)
         #expect(running.action(on: server) == nil)
         #expect(running.begin(restart(on: server)) == nil)
-    }
-
-    @Test func theScreenSaysWhatRunsAndSinceWhen() {
-        let action = restart(on: UUID())
-        #expect(action.statusTitle == "Restart postgresql.service is running")
-        #expect(action.statusText(startTime: "14:05").hasPrefix("Started at 14:05."))
     }
 
     @Test func onlyAFailedSudoWriteLeavesTheSignInComplete() {

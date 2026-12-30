@@ -353,6 +353,16 @@ struct PersistentStoreAvailabilityTests {
         #expect(result.reopened == servers + trusted + added + others + metrics, sourceLocation: sourceLocation)
     }
 
+    /// Sets `url` in the two programs of `upgrade` to the store that they share. It is in the test's folder, in which
+    /// each of them has its own folder.
+    private static let storeInTestFolder = """
+        var folder = harnessDirectory
+        while !folder.lastPathComponent.hasPrefix("nodex-schema-compat-"), folder.pathComponents.count > 1 {
+            folder.deleteLastPathComponent()
+        }
+        let url = folder.appendingPathComponent("Nodex.store")
+        """
+
     /// Creates a store with the sources of a release in one process, then opens it through the present
     /// container in another one. Returns what that one read, and what it read after it opened the store again.
     /// `metrics` is a list of rows for the servers `db` and `cache`.
@@ -363,7 +373,6 @@ struct PersistentStoreAvailabilityTests {
             .appendingPathComponent("nodex-schema-compat-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let storeURL = directory.appendingPathComponent("Nodex.store")
 
         let shippedSources = try paths.map { path in
             let target = directory.appendingPathComponent("shipped-" + URL(fileURLWithPath: path).lastPathComponent)
@@ -415,7 +424,7 @@ struct PersistentStoreAvailabilityTests {
 
             Task { @MainActor in
                 do {
-                    let url = URL(fileURLWithPath: "\(storeURL.path)")
+                    \(storeInTestFolder)
                     \(open)
                     let context = container.mainContext
                     let db = server("db"), cache = server("cache")
@@ -438,7 +447,7 @@ struct PersistentStoreAvailabilityTests {
             }
             dispatchMain()
             """,
-            linkNodexCore: true
+            linkNodexCore: true, in: directory
         )
         #expect(created.split(whereSeparator: \.isNewline).last == "created")
 
@@ -479,7 +488,7 @@ struct PersistentStoreAvailabilityTests {
 
             Task { @MainActor in
                 do {
-                    let url = URL(fileURLWithPath: "\(storeURL.path)")
+                    \(storeInTestFolder)
                     let container = try DataContainer.openPersistentStore(url: url)
                     try show(container, as: "OPENED")
                     let context = container.mainContext
@@ -495,7 +504,7 @@ struct PersistentStoreAvailabilityTests {
             }
             dispatchMain()
             """,
-            linkNodexCore: true
+            linkNodexCore: true, in: directory
         )
         func lines(_ title: String) -> [String] {
             opened.split(whereSeparator: \.isNewline).filter { $0.hasPrefix(title + ":") }

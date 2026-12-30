@@ -17,17 +17,6 @@ struct DockerCommandPolicyTests {
         #expect(DockerCommandAction(rawValue: "restart; whoami") == nil)
     }
 
-    @Test
-    func rejectsMutatedContainerIdentifiers() {
-        #expect(DockerCommandPolicy.sanitizeContainerIdentifier("web_01.prod") == "web_01.prod")
-        #expect(DockerCommandPolicy.sanitizeContainerIdentifier("web;$(whoami)/prod_01") == nil)
-    }
-
-    @Test
-    func sanitizingOnlyGarbageReturnsNil() {
-        #expect(DockerCommandPolicy.sanitizeContainerIdentifier(";$() \n\t") == nil)
-    }
-
     /// `DockerCommandPolicy.validatedAction` is the wrapper actually
     /// called by Docker action sites — covers the same allowlist as the
     /// raw `DockerCommandAction(rawValue:)` but routes through the

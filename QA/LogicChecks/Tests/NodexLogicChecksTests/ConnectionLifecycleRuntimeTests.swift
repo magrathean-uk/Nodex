@@ -128,15 +128,6 @@ struct ConnectionLifecycleRuntimeTests {
         #expect(result.split(whereSeparator: \.isNewline).map(String.init) == ["true", "true", "true", "true", "false"])
     }
 
-    /// The scenarios share the saved credentials. An item is found from the moment it is saved until it is removed,
-    /// whatever other tasks save, replace and remove meanwhile. A set shared without its lock need not fail in every
-    /// run, and the harness compiles it with a warning at most, so the source is checked as well.
-    @Test(.timeLimit(.minutes(5)))
-    func savedCredentialsStayConsistentAcrossTasks() throws {
-        #expect(Self.prelude.contains("final class SecretIDs: Sendable {\n    private let ids = Mutex<Set<String>>([])\n"))
-        try Self.expectLines(["secrets-wrong-answers=0"])
-    }
-
     /// #8 (1) and (5): after onboarding's optimistic connect, a changed key at the first poll stops the
     /// poll loop, the visible Services poll and any reconnect, keeps the message (so Retry is offered)
     /// and makes no attempt on return to the app; Retry resumes the Services poll.

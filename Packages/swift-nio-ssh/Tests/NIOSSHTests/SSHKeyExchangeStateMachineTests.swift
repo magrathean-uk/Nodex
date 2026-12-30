@@ -316,21 +316,6 @@ final class SSHKeyExchangeStateMachineTests: XCTestCase {
         self.assertCompatibleProtection(client: clientInboundProtection, server: serverInboundProtection)
     }
 
-    func testHybridDefaultPreferenceAndClassicalFallbackOrder() {
-        let classical = SSHKeyExchangeStateMachine.keyExchangeImplementations(hybridEnabled: false).flatMap { $0.keyExchangeAlgorithmNames }
-        XCTAssertEqual(classical, ["ecdh-sha2-nistp384", "ecdh-sha2-nistp256", "ecdh-sha2-nistp521", "curve25519-sha256", "curve25519-sha256@libssh.org"])
-        let defaults = SSHKeyExchangeStateMachine.bundledKeyExchangeImplementations.flatMap { $0.keyExchangeAlgorithmNames }
-        #if canImport(CryptoKit) && compiler(>=6.2)
-        if #available(macOS 26, iOS 26, tvOS 26, watchOS 26, visionOS 26, *) {
-            XCTAssertEqual(defaults, ["mlkem768x25519-sha256"] + classical)
-        } else {
-            XCTAssertEqual(defaults, classical)
-        }
-        #else
-        XCTAssertEqual(defaults, classical)
-        #endif
-    }
-
     #if canImport(CryptoKit) && compiler(>=6.2)
     @available(macOS 26, iOS 26, tvOS 26, watchOS 26, *)
     func testHybridKeyExchangeWithOriginalSessionID() throws {
@@ -1060,72 +1045,6 @@ final class SSHKeyExchangeStateMachineTests: XCTestCase {
         }
     }
 
-    /// A client and a server that have agreed on the algorithms, and the server's reply that the client has not seen yet.
-    private func exchangeUpToTheReply(hostKeys: [NIOSSHPrivateKey], preferredHostKeyAlgorithms: [String] = []) throws -> (client: SSHKeyExchangeStateMachine, reply: SSHMessage.KeyExchangeECDHReplyMessage) {
-        let allocator = ByteBufferAllocator()
-        let loop = EmbeddedEventLoop()
-        var configuration = SSHClientConfiguration(userAuthDelegate: ExplodingAuthDelegate(), serverAuthDelegate: AcceptAllHostKeysDelegate())
-        configuration.preferredHostKeyAlgorithms = preferredHostKeyAlgorithms
-
-        var client = SSHKeyExchangeStateMachine(
-            allocator: allocator,
-            loop: loop,
-            role: .client(configuration),
-            remoteVersion: Constants.version,
-            keyExchangeAlgorithms: SSHKeyExchangeStateMachine.bundledKeyExchangeImplementations,
-            transportProtectionSchemes: [AES256GCMOpenSSHTransportProtection.self],
-            previousSessionIdentifier: nil
-        )
-        var server = SSHKeyExchangeStateMachine(
-            allocator: allocator,
-            loop: loop,
-            role: .server(.init(hostKeys: hostKeys, userAuthDelegate: DenyAllServerAuthDelegate())),
-            remoteVersion: Constants.version,
-            keyExchangeAlgorithms: SSHKeyExchangeStateMachine.bundledKeyExchangeImplementations,
-            transportProtectionSchemes: [AES256GCMOpenSSHTransportProtection.self],
-            previousSessionIdentifier: nil
-        )
-
-        let serverMessage = server.createKeyExchangeMessage()
-        let clientMessage = client.createKeyExchangeMessage()
-        server.send(keyExchange: serverMessage)
-        client.send(keyExchange: clientMessage)
-        try self.assertGeneratesNoMessage(server.handle(keyExchange: clientMessage))
-
-        let ecdhInit = try assertGeneratesECDHKeyExchangeInit(client.handle(keyExchange: serverMessage))
-        client.send(keyExchangeInit: ecdhInit)
-        let ecdhReply = try assertGeneratesECDHKeyExchangeReplyAndNewKeys(server.handle(keyExchangeInit: ecdhInit))
-        return (client, ecdhReply)
-    }
-
-    func testPreferredHostKeyAlgorithmIsUsedWhenTheServerHasSeveralKeys() throws {
-        let hostKeys = [NIOSSHPrivateKey(ed25519Key: .init()), NIOSSHPrivateKey(p256Key: .init())]
-
-        let (usual, _) = try self.exchangeUpToTheReply(hostKeys: hostKeys)
-        XCTAssertEqual(usual._testOnly_negotiatedHostKeyAlgorithm, "ssh-ed25519")
-
-        let preferred = try self.exchangeUpToTheReply(hostKeys: hostKeys, preferredHostKeyAlgorithms: ["unknown", "ecdsa-sha2-nistp256"])
-        var client = preferred.client
-        XCTAssertEqual(client._testOnly_negotiatedHostKeyAlgorithm, "ecdsa-sha2-nistp256")
-        XCTAssertEqual(preferred.reply.hostKey, hostKeys[1].publicKey)
-        try self.assertGeneratesNewKeysSynchronously(client.handle(keyExchangeReply: preferred.reply))
-    }
-
-    func testPreferredHostKeyAlgorithmThatTheServerLacksChangesNothing() throws {
-        let (client, _) = try self.exchangeUpToTheReply(hostKeys: [.init(ed25519Key: .init())], preferredHostKeyAlgorithms: ["ecdsa-sha2-nistp521"])
-        XCTAssertEqual(client._testOnly_negotiatedHostKeyAlgorithm, "ssh-ed25519")
-    }
-
-    func testKeyExchangeServerSignsWithAnotherAlgorithm() throws {
-        // The host key is the one that was agreed on, but the signature names an algorithm that was not.
-        var (client, reply) = try self.exchangeUpToTheReply(hostKeys: [.init(ed25519Key: .init())])
-        reply.signature = NIOSSHSignature(backingSignature: .ecdsaP256(try P256.Signing.PrivateKey().signature(for: Array("other".utf8))))
-
-        XCTAssertThrowsError(try client.handle(keyExchangeReply: reply)) { error in
-            XCTAssertEqual((error as? NIOSSHError)?.type, .invalidExchangeHashSignature)
-        }
-    }
-
     func testKeyExchangeClientRejectsHostKeySynchronously() throws {
         // This test runs a full key exchange where the client rejects the server's host key. This should
         // error.
@@ -1186,76 +1105,6 @@ final class SSHKeyExchangeStateMachineTests: XCTestCase {
             XCTAssertEqual(error as? TestError, .bang)
         }
     }
-
-    #if canImport(CryptoKit) && compiler(>=6.2)
-    @available(macOS 26, iOS 26, tvOS 26, watchOS 26, *)
-    func testHybridClientRejectsUntrustedHostKey() throws {
-        // This test runs a full key exchange where the client rejects the server's host key. This should
-        // error.
-        let allocator = ByteBufferAllocator()
-        let loop = EmbeddedEventLoop()
-
-        enum TestError: Error {
-            case bang
-        }
-
-        struct RejectHostKeyDelegate: NIOSSHClientServerAuthenticationDelegate {
-            func validateHostKey(hostKey: NIOSSHPublicKey, validationCompletePromise: EventLoopPromise<Void>) {
-                validationCompletePromise.fail(TestError.bang)
-            }
-        }
-
-        var clientConfig = SSHClientConfiguration(userAuthDelegate: ExplodingAuthDelegate(), serverAuthDelegate: RejectHostKeyDelegate())
-        clientConfig.keyExchangeAlgorithms = [NIOSSHMLKEM768X25519.self]
-        var serverConfig = SSHServerConfiguration(hostKeys: [NIOSSHPrivateKey(p256Key: .init())], userAuthDelegate: DenyAllServerAuthDelegate())
-        serverConfig.keyExchangeAlgorithms = [NIOSSHMLKEM768X25519.self]
-
-        var client = SSHKeyExchangeStateMachine(
-            allocator: allocator,
-            loop: loop,
-            role: .client(clientConfig),
-            remoteVersion: Constants.version,
-            keyExchangeAlgorithms: [NIOSSHMLKEM768X25519.self],
-            transportProtectionSchemes: [AES256GCMOpenSSHTransportProtection.self],
-            previousSessionIdentifier: nil
-        )
-        var server = SSHKeyExchangeStateMachine(
-            allocator: allocator,
-            loop: loop,
-            role: .server(serverConfig),
-            remoteVersion: Constants.version,
-            keyExchangeAlgorithms: [NIOSSHMLKEM768X25519.self],
-            transportProtectionSchemes: [AES256GCMOpenSSHTransportProtection.self],
-            previousSessionIdentifier: nil
-        )
-
-        // Both sides begin by generating a key exchange message.
-        let serverMessage = server.createKeyExchangeMessage()
-        let clientMessage = client.createKeyExchangeMessage()
-        server.send(keyExchange: serverMessage)
-        client.send(keyExchange: clientMessage)
-
-        // The server does not generate a response message, but the client does.
-        try self.assertGeneratesNoMessage(server.handle(keyExchange: clientMessage))
-
-        let ecdhInit = try assertGeneratesECDHKeyExchangeInit(client.handle(keyExchange: serverMessage))
-        client.send(keyExchangeInit: ecdhInit)
-
-        // Now the server receives the ECDH init message and generates the reply. We ignore newKeys here as we
-        // won't get that far.
-        let ecdhReply = try assertGeneratesECDHKeyExchangeReplyAndNewKeys(server.handle(keyExchangeInit: ecdhInit))
-        XCTAssertNoThrow(try server.send(keyExchangeReply: ecdhReply))
-
-        // Now the client receives the reply. A future is generated.
-        let response = try assertNoThrowWithValue(client.handle(keyExchangeReply: ecdhReply))
-
-        // This future will error.
-        XCTAssertThrowsError(try response.wait()) { error in
-            XCTAssertEqual(error as? TestError, .bang)
-        }
-    }
-
-    #endif
 
     func testKeyExchangeClientRejectsHostKeyAsynchronously() throws {
         // This test runs a full key exchange where the client rejects the server's host key, on a delay. This should

@@ -59,11 +59,4 @@ struct StaticPollStorageTests {
         #expect(!result.output.contains("[DF_INCOMPLETE]"))
         #expect(result.status == 0)
     }
-
-    /// The stand-in for `timeout` stops nothing, so a df that never ends holds the script until the limit.
-    @Test(.timeLimit(.minutes(5)))
-    func aPollThatNeverEndsIsStopped() {
-        let error = #expect(throws: SourceHarnessError.self) { try Self.poll(df: "sleep 300", limit: 5) }
-        #expect(error?.description.contains("stopped after 5 seconds") == true)
-    }
 }

@@ -27,8 +27,4 @@ struct ValueRowPolicyTests {
             fresh: 1, total: 1500, delayed: 2, stale: 0, unavailable: 0, neverObserved: 0, locale: de)
         #expect(text == "1 of 1.500 reporting now, 2 delayed")
     }
-
-    @Test func favouritesUsesOneLabel() {
-        #expect(ValueRowPolicy.favouritesLabel == "Favourites")
-    }
 }

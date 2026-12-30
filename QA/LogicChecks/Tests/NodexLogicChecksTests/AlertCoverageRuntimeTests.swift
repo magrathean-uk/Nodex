@@ -215,19 +215,6 @@ struct AlertCoverageRuntimeTests {
             of: #"onChange\(of: viewModel\.selectedServerID\)[^}]*rootPrompt = nil"#, options: .regularExpression) != nil)
     }
 
-    /// The texts themselves are tested in NodexCore (`AlertsEmptyStateTests`); the view must show them and no others.
-    @Test func theEmptyAlertsListShowsTheDecidedState() throws {
-        let code = try Self.code("Nodex/UI/Common/AlertsView.swift")
-        for required in [
-            "check: viewModel.alertsCheck", "snoozed: snoozedCount", "Text(state.title)",
-            "Text(state.subtitle)", "AlertsCheckNotices()",
-        ] {
-            #expect(code.contains(required), "missing \(required)")
-        }
-        #expect(code.components(separatedBy: "DS.success : DS.textSecondary").count - 1 == 1)
-        #expect(code.contains("state.isAllClear ? DS.success : DS.textSecondary"))
-    }
-
     /// A sheet that is still open after a Shortcut switched servers must not act on the new one.
     @Test func alertAndJournalSheetsAreBoundToTheirServer() throws {
         let overrides = DestructiveActionConfirmationSourceTests.functionBody(

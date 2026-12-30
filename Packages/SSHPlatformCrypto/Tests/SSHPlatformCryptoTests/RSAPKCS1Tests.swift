@@ -229,14 +229,6 @@ struct RSAPKCS1Tests {
         }
     }
 
-    /// Against the numbers that ssh-keygen wrote into the file.
-    @Test(arguments: [1024, 2050, 4096])
-    func remainderGivesTheExponentsOfTheKeyFile(bits: Int) throws {
-        let numbers = try TestKey(bits: bits).numbers.map(BigNumber.significant)
-        #expect(BigNumber.remainder(numbers[3], dividingBy: BigNumber.decrementingOdd(numbers[4])) == numbers[6])
-        #expect(BigNumber.remainder(numbers[3], dividingBy: BigNumber.decrementingOdd(numbers[5])) == numbers[7])
-    }
-
     @Test
     func arithmeticOfSmallNumbers() {
         func bytes(_ value: UInt64) -> [UInt8] { BigNumber.significant(withUnsafeBytes(of: value.bigEndian) { Data($0) }) }

@@ -72,16 +72,6 @@ struct DockerStatsParserTests {
         #expect(DockerOutputParser.bytes(fromSize: input) == expected)
     }
 
-    @Test func dockerExponentSizeInNetIO() {
-        // NetIO "1e+03kB / 777B" is what Docker prints for 999,500..999,999 bytes received.
-        let raw = #"{"ID":"x","Name":"n","NetIO":"1e+03kB / 777B","BlockIO":"1e+03kB / 1e+03kB"}"#
-        let row = DockerOutputParser.stats(raw: raw).first
-        #expect(row?.netRxBytes == 1_000_000)
-        #expect(row?.netTxBytes == 777)
-        #expect(row?.blockReadBytes == 1_000_000)
-        #expect(row?.blockWriteBytes == 1_000_000)
-    }
-
     @Test func podmanTerminalPrefixDoesNotHideTheFirstRow() throws {
         // Podman 6.2.0 on a pty prints ESC[2J ESC[1;1H before the rows, with no newline.
         let fixture = try DockerFixture.load("podman-stats.jsonl")

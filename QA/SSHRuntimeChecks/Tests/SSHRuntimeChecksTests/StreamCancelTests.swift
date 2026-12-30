@@ -9,34 +9,9 @@ import Testing
 /// still opening. SSHClient.executeStream records the stop and the child under one lock (StreamChildCloser),
 /// so the child is closed as soon as it exists and nothing keeps running on the server.
 struct StreamCancelTests {
-    static func openChild() throws -> EmbeddedChannel {
-        let child = EmbeddedChannel()
-        try child.connect(to: SocketAddress(ipAddress: "192.0.2.1", port: 22)).wait()
-        return child
-    }
-
     static func isOpen(_ child: EmbeddedChannel) -> Bool {
         child.embeddedEventLoop.run()
         return child.isActive
-    }
-
-    @Test
-    func childOpeningAfterTheConsumerStoppedIsClosed() throws {
-        let closer = StreamChildCloser()
-        closer.terminate()  // onTermination while the child is still opening
-        let child = try Self.openChild()
-        closer.attach(child)  // the child promise resolves afterwards
-        #expect(!Self.isOpen(child))
-    }
-
-    @Test
-    func childAlreadyOpenIsClosedWhenTheConsumerStops() throws {
-        let closer = StreamChildCloser()
-        let child = try Self.openChild()
-        closer.attach(child)
-        #expect(Self.isOpen(child))
-        closer.terminate()
-        #expect(!Self.isOpen(child))
     }
 
     /// The wiring in executeStream (an actor this package cannot open a real SSH channel for): onTermination

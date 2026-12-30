@@ -71,35 +71,34 @@ struct ForegroundHealthEvaluatorTests {
 }
 
 struct AlertsCheckSummaryTests {
-    private let t = Date(timeIntervalSinceReferenceDate: 800_000_000)
+    private static let t = Date(timeIntervalSinceReferenceDate: 800_000_000)
 
-    @Test func neverCheckedIsUnchecked() {
-        #expect(AlertsCheckStatus().summary(active: 0, resolved: 0) == .unchecked)
+    struct Reading: Sendable {
+        let status: AlertsCheckStatus
+        var active = 0
+        var resolved = 0
+        let expected: AlertsCheckStatus.Summary
     }
 
-    @Test func checkingBeforeAnySuccessIsChecking() {
-        var s = AlertsCheckStatus(); s.isChecking = true
-        #expect(s.summary(active: 0, resolved: 0) == .checking)
-    }
-
-    @Test func failureBeforeAnySuccessNamesTheFailure() {
-        var s = AlertsCheckStatus(); s.failure = "Timed out"
-        #expect(s.summary(active: 0, resolved: 0) == .failed(message: "Timed out", lastChecked: nil))
-    }
-
-    @Test func successfulEmptyResultIsClearWithTimeAndWindow() {
-        var s = AlertsCheckStatus(); s.lastSuccess = t; s.windowMinutes = 60
-        #expect(s.summary(active: 0, resolved: 0) == .checked(at: t, windowMinutes: 60, active: 0, resolved: 0, isRefreshing: false))
-    }
-
-    @Test func failureAfterSuccessKeepsEarlierReadingAge() {
-        var s = AlertsCheckStatus(); s.lastSuccess = t; s.windowMinutes = 60; s.failure = "Offline"
-        #expect(s.summary(active: 2, resolved: 1) == .failed(message: "Offline", lastChecked: t))
-    }
-
-    @Test func refreshingKeepsEarlierReading() {
-        var s = AlertsCheckStatus(); s.lastSuccess = t; s.windowMinutes = 30; s.isChecking = true
-        #expect(s.summary(active: 1, resolved: 0) == .checked(at: t, windowMinutes: 30, active: 1, resolved: 0, isRefreshing: true))
+    @Test("alerts summary", arguments: [
+        // Never checked.
+        Reading(status: .init(), expected: .unchecked),
+        // Checking before any success.
+        Reading(status: .init(isChecking: true), expected: .checking),
+        // A failure before any success names the failure.
+        Reading(status: .init(failure: "Timed out"), expected: .failed(message: "Timed out", lastChecked: nil)),
+        // A successful empty result is clear, with time and window.
+        Reading(status: .init(lastSuccess: t, windowMinutes: 60),
+                expected: .checked(at: t, windowMinutes: 60, active: 0, resolved: 0, isRefreshing: false)),
+        // A failure after success keeps the age of the earlier reading.
+        Reading(status: .init(lastSuccess: t, windowMinutes: 60, failure: "Offline"), active: 2, resolved: 1,
+                expected: .failed(message: "Offline", lastChecked: t)),
+        // Refreshing keeps the earlier reading.
+        Reading(status: .init(lastSuccess: t, windowMinutes: 30, isChecking: true), active: 1,
+                expected: .checked(at: t, windowMinutes: 30, active: 1, resolved: 0, isRefreshing: true)),
+    ])
+    func alertsSummary(_ reading: Reading) {
+        #expect(reading.status.summary(active: reading.active, resolved: reading.resolved) == reading.expected)
     }
 
     @Test func seeAllAppearsOnlyBeyondTwenty() {

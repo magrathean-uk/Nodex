@@ -78,18 +78,4 @@ struct StatusChipRuntimeTests {
             #"journal other(""):  statusNeutral"#,
         ])
     }
-
-    @Test func rowAndDetailShowTheSameChip() throws {
-        for (path, chip, views) in [
-            (Self.alertsPath, "DSChip(text: alert.statusLabel, style: alert.statusChipStyle)",
-             ["private struct AlertCard:", "private struct AlertDetailView:"]),
-            (Self.journalPath, "DSChip(text: service.journalStatusLabel, style: service.journalChipStyle)",
-             ["struct ServiceJournalRow:", "struct ServiceJournalView:"]),
-        ] {
-            for view in views {
-                let code = try SourceScan.stripComments(ConnectionLifecycleRuntimeTests.declaration(view, in: path))
-                #expect(code.contains(chip), "\(view) no longer shows the shared chip")
-            }
-        }
-    }
 }

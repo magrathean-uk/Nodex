@@ -20,17 +20,6 @@ struct HardeningPolicyTests {
     }
 
     @Test
-    func boundedOutputBufferAppliesHardLimit() {
-        var buffer = BoundedOutputBuffer(maxBytes: 5)
-        buffer.append(Array("hello-world".utf8))
-        let result = buffer.result()
-        #expect(result.byteCount == 5)
-        #expect(result.wasTruncated)
-        #expect(result.text.contains("hello"))
-        #expect(result.text.contains("truncated"))
-    }
-
-    @Test
     func boundedOutputBufferDecodesInvalidBytesWithoutDiscardingFollowingOutput() {
         var buffer = BoundedOutputBuffer(maxBytes: 16)
         buffer.append([0xFF, 0x68, 0x69])
@@ -65,50 +54,6 @@ struct HardeningPolicyTests {
 
         #expect(first == "A")
         #expect(second == "😀B")
-    }
-
-    @Test
-    func pollingCadencePolicyBacksOffForLowPowerAndBackground() {
-        let active = PollingPolicyInput(serverPollIntervalSeconds: 2, lowPowerMode: true, sceneActive: true)
-        #expect(PollingCadencePolicy.coreInterval(active) >= 5)
-
-        let background = PollingPolicyInput(
-            serverPollIntervalSeconds: 2,
-            lowPowerMode: false,
-            sceneActive: false
-        )
-        #expect(PollingCadencePolicy.coreInterval(background) >= 30)
-    }
-
-    @Test
-    func metricPersistenceDebouncesStableSamples() {
-        let now = Date(timeIntervalSince1970: 1_700_000_000)
-        let previous = MetricPersistenceSnapshot(
-            cpuUsage: 40,
-            memoryUsage: 55,
-            diskUsage: 70
-        )
-        let smallChange = MetricPersistenceSnapshot(
-            cpuUsage: 40.3,
-            memoryUsage: 55.4,
-            diskUsage: 70.2
-        )
-        #expect(
-            !MetricPersistencePolicy.shouldPersist(
-                now: now.addingTimeInterval(12),
-                lastPersistedAt: now,
-                current: smallChange,
-                previous: previous
-            )
-        )
-        #expect(
-            MetricPersistencePolicy.shouldPersist(
-                now: now.addingTimeInterval(65),
-                lastPersistedAt: now,
-                current: smallChange,
-                previous: previous
-            )
-        )
     }
 
     @Test

@@ -202,24 +202,6 @@ struct NetworkReadinessRuntimeTests {
         #expect(detail.contains(#"CardRow(title: "Max Speed", value: interface.displaySpeed)"#))
     }
 
-    @Test func routineRefreshesReuseCataloguesOrderAndRows() throws {
-        func text(_ path: String) throws -> String {
-            try SourceHarness.text(path)
-        }
-        let fast = try ConnectionLifecycleRuntimeTests.declaration(
-            "func applyFastPollResult(", in: "Nodex/App/AppViewModel+Polling.swift")
-        #expect(!fast.contains("updateSystemSurfaceCatalog()"))
-        let catalog = try ConnectionLifecycleRuntimeTests.declaration(
-            "func updateSystemSurfaceCatalog() {", in: "Nodex/App/AppViewModel+Helpers.swift")
-        #expect(catalog.contains("surfaceCatalogGate.shouldPublish("))
-        #expect(try text("Nodex/App/AppViewModel.swift").contains("didSet { if selectedServerID != oldValue"))
-        let network = try text("Nodex/UI/Screens/Network/NetworkView.swift")
-        #expect(network.contains("InterfaceOrderPolicy.orderedNames") && !network.contains(".sorted {"))
-        let services = try text("Nodex/UI/Screens/Services/ServicesView.swift")
-        #expect(services.contains("ServiceListPolicy.derive("))
-        #expect(!services.contains("viewModel.services.filter"))
-    }
-
     @Test func streamOnlyCountsFramesWithAReadableInterface() throws {
         // The meter answers nil for a frame without an interface (NetworkStreamRateMeterTests).
         let body = try ConnectionLifecycleRuntimeTests.declaration(

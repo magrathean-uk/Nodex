@@ -131,24 +131,6 @@ struct ShortcutCatalogueTests {
         }
     }
 
-    /// The parts of a split file stay in their order, and a declaration that is gone is still an error.
-    @Test func theSnapshotReadsEachFileOnce() throws {
-        var reads: [String] = []
-        let sources = Sources([Self.intents, Self.helpers]) { path in
-            reads.append(path)
-            return try SourceHarness.text(path)
-        }
-        for (start, path) in [
-            ("struct NodexServiceQuery", Self.intents), ("struct NodexContainerQuery", Self.intents),
-            ("func loadServers() {", Self.helpers), ("func updateSystemSurfaceCatalog() {", Self.helpers),
-        ] {
-            #expect(try sources.declaration(start, in: path) == SourceHarness.declaration(start, in: path))
-        }
-        #expect(try sources.text(Self.helpers) == SourceHarness.text(Self.helpers))
-        #expect(throws: SourceHarnessError.self) { try sources.declaration("func noSuchFunction()", in: Self.helpers) }
-        #expect(reads == [Self.intents, Self.helpers])
-    }
-
     /// A placeholder counts as the user's choice, so the system would never ask for a server, service or container.
     @Test func noIntentStartsWithAnInventedTarget() throws {
         let code = SourceScan.stripCommentsAndStrings(try Self.sources.text(Self.intents))

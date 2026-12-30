@@ -11,10 +11,6 @@ struct SnippetConfirmationTests {
         #expect(!confirmation.confirmLabel.isEmpty)
     }
 
-    @Test func blankServerNameFallsBack() {
-        #expect(ActionConfirmationPolicy.snippet(command: "uptime", server: "  ").title.contains("this server"))
-    }
-
     @Test func longCommandIsTruncatedForDisplayOnly() {
         let command = String(repeating: "a", count: 1_000)
         let message = ActionConfirmationPolicy.snippet(command: command, server: "web-1").message

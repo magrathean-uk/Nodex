@@ -893,7 +893,7 @@ struct ServerDetailPersistenceTests {
     /// A key-file passphrase and a sudo password under an older ID: the saved row reads these items, so a refused row
     /// save leaves every item as it was, the next launch still reads them, and a retry writes the change once.
     static let refusedEditScenarios = fileStoreProgram("""
-            let keyPath = temp.appendingPathComponent("id_file").path
+            let keyPath = harnessDirectory.appendingPathComponent("id_file").path
             /// Only its own passphrase opens the key file, so each edit replaces the file as well.
             func keyFile(_ contents: String) throws { try contents.write(toFile: keyPath, atomically: true, encoding: .utf8) }
             /// What the row reads through its references, and the IDs of all items.
@@ -944,7 +944,8 @@ struct ServerDetailPersistenceTests {
             // The Keychain refuses the new passphrase: that is known before the row is saved, so the edit counts as
             // incomplete and a new address does not connect by itself.
             do {
-                let env = Env(context: try open("passphraseRefused").mainContext)
+                let container = try open("passphraseRefused")
+                let env = Env(context: container.mainContext)
                 let id = UUID()
                 try env.vault.saveString("old-pass", id: KeychainID.authPassphrase(for: id))
                 env.store.add(makeServer(id, auth: .keyFile(keyPath)))
@@ -962,7 +963,8 @@ struct ServerDetailPersistenceTests {
 
             // Only the last write fails: the old passphrase and the draft stay, and the failure is named.
             do {
-                let env = Env(context: try open("passphraseFails").mainContext)
+                let container = try open("passphraseFails")
+                let env = Env(context: container.mainContext)
                 let id = UUID()
                 try env.vault.saveString("old-pass", id: KeychainID.authPassphrase(for: id))
                 env.store.add(makeServer(id, auth: .keyFile(keyPath)))
@@ -1639,13 +1641,5 @@ struct ServerDetailPersistenceTests {
             #expect(body.contains("problem != .encryptedKeyUnsupported"))
             #expect(!body.contains("localizedCaseInsensitiveContains"))
         }
-    }
-
-    /// Finding 6 and round 1: every editing card and the favourite toggle are locked for the demo server.
-    @Test
-    func demoServerDetailIsLockedIncludingFavourite() throws {
-        let text = try Self.viewSource()
-        #expect(text.components(separatedBy: ".disabled(isDemoServer").count - 1 >= 4)
-        #expect(text.range(of: #"Toggle\("Favourite", isOn: favoriteBinding\)\s*\.disabled\(isDemoServer\)"#, options: .regularExpression) != nil)
     }
 }

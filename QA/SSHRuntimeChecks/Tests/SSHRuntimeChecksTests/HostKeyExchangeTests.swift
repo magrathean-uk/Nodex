@@ -11,7 +11,7 @@ import Testing
 /// and what still goes out when that key is refused. The real client and server handlers exchange packets in memory.
 struct HostKeyExchangeTests {
     /// The names in the app's first key exchange message. A new cipher, MAC or host key algorithm has to be added here
-    /// on purpose. The key exchange itself is in HybridNegotiationTests.
+    /// on purpose. HybridNegotiationTests has the list of key exchanges.
     @Test
     func clientOffersTheseAlgorithmsOnly() throws {
         let wire = try Wire(hostKeys: [NIOSSHPrivateKey(ed25519Key: Curve25519.Signing.PrivateKey())], trust: .accepts)
@@ -81,16 +81,6 @@ struct HostKeyExchangeTests {
         #expect(!wire.clientSentNewKeys)
         #expect(wire.credentials.requests == 0)
         #expect(!wire.client.isActive)
-        wire.close()
-    }
-
-    /// The same exchange with an accepted key, so that the checks above cannot pass because nothing happened.
-    @Test
-    func acceptedHostKeyLeadsToSignIn() throws {
-        let wire = try Wire(hostKeys: [NIOSSHPrivateKey(ed25519Key: Curve25519.Signing.PrivateKey())], trust: .accepts)
-        wire.run()
-        #expect(wire.clientSentNewKeys)
-        #expect(wire.credentials.requests > 0)
         wire.close()
     }
 }

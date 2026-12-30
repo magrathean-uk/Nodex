@@ -40,13 +40,6 @@ struct ForegroundChecksWiringTests {
     /// The section once said this without having checked anything. The policy's own texts are tested in NodexCore.
     private static func claimsHealth(_ code: String) -> Bool { code.contains("System looks healthy") }
 
-    @Test func healthClaimIsFoundInAStringButNotInAComment() throws {
-        let shown = try SourceScan.stripComments("CardRow(subtitle: \"System looks healthy.\")")
-        let comment = try SourceScan.stripComments("// System looks healthy.")
-        #expect(Self.claimsHealth(shown))
-        #expect(!Self.claimsHealth(comment))
-    }
-
     @Test func fullAlertsViewSharesPollOwnership() throws {
         let text = try source("Nodex/UI/Common/AlertsView.swift")
         #expect(text.contains("requestAlertsPolling"))

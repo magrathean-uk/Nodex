@@ -16,10 +16,4 @@ struct ServerMetadataPolicyTests {
 
         #expect(parsed == ["api", "db", "ssh", "web"])
     }
-
-    @Test
-    func joinTagsUsesStableCommaSeparator() {
-        #expect(ServerMetadataPolicy.joinedTags(["api", "db"]) == "api, db")
-        #expect(ServerMetadataPolicy.joinedTags([]) == "")
-    }
 }

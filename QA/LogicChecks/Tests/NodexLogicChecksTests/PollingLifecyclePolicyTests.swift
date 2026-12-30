@@ -3,40 +3,33 @@ import Testing
 @testable import NodexLogicChecks
 
 struct PollingLifecyclePolicyTests {
-    @Test
-    func missingTimestampIsUnavailable() {
-        #expect(PollingLifecyclePolicy.freshnessState(lastUpdatedAge: nil, expectedInterval: 5) == .unavailable)
-    }
+    // MARK: - freshnessState
 
-    @Test
-    func recentUpdateIsLive() {
-        #expect(PollingLifecyclePolicy.freshnessState(lastUpdatedAge: 4, expectedInterval: 5) == .live)
-    }
-
-    @Test
-    func moderatelyLateUpdateIsDelayed() {
-        #expect(PollingLifecyclePolicy.freshnessState(lastUpdatedAge: 11, expectedInterval: 5) == .delayed)
-    }
-
-    @Test
-    func veryLateUpdateIsStale() {
-        #expect(PollingLifecyclePolicy.freshnessState(lastUpdatedAge: 21, expectedInterval: 5) == .stale)
-    }
-
-    // MARK: - freshnessState boundaries
-
-    @Test
-    func freshnessStateBoundaryAtOnePointFiveTimesIntervalIsLive() {
-        // Inclusive `<=` at 1.5x boundary. Pad against an off-by-one regression.
-        #expect(PollingLifecyclePolicy.freshnessState(lastUpdatedAge: 30, expectedInterval: 20) == .live)
-        #expect(PollingLifecyclePolicy.freshnessState(lastUpdatedAge: 30.1, expectedInterval: 20) == .delayed)
-    }
-
-    @Test
-    func freshnessStateBoundaryAtThreeTimesIntervalIsDelayed() {
-        // Inclusive `<=` at 3x boundary.
-        #expect(PollingLifecyclePolicy.freshnessState(lastUpdatedAge: 60, expectedInterval: 20) == .delayed)
-        #expect(PollingLifecyclePolicy.freshnessState(lastUpdatedAge: 60.1, expectedInterval: 20) == .stale)
+    @Test(arguments: [
+        // No timestamp.
+        (nil, 5, .unavailable),
+        (4, 5, .live),
+        (11, 5, .delayed),
+        (21, 5, .stale),
+        // The limit at 1.5x the interval is inclusive.
+        (30, 20, .live),
+        (30.1, 20, .delayed),
+        // The limit at 3x the interval is inclusive.
+        (60, 20, .delayed),
+        (60.1, 20, .stale),
+        // Room for the reads must not hide that they stopped.
+        (8, 2, .delayed),
+        (15, 2, .stale),
+        // An interval of 0 is clamped to 1, which is live up to 6 s and delayed up to 12 s.
+        (6, 0, .live),
+        (7, 0, .delayed),
+        // A negative interval is clamped too.
+        (1, -10, .live),
+        // A negative age (clock skew) counts as fresh.
+        (-100, 5, .live),
+    ] as [(age: Double?, interval: Double, state: PollingFreshnessState)])
+    func freshnessTable(row: (age: Double?, interval: Double, state: PollingFreshnessState)) {
+        #expect(PollingLifecyclePolicy.freshnessState(lastUpdatedAge: row.age, expectedInterval: row.interval) == row.state)
     }
 
     /// The poll loop waits a jittered interval and then reads, so just before a reading arrives the one before it is
@@ -53,82 +46,27 @@ struct PollingLifecyclePolicyTests {
         }
     }
 
-    /// Room for the reads must not hide that they stopped.
-    @Test
-    func readingsThatStoppedTurnStaleAtAShortInterval() {
-        #expect(PollingLifecyclePolicy.freshnessState(lastUpdatedAge: 8, expectedInterval: 2) == .delayed)
-        #expect(PollingLifecyclePolicy.freshnessState(lastUpdatedAge: 15, expectedInterval: 2) == .stale)
-    }
-
-    @Test
-    func freshnessStateClampsZeroIntervalToOne() {
-        // expectedInterval=0 is clamped to 1, which is live up to 6 s and delayed up to 12 s.
-        #expect(PollingLifecyclePolicy.freshnessState(lastUpdatedAge: 6, expectedInterval: 0) == .live)
-        #expect(PollingLifecyclePolicy.freshnessState(lastUpdatedAge: 7, expectedInterval: 0) == .delayed)
-    }
-
-    @Test
-    func freshnessStateClampsNegativeIntervalToOne() {
-        #expect(PollingLifecyclePolicy.freshnessState(lastUpdatedAge: 1, expectedInterval: -10) == .live)
-    }
-
-    @Test
-    func freshnessStateClampsNegativeAgeToZero() {
-        // Pathological negative age (clock skew) treated as fresh, not stale.
-        #expect(PollingLifecyclePolicy.freshnessState(lastUpdatedAge: -100, expectedInterval: 5) == .live)
-    }
-
     // MARK: - jitteredInterval
 
-    @Test
-    func jitteredIntervalNoRandomReturnsBase() {
-        #expect(PollingLifecyclePolicy.jitteredInterval(base: 10, jitterFraction: 0.2, randomFactor: 0) == 10)
-    }
-
-    @Test
-    func jitteredIntervalPositiveRandomLengthens() {
-        // 10 + 10 * 0.2 * 1.0 = 12.
-        #expect(PollingLifecyclePolicy.jitteredInterval(base: 10, jitterFraction: 0.2, randomFactor: 1) == 12)
-    }
-
-    @Test
-    func jitteredIntervalNegativeRandomShortens() {
-        // 10 + 10 * 0.2 * -1.0 = 8.
-        #expect(PollingLifecyclePolicy.jitteredInterval(base: 10, jitterFraction: 0.2, randomFactor: -1) == 8)
-    }
-
-    @Test
-    func jitteredIntervalClampsJitterFractionAboveOne() {
-        // jitterFraction > 1 must not produce -infinity / explosion; clamp to 1.
-        // 10 + 10 * 1.0 * 1.0 = 20.
-        #expect(PollingLifecyclePolicy.jitteredInterval(base: 10, jitterFraction: 5, randomFactor: 1) == 20)
-    }
-
-    @Test
-    func jitteredIntervalClampsNegativeJitterToZero() {
-        // Negative jitter → no jitter at all (clamped to 0).
-        #expect(PollingLifecyclePolicy.jitteredInterval(base: 10, jitterFraction: -0.5, randomFactor: 1) == 10)
-    }
-
-    @Test
-    func jitteredIntervalClampsRandomFactorOutsideUnitInterval() {
-        // randomFactor > 1 clamped to 1.
-        #expect(PollingLifecyclePolicy.jitteredInterval(base: 10, jitterFraction: 0.2, randomFactor: 5) == 12)
-        // randomFactor < -1 clamped to -1.
-        #expect(PollingLifecyclePolicy.jitteredInterval(base: 10, jitterFraction: 0.2, randomFactor: -5) == 8)
-    }
-
-    @Test
-    func jitteredIntervalClampsNegativeBaseToZero() {
-        // Negative base → 0 — caller passing nonsense shouldn't get a negative
-        // sleep duration.
-        #expect(PollingLifecyclePolicy.jitteredInterval(base: -5, jitterFraction: 0.2, randomFactor: 1) == 0)
-    }
-
-    @Test
-    func jitteredIntervalUsesDefaultJitterOfTwentyPercent() {
-        // Default jitterFraction is 0.2 — implicit contract for callers who don't
-        // pass a jitter argument.
-        #expect(PollingLifecyclePolicy.jitteredInterval(base: 10, randomFactor: 1) == 12)
+    @Test(arguments: [
+        // No randomness returns the base.
+        (10, 0.2, 0, 10),
+        // Positive randomness lengthens, negative shortens.
+        (10, 0.2, 1, 12),
+        (10, 0.2, -1, 8),
+        // A jitter fraction above 1 is clamped to 1.
+        (10, 5, 1, 20),
+        // A negative jitter fraction means no jitter.
+        (10, -0.5, 1, 10),
+        // The random factor is clamped to -1...1.
+        (10, 0.2, 5, 12),
+        (10, 0.2, -5, 8),
+        // A negative base must not give a negative sleep.
+        (-5, 0.2, 1, 0),
+    ] as [(base: Double, fraction: Double, random: Double, expected: Double)])
+    func jitterTable(row: (base: Double, fraction: Double, random: Double, expected: Double)) {
+        let interval = PollingLifecyclePolicy.jitteredInterval(
+            base: row.base, jitterFraction: row.fraction, randomFactor: row.random)
+        #expect(interval == row.expected)
     }
 }

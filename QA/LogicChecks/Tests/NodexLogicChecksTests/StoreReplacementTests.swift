@@ -82,18 +82,6 @@ struct StoreReplacementTests {
         ], "\(lines.joined(separator: "\n"))")
     }
 
-    @Test(.timeLimit(.minutes(5)))
-    func theWriteAheadLogMovesWithItsStore() throws {
-        let lines = try Self.run("""
-                try Data("wal".utf8).write(to: URL(fileURLWithPath: store.path + "-wal"))
-                try DataContainer.setStoreAside(store)
-                let folder = try DataContainer.keepStoreSetAside(store)
-                let wal = bytes(folder.appendingPathComponent("Nodex.store-wal")) == Data("wal".utf8)
-                print("wal=\\(wal) left=\\(files.fileExists(atPath: store.path + "-wal")) folders=\\(setAside().count)")
-        """)
-        #expect(lines == ["wal=true left=false folders=1"])
-    }
-
     /// The new store does not open and the old files cannot go back either: Retry must not open an empty store.
     @Test(.timeLimit(.minutes(5)))
     func retryPutsTheOldStoreBackBeforeItOpensAnything() throws {

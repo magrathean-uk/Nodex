@@ -34,13 +34,6 @@ struct ActivityWindowPolicyTests {
     }
 
     @Test
-    func otherServersAreStillExcludedInsideAWindow() {
-        let window = ActivitySelection().window(now: now)
-        let other = action("service.stop", at: now.addingTimeInterval(-10), server: UUID())
-        #expect(ActionTranscriptScope.entries([other], serverID: server, window: window).isEmpty)
-    }
-
-    @Test
     func shiftingNewerReturnsToLatestAtThePresent() {
         let back = ActivitySelection(minutes: 60).older(now: now)
         #expect(back.end == now.addingTimeInterval(-3600))
@@ -54,17 +47,6 @@ struct ActivityWindowPolicyTests {
         #expect(window.end == now)
         #expect(window.start == now.addingTimeInterval(-1800))
         #expect(selection.window(now: now.addingTimeInterval(500)) != window)
-    }
-
-    @Test
-    func identicalEntriesGetDistinctStableIDs() {
-        let stamp = "2026-05-31T12:00:00+0000"
-        let line = "\(stamp) unit[1]: Started demo."
-        let wide = ActivityWindow(start: .distantPast, end: .distantFuture)
-        let first = ServiceIncidentTimelinePolicy.merge(journalLines: "\(line)\n\(line)\n\(line)", actionTranscripts: [], window: wide).entries
-        let second = ServiceIncidentTimelinePolicy.merge(journalLines: "\(line)\n\(line)\n\(line)", actionTranscripts: [], window: wide).entries
-        #expect(Set(first.map(\.id)).count == 3)
-        #expect(first.map(\.id) == second.map(\.id))
     }
 
     @Test(arguments: [

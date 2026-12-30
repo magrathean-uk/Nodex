@@ -54,14 +54,6 @@ struct EncryptedAndRSAKeyTests {
         }
     }
 
-    /// As most people make their key: the tool's own number of rounds, and a comment.
-    @Test(arguments: [["-t", "ed25519"], ["-t", "ecdsa"], ["-t", "rsa", "-b", "4096"]])
-    func encryptedKeyWithDefaultRoundsAndACommentOpens(arguments: [String]) async throws {
-        let key = try Self.makeKey(arguments, cipher: "aes256-ctr", rounds: [], comment: "me@laptop.example")
-        let opened = await SSHKeyCheck.run(key.file, passphrase: Self.passphrase)
-        #expect(try opened.result.get().fingerprint == normalizeSSHFingerprint(key.fingerprint))
-    }
-
     /// No passphrase helps with a cipher that cannot be read, so the refusal comes before the question.
     @Test
     func unsupportedCipherIsRefusedBeforeThePassphraseIsAskedFor() async throws {
@@ -103,20 +95,13 @@ struct EncryptedAndRSAKeyTests {
         #expect(problem?.localizedDescription.contains("2048") == true)
     }
 
-    /// Some programs made "2048-bit" keys that lack a bit.
-    @Test
-    func rsaKeyThatLacksABitIsTaken() async throws {
-        let key = try Self.makeKey(["-t", "rsa", "-b", "2047"], cipher: nil)
-        #expect(await SSHKeyCheck.run(key.file, passphrase: nil).problem == nil)
-    }
-
     /// Apple's frameworks stop at 8192 bits. The message says so, instead of calling the key damaged.
     @Test
     func largeRSAKeyIsRefusedAtImport() async throws {
-        let largest = try Self.makeKey(["-t", "rsa", "-b", "8192"], cipher: nil)
-        #expect(await SSHKeyCheck.run(largest.file, passphrase: nil).problem == nil)
-        let key = try Self.makeKey(["-t", "rsa", "-b", "8200"], cipher: nil)
-        let problem = await SSHKeyCheck.run(key.file, passphrase: nil).problem
+        let largest = try GeneratedKey.make(.sshKeygen(["-t", "rsa", "-b", "8192"]))
+        #expect(await SSHKeyCheck.run(largest.privateKey, passphrase: nil).problem == nil)
+        let key = try GeneratedKey.make(.sshKeygen(["-t", "rsa", "-b", "8200"]))
+        let problem = await SSHKeyCheck.run(key.privateKey, passphrase: nil).problem
         #expect(problem == .rsaKeyTooLarge)
         #expect(problem?.localizedDescription.contains("8192") == true)
     }

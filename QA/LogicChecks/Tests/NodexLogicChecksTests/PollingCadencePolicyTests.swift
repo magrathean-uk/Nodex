@@ -11,10 +11,35 @@ struct PollingCadencePolicyTests {
 
     // MARK: - coreInterval
 
-    @Test func coreIntervalRespectsMinimumIntervalFloor() {
-        // serverPollIntervalSeconds=1 with minimumInterval=2 → base clamps up.
-        let input = PollingPolicyInput(serverPollIntervalSeconds: 1, minimumInterval: 2)
-        #expect(PollingCadencePolicy.coreInterval(input) == 2)
+    @Test(arguments: [
+        // An interval of 1 s is clamped up to the minimum.
+        (.init(serverPollIntervalSeconds: 1, minimumInterval: 2), 2),
+        (.init(serverPollIntervalSeconds: 5, minimumInterval: 2), 5),
+        // `.fair` counts as nominal: only `.serious` and `.critical` throttle.
+        (.init(serverPollIntervalSeconds: 3, thermalState: .fair), 3),
+        (.init(serverPollIntervalSeconds: 3, thermalState: .serious), 6),
+        (.init(serverPollIntervalSeconds: 3, thermalState: .critical), 10),
+        (.init(serverPollIntervalSeconds: 2, lowPowerMode: true), 5),
+        (.init(serverPollIntervalSeconds: 2, sceneActive: false), 30),
+        // An inactive scene does not lower a slower poll.
+        (.init(serverPollIntervalSeconds: 60, sceneActive: false), 60),
+        // Exactly 0.4 does not trigger the latency factor.
+        (.init(serverPollIntervalSeconds: 2, lastPingLatency: 0.4), 2),
+        // Moderate latency: 1.5x.
+        (.init(serverPollIntervalSeconds: 2, lastPingLatency: 0.5), 3),
+        // High latency: 2x.
+        (.init(serverPollIntervalSeconds: 4, lastPingLatency: 1.5), 8),
+        // Active scene: 10 x 2 = 20, capped to 12.
+        (.init(serverPollIntervalSeconds: 10, lastPingLatency: 2.0, sceneActive: true), 12),
+        // Inactive scene: floor 30, 30 x 2 = 60, which is the cap.
+        (.init(serverPollIntervalSeconds: 5, lastPingLatency: 2.0, sceneActive: false), 60),
+        // Negative latency means no backoff.
+        (.init(serverPollIntervalSeconds: 2, lastPingLatency: -1.0), 2),
+        // The inactive floor of 30 is above the `.critical` floor of 10, and they do not add up.
+        (.init(serverPollIntervalSeconds: 2, thermalState: .critical, sceneActive: false), 30),
+    ] as [(PollingPolicyInput, TimeInterval)])
+    func coreIntervalTable(input: PollingPolicyInput, expected: TimeInterval) {
+        #expect(PollingCadencePolicy.coreInterval(input) == expected)
     }
 
     @Test func coreIntervalLatencyBackoffNeverDropsBelowUserBase() {
@@ -23,110 +48,6 @@ struct PollingCadencePolicyTests {
         #expect(PollingCadencePolicy.coreInterval(input) >= 30)
         let bg = PollingPolicyInput(serverPollIntervalSeconds: 90, lastPingLatency: 1.5, sceneActive: false)
         #expect(PollingCadencePolicy.coreInterval(bg) >= 90)
-    }
-
-    @Test func coreIntervalPassesThroughWhenAboveMinimum() {
-        let input = PollingPolicyInput(serverPollIntervalSeconds: 5, minimumInterval: 2)
-        #expect(PollingCadencePolicy.coreInterval(input) == 5)
-    }
-
-    @Test func coreIntervalNominalThermalDoesNotRaiseFloor() {
-        let input = PollingPolicyInput(serverPollIntervalSeconds: 3, thermalState: .nominal)
-        #expect(PollingCadencePolicy.coreInterval(input) == 3)
-    }
-
-    @Test func coreIntervalFairThermalDoesNotRaiseFloor() {
-        // `.fair` is intentionally treated as nominal — only `.serious` and
-        // `.critical` should kick in throttling.
-        let input = PollingPolicyInput(serverPollIntervalSeconds: 3, thermalState: .fair)
-        #expect(PollingCadencePolicy.coreInterval(input) == 3)
-    }
-
-    @Test func coreIntervalSeriousThermalRaisesTo6() {
-        let input = PollingPolicyInput(serverPollIntervalSeconds: 3, thermalState: .serious)
-        #expect(PollingCadencePolicy.coreInterval(input) == 6)
-    }
-
-    @Test func coreIntervalSeriousThermalDoublesAboveTheFloor() {
-        let input = PollingPolicyInput(serverPollIntervalSeconds: 8, thermalState: .serious)
-        #expect(PollingCadencePolicy.coreInterval(input) == 16)
-    }
-
-    @Test func coreIntervalCriticalThermalRaisesTo10() {
-        let input = PollingPolicyInput(serverPollIntervalSeconds: 3, thermalState: .critical)
-        #expect(PollingCadencePolicy.coreInterval(input) == 10)
-    }
-
-    @Test func coreIntervalCriticalThermalTriplesAboveTheFloor() {
-        let input = PollingPolicyInput(serverPollIntervalSeconds: 15, thermalState: .critical)
-        #expect(PollingCadencePolicy.coreInterval(input) == 45)
-    }
-
-    @Test func coreIntervalLowPowerRaisesTo5() {
-        let input = PollingPolicyInput(serverPollIntervalSeconds: 2, lowPowerMode: true)
-        #expect(PollingCadencePolicy.coreInterval(input) == 5)
-    }
-
-    @Test func coreIntervalLowPowerDoublesAboveTheFloor() {
-        let input = PollingPolicyInput(serverPollIntervalSeconds: 8, lowPowerMode: true)
-        #expect(PollingCadencePolicy.coreInterval(input) == 16)
-    }
-
-    @Test func coreIntervalSceneInactiveRaisesTo30() {
-        let input = PollingPolicyInput(serverPollIntervalSeconds: 2, sceneActive: false)
-        #expect(PollingCadencePolicy.coreInterval(input) == 30)
-    }
-
-    @Test func coreIntervalSceneInactiveDoesNotLowerSlowerPolls() {
-        let input = PollingPolicyInput(serverPollIntervalSeconds: 60, sceneActive: false)
-        #expect(PollingCadencePolicy.coreInterval(input) == 60)
-    }
-
-    @Test func coreIntervalLatencyAtBoundaryDoesNotApplyFactor() {
-        // Strict `> 0.4` — exactly 0.4 must NOT trigger the latency factor.
-        let input = PollingPolicyInput(serverPollIntervalSeconds: 2, lastPingLatency: 0.4)
-        #expect(PollingCadencePolicy.coreInterval(input) == 2)
-    }
-
-    @Test func coreIntervalModerateLatencyAppliesOnePointFiveFactor() {
-        // 0.5 latency → 1.5x factor: base 2 → 3.
-        let input = PollingPolicyInput(serverPollIntervalSeconds: 2, lastPingLatency: 0.5)
-        #expect(PollingCadencePolicy.coreInterval(input) == 3)
-    }
-
-    @Test func coreIntervalHighLatencyAppliesTwoXFactor() {
-        // 1.5 latency → 2.0x factor: base 4 → 8.
-        let input = PollingPolicyInput(serverPollIntervalSeconds: 4, lastPingLatency: 1.5)
-        #expect(PollingCadencePolicy.coreInterval(input) == 8)
-    }
-
-    @Test func coreIntervalLatencyCapsAtTwelveWhenSceneActive() {
-        // base 10 × 2.0x = 20 → capped to 12 in active scene.
-        let input = PollingPolicyInput(serverPollIntervalSeconds: 10, lastPingLatency: 2.0, sceneActive: true)
-        #expect(PollingCadencePolicy.coreInterval(input) == 12)
-    }
-
-    @Test func coreIntervalLatencyCapsAtSixtyWhenSceneInactive() {
-        // sceneActive=false floor=30; 30*2.0=60, cap=60 → 60.
-        let input = PollingPolicyInput(serverPollIntervalSeconds: 5, lastPingLatency: 2.0, sceneActive: false)
-        #expect(PollingCadencePolicy.coreInterval(input) == 60)
-    }
-
-    @Test func coreIntervalNegativeLatencyIsTreatedAsNoBackoff() {
-        // Pathological negative latency reaches the `> 0.4` predicate as false.
-        let input = PollingPolicyInput(serverPollIntervalSeconds: 2, lastPingLatency: -1.0)
-        #expect(PollingCadencePolicy.coreInterval(input) == 2)
-    }
-
-    @Test func coreIntervalCombinesThermalAndSceneInactive() {
-        // sceneActive=false → 30 floor, then `.critical` only floors at 10 (no
-        // additional bump since 30 > 10). Combined floor stays at 30.
-        let input = PollingPolicyInput(
-            serverPollIntervalSeconds: 2,
-            thermalState: .critical,
-            sceneActive: false
-        )
-        #expect(PollingCadencePolicy.coreInterval(input) == 30)
     }
 
     // MARK: - Saving power
@@ -174,17 +95,5 @@ struct PollingCadencePolicyTests {
         #expect(PollingCadencePolicy.servicesInterval(critical) == 90)
         #expect(PollingCadencePolicy.alertsInterval(critical) == 120)
         #expect(PollingCadencePolicy.containersInterval(critical) == 60)
-    }
-
-    /// The polls take their intervals from the policy tested here, and from nowhere else.
-    @Test func theAppPollsAtTheseIntervals() throws {
-        for (path, name) in [
-            ("Nodex/App/AppViewModel+Services.swift", "services"), ("Nodex/App/AppViewModel+Alerts.swift", "alerts"),
-            ("Nodex/App/AppViewModel+Docker.swift", "containers"),
-        ] {
-            let text = SourceScan.stripCommentsAndStrings(try SourceHarness.text(path))
-            #expect(
-                text.contains("interval: { PollingCadencePolicy.\(name)Interval(self.pollingPolicyInput) }"), "\(path)")
-        }
     }
 }

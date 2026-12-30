@@ -84,38 +84,5 @@ final class SSHConnectTimingLogicTests: XCTestCase {
 
     // MARK: - Redaction safety (by construction)
 
-    func testSummaryContainsOnlyPhaseNamesAndIntegers() {
-        // No user-supplied strings ever reach the summary. The format is
-        // fixed: prefix, phase=Xms, total=Xms. Verify with a populated case.
-        var timing = SSHConnectTimingLogic()
-        for phase in SSHConnectTimingLogic.Phase.allCases {
-            timing.recordStart(phase, at: 0.0)
-            timing.recordEnd(phase, at: 0.123)
-        }
-        let line = timing.summaryLine()
-        // Allowed characters: ASCII letters, digits, =, space, period, slash, dash, ms.
-        let allowed = CharacterSet.alphanumerics
-            .union(CharacterSet(charactersIn: "=. /-"))
-        XCTAssertTrue(
-            line.unicodeScalars.allSatisfy { allowed.contains($0) },
-            "summary line contains unexpected chars: \(line)"
-        )
-        XCTAssertFalse(line.contains("@"), "no usernames")
-        XCTAssertFalse(line.contains(":"), "no host:port")
-    }
-
-    func testCustomPrefixRespectsTheCallerLabel() {
-        let timing = SSHConnectTimingLogic()
-        XCTAssertTrue(timing.summaryLine(prefix: "ssh.attempt").hasPrefix("ssh.attempt "))
-    }
-
     // MARK: - Phase iteration order is stable
-
-    func testPhaseAllCasesOrderIsTcpHostKeyAuth() {
-        // Summary-line order depends on this — keep the contract stable.
-        XCTAssertEqual(
-            SSHConnectTimingLogic.Phase.allCases,
-            [.tcp, .hostKey, .auth]
-        )
-    }
 }

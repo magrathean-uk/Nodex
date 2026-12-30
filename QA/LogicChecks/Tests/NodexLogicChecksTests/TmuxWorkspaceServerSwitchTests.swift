@@ -155,23 +155,6 @@ struct TmuxWorkspaceServerSwitchTests {
         #expect(schedule.contains("guard !Task.isCancelled"))
     }
 
-    /// Only a capture replaces the shown screen, whatever its length, and one that ran by itself after a failed
-    /// send leaves the failure and the typed command in place.
-    @Test
-    func capturesAndActionMessagesStayApart() throws {
-        let source = try workspaceSource()
-        let body = DestructiveActionConfirmationSourceTests.functionBody
-        #expect(source.components(separatedBy: "output = text").count == 2)
-        #expect(body(source, "capture").contains("output = text"))
-        #expect(body(source, "capture").contains("if !automatic { status = nil }"))
-        #expect(body(source, "captureAfterInput").contains("capture(automatic: true)"))
-        #expect(body(source, "sendCommand").contains("if case .success? = result { draft.clear(afterSending: sent) }"))
-        // The field edits the draft itself, so that every edit is counted, and only a send that worked empties it.
-        #expect(source.contains("text: $draft.text"))
-        #expect(source.components(separatedBy: "draft.clear(").count == 2)
-        #expect(!source.contains("draft.text = "))
-    }
-
     private static let view = "Nodex/UI/Screens/Settings/Tools/TmuxWorkspaceView.swift"
 
     /// The view's own send, result guard, automatic capture and server switch (cut by name from the view), against

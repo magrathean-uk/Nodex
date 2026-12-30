@@ -69,24 +69,6 @@ struct BackgroundAlertingChecksTests {
         SourceScan.stripCommentsAndStrings(try ConnectionLifecycleRuntimeTests.declaration(start, in: path))
     }
 
-    @Test func monitoringProbeLayerStaysCredentialAndTransportFree() throws {
-        let monitoringRoot = SourceHarness.repoFile("Nodex/Services/Monitoring/")
-        let files = try FileManager.default.contentsOfDirectory(
-            at: monitoringRoot, includingPropertiesForKeys: nil
-        ).filter { $0.pathExtension == "swift" }
-        #expect(!files.isEmpty)
-
-        for file in files {
-            let source = try String(contentsOf: file, encoding: .utf8)
-            #expect(!source.contains("import SwiftUI"), "\(file.lastPathComponent) must not import SwiftUI")
-            #expect(!source.contains("import NIOSSH"), "\(file.lastPathComponent) must not import NIOSSH")
-            // App code reaches the Keychain through these helpers, not only through the raw calls.
-            for keychain in ["SecItem", "KeychainHelper", "CredentialStore", "CredentialVault", "import Security"] {
-                #expect(!source.contains(keychain), "\(file.lastPathComponent) must not touch the Keychain: \(keychain)")
-            }
-        }
-    }
-
     @Test func backgroundCycleNeverEscalatesPrivileges() throws {
         let source = try sourceText("Nodex/App/AppViewModel+BackgroundAlerts.swift")
         #expect(!source.lowercased().contains("sudo"))

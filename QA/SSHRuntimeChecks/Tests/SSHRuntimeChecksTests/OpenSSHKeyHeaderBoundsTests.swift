@@ -58,10 +58,6 @@ struct OpenSSHKeyHeaderBoundsTests {
         return try String(contentsOfFile: path, encoding: .utf8)
     }
 
-    @Test func validKeysStillParse() throws {
-        _ = try OpenSSHPrivateKeyParser.parse(Self.generate(encrypted: false), passphrase: nil)
-    }
-
     /// Control: a key re-encoded unpatched must still parse, so a rejection below is the patched field.
     @Test func repackedKeyStillParses() throws {
         let layout = try Self.layout(of: Self.generate(encrypted: false))

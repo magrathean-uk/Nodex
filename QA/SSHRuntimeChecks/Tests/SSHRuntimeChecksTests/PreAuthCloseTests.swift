@@ -21,7 +21,7 @@ final class AcceptAnyHostKey: NIOSSHClientServerAuthenticationDelegate {
 /// on, then the app's SSHAuthCompletionHandler, with the app's auth delegate and tracker.
 struct PreAuthCloseTests {
     enum Kind: Equatable { case connectionFailed, authenticationFailed, hostKey, other }
-    enum Credential: String, CaseIterable, Sendable { case password, key }
+    enum Credential: String, Sendable { case password, key }
     enum Before {
         case nothing, credentialOffered, rejectionRecorded(AuthFailureReason)
         /// A replacement socket opened through the cached connection (the same tracker) after the
@@ -132,48 +132,48 @@ struct PreAuthCloseTests {
         return (kind(failure), kind(mapped))
     }
 
-    /// Fails at once (not at the 30-second auth timeout) as a retryable connection failure.
-    @Test
-    func closeBeforeAnyCredentialFailsAtOnceAsAConnectionFailure() throws {
-        let result = try Self.serverCloses(after: .nothing)
-        #expect(result.handler == .connectionFailed)
-        #expect(result.mapped == .connectionFailed)
+    struct CloseCase: Sendable {
+        let before: Before
+        var credential = Credential.password
+        var error: (any Error)?
+        /// The auth promise's error, then what the mapper makes of it.
+        let handler: Kind
+        let mapped: Kind
     }
 
-    /// OpenSSH's MaxAuthTries disconnect can come before any USERAUTH_FAILURE; a close after the credential
-    /// went out must not be retried with that credential.
-    @Test(arguments: Credential.allCases)
-    func closeAfterACredentialWasOfferedIsAnAuthenticationFailure(_ credential: Credential) throws {
-        let result = try Self.serverCloses(after: .credentialOffered, credential: credential)
-        #expect(result.handler == .authenticationFailed)
-        #expect(result.mapped == .authenticationFailed)
-    }
-
-    @Test(arguments: [AuthFailureReason.badCredentials, .unsupportedMethod])
-    func recordedRejectionStillStopsAsAuthenticationFailed(_ reason: AuthFailureReason) throws {
-        let result = try Self.serverCloses(after: .rejectionRecorded(reason))
-        #expect(result.handler == .authenticationFailed)
-        #expect(result.mapped == .authenticationFailed)
-    }
-
-    /// Round-2 blocker 4 (D40): a read error (ECONNRESET) that NIO delivers through errorCaught before the
-    /// close, after a credential went out, is a rejection too.
-    @Test(arguments: Credential.allCases)
-    func readErrorAfterACredentialWasOfferedIsAnAuthenticationFailure(_ credential: Credential) throws {
-        let result = try Self.serverCloses(after: .credentialOffered, credential: credential, error: Self.connectionReset)
-        #expect(result.handler == .authenticationFailed)
-        #expect(result.mapped == .authenticationFailed)
-    }
-
-    /// Before any offer the same read error stays a retryable connection failure, and a host-key failure
-    /// delivered through errorCaught keeps its own classification even after an offer.
-    @Test
-    func readErrorBeforeAnOfferAndHostKeyFailuresKeepTheirClassification() throws {
-        #expect(try Self.serverCloses(after: .nothing, error: Self.connectionReset).mapped == .connectionFailed)
-        let changed = SSHError.hostKeyMismatch(host: "h", oldFingerprint: "SHA256:old", newFingerprint: "SHA256:new")
-        let result = try Self.serverCloses(after: .credentialOffered, error: changed)
-        #expect(result.handler == .hostKey)
-        #expect(result.mapped == .hostKey)
+    @Test(arguments: [
+        // Before any offer: fails at once (not at the 30-second auth timeout) as a retryable connection failure.
+        CloseCase(before: .nothing, handler: .connectionFailed, mapped: .connectionFailed),
+        // OpenSSH's MaxAuthTries disconnect can come before any USERAUTH_FAILURE; a close after the
+        // credential went out must not be retried with that credential.
+        CloseCase(before: .credentialOffered, handler: .authenticationFailed, mapped: .authenticationFailed),
+        CloseCase(before: .credentialOffered, credential: .key,
+                  handler: .authenticationFailed, mapped: .authenticationFailed),
+        // A recorded rejection still stops reconnect.
+        CloseCase(before: .rejectionRecorded(.badCredentials),
+                  handler: .authenticationFailed, mapped: .authenticationFailed),
+        CloseCase(before: .rejectionRecorded(.unsupportedMethod),
+                  handler: .authenticationFailed, mapped: .authenticationFailed),
+        // Round-2 blocker 4 (D40): a read error (ECONNRESET) that NIO delivers through errorCaught before
+        // the close, after a credential went out, is a rejection too.
+        CloseCase(before: .credentialOffered, error: PreAuthCloseTests.connectionReset,
+                  handler: .authenticationFailed, mapped: .authenticationFailed),
+        CloseCase(before: .credentialOffered, credential: .key, error: PreAuthCloseTests.connectionReset,
+                  handler: .authenticationFailed, mapped: .authenticationFailed),
+        // Before any offer the same read error reaches the promise as it is and stays retryable.
+        CloseCase(before: .nothing, error: PreAuthCloseTests.connectionReset, handler: .other, mapped: .connectionFailed),
+        // A host-key failure delivered through errorCaught keeps its own classification even after an offer.
+        CloseCase(before: .credentialOffered,
+                  error: SSHError.hostKeyMismatch(host: "h", oldFingerprint: "SHA256:old", newFingerprint: "SHA256:new"),
+                  handler: .hostKey, mapped: .hostKey),
+        // Round-2 medium 5 (D40): the offer belongs to one socket. A replacement socket starts with none, so
+        // its close before authentication (MaxStartups) is a retryable connection failure.
+        CloseCase(before: .replacementOfOfferedSocket, handler: .connectionFailed, mapped: .connectionFailed),
+    ])
+    func preAuthClose(_ row: CloseCase) throws {
+        let result = try Self.serverCloses(after: row.before, credential: row.credential, error: row.error)
+        #expect(result.handler == row.handler)
+        #expect(result.mapped == row.mapped)
     }
 
     /// A background check that stops waiting asks the tracker how far the sign-in got. A credential that was
@@ -198,15 +198,5 @@ struct PreAuthCloseTests {
         let replacement = try Self.socket(for: host, tracker: tracker)
         #expect(!tracker.credentialOffered && !tracker.credentialAccepted)
         replacement.serverCloses()
-    }
-
-    /// Round-2 medium 5 (D40): the offer belongs to one socket. A replacement socket opened through the
-    /// cached connection after the earlier one offered its credential starts with none, so its close before
-    /// authentication (MaxStartups) is a retryable connection failure.
-    @Test
-    func replacementSocketDoesNotInheritTheEarlierSocketsOffer() throws {
-        let result = try Self.serverCloses(after: .replacementOfOfferedSocket)
-        #expect(result.handler == .connectionFailed)
-        #expect(result.mapped == .connectionFailed)
     }
 }

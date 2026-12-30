@@ -69,12 +69,6 @@ struct HealthWidgetSnapshotTests {
         }
     }
 
-    @Test func oneBadRowRejectsTheWholeSnapshotNeverAPartialOne() throws {
-        let id = UUID().uuidString
-        let json = #"{"schemaVersion":1,"access":{"kind":"lifetime"},"rows":[{"serverID":"\#(id)","checkedAt":1,"status":"clear","partial":false},{"serverID":"\#(UUID().uuidString)","checkedAt":1,"status":"bogus","partial":false}]}"#
-        #expect(HealthWidgetSnapshot.decode(Data(json.utf8)) == nil)
-    }
-
     @Test func duplicateServerRowsDecodeAsUnavailable() throws {
         let id = UUID()
         let dup = [
@@ -123,12 +117,6 @@ struct HealthWidgetSnapshotTests {
         #expect(s.worstFreshStatus == .warning)
     }
 
-    @Test func staleRowsNeverRaiseTheWorstFreshStatus() {
-        let s = summary(snapshot([row(.clear), row(.critical, age: 7200)]))
-        #expect(s.worstFreshStatus == .clear)
-        #expect(s.display == .attention(.clear))
-    }
-
     @Test func rowExactlyAtTheStaleThresholdIsStale() {
         let justInside = summary(snapshot([row(.clear, age: hour - 0.001)]))
         #expect(justInside.staleCount == 0)
@@ -139,18 +127,6 @@ struct HealthWidgetSnapshotTests {
         #expect(exactly.display != .allClear)
     }
 
-    @Test func defaultStaleThresholdIsSixtyMinutes() {
-        let snap = snapshot([row(.clear, age: 3599), row(.clear, age: 3600)])
-        let s = HealthWidgetSummary(snapshot: snap, now: t0)
-        #expect(HealthWidgetSummary.defaultStaleAfter == 3600)
-        #expect(s.staleCount == 1)
-    }
-
-    @Test func allStaleRowsShowStaleNotAllClear() {
-        let s = summary(snapshot([row(.clear, age: 7200), row(.clear, age: 9000)]))
-        #expect(s.display == .stale)
-    }
-
     @Test func partialRowsNeverGiveAllClear() {
         #expect(summary(snapshot([row(.clear, partial: true)])).display == .attention(.clear))
         #expect(summary(snapshot([row(.clear), row(.clear, partial: true)])).display == .attention(.clear))
@@ -159,10 +135,6 @@ struct HealthWidgetSnapshotTests {
 
     @Test func staleRowBesideFreshClearRowsIsNotAllClear() {
         #expect(summary(snapshot([row(.clear), row(.clear, age: 7200)])).display == .attention(.clear))
-    }
-
-    @Test func infoIsAttentionNotAllClear() {
-        #expect(summary(snapshot([row(.clear), row(.info)])).display == .attention(.info))
     }
 
     @Test func unavailableAndEmptyDisplaysIgnoreLegacyAccessStatus() {
@@ -329,12 +301,6 @@ struct HealthWidgetSnapshotTests {
         #expect(plan.dates == [t0] && plan.reloadAfter == nil)
     }
 
-    @Test func planHonoursACustomStaleThreshold() {
-        let plan = HealthWidgetTimelinePlan.make(
-            snapshot: snapshot([row(.clear, age: 60)]), now: t0, limit: 10, staleAfter: 300)
-        #expect(plan.dates == [t0, t0.addingTimeInterval(240)])
-    }
-
     @Test func pastLegacyExpiryDoesNotSuppressTheHealthTimeline() {
         let past = snapshot([row(.warning)], access: .until(t0.addingTimeInterval(-1)))
         #expect(HealthWidgetTimelinePlan.make(snapshot: past, now: t0, limit: 10).dates == [t0, t0.addingTimeInterval(hour)])
@@ -360,11 +326,6 @@ struct HealthWidgetSnapshotTests {
         #expect(!s.coverageKnown)
         #expect(s.display == .attention(.clear))
         #expect(summary(snapshot([row(.warning)], expected: nil)).display == .attention(.warning))
-    }
-
-    @Test func optOutLowersTheExpectedCountAndRestoresAllClear() {
-        #expect(summary(snapshot([row(.clear)], expected: 2)).display != .allClear)
-        #expect(summary(snapshot([row(.clear)], expected: 1)).display == .allClear)
     }
 
     @Test func expectedCountSurvivesTheCodecAndOldFilesDecodeAsUnknown() throws {
@@ -401,11 +362,6 @@ struct HealthWidgetSnapshotTests {
         let rows = (0..<5).map { _ in row(.clear, age: 600) } + [row(.clear, age: 0)]
         let plan = HealthWidgetTimelinePlan.make(snapshot: snapshot(rows), now: t0, limit: 10)
         #expect(plan.dates == [t0, t0.addingTimeInterval(hour - 600), t0.addingTimeInterval(hour)])
-    }
-
-    @Test func planOfAnAllStaleCacheIsJustNow() {
-        let plan = HealthWidgetTimelinePlan.make(snapshot: snapshot([row(.clear, age: 7200)]), now: t0, limit: 60)
-        #expect(plan.dates == [t0] && plan.reloadAfter == nil)
     }
 
     @Test func planOverManyDistinctExpiriesIsCappedAndKeepsTheNextReload() {

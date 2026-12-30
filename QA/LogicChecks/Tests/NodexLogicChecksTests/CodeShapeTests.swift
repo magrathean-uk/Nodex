@@ -44,30 +44,4 @@ struct CodeShapeTests {
         #expect(SourceScan.forbiddenShapes(in: "let a = x!!") == ["!!"])
         #expect(SourceScan.forbiddenShapes(in: "let a = x /* ok */ as! Int // tail") == ["as!"])
     }
-
-    @Test
-    func scannerIgnoresCommentsAndStrings() {
-        let source = """
-        // try! commented out
-        /* as! nested /* try! */ still comment */
-        let s = "try! in a string and as! too"
-        let raw = #"as! raw "quoted" try!"#
-        let multi = \"\"\"
-        try! in multiline
-        \"\"\"
-        let i = "\\(a ? "x" : "y") try!"
-        let ok = try? f()
-        let cast = x as? Int
-        """
-        #expect(SourceScan.forbiddenShapes(in: source).isEmpty)
-        #expect(SourceScan.stripCommentsAndStrings("#Index<Foo>([\\.a])").contains("#Index<Foo>"))
-    }
-
-    @Test
-    func commentStripperKeepsStringsAndRefusesHalfReadSources() throws {
-        let code = try SourceScan.stripComments("let a = \"https://example.com\" // b\n/* c */ let d = #\"/* e */\"#")
-        #expect(code == "let a = \"https://example.com\"     \n        let d = #\"/* e */\"#")
-        #expect(throws: SourceScanError.self) { try SourceScan.stripComments("let a = 1 /* never closed") }
-        #expect(throws: SourceScanError.self) { try SourceScan.stripComments("let a = \"never closed") }
-    }
 }

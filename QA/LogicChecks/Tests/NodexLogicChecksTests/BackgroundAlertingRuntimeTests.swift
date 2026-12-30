@@ -19,7 +19,7 @@ struct BackgroundAlertingRuntimeTests {
         let program = """
             import Foundation
             import NodexCore
-            let suiteName = "nodex.harness.\(UUID().uuidString)"
+            let suiteName = "nodex.harness.\\(UUID().uuidString)"
             BackgroundAlertStore.defaults = UserDefaults(suiteName: suiteName)!
             defer { UserDefaults.standard.removePersistentDomain(forName: suiteName) }
             func finding(_ rule: UUID, _ title: String, _ severity: HealthRuleSeverity = .critical) -> HealthFinding {
@@ -137,22 +137,6 @@ struct BackgroundAlertingRuntimeTests {
         #expect(output.contains("next [] []"), "\(output)")
     }
 
-    /// The rule for any failed service has one finding per unit: acknowledging the first must not silence the next.
-    @Test func acknowledgedUnitDoesNotSilenceAnotherUnitOfTheSameRule() throws {
-        let output = try runStore("""
-            let server = UUID(), rule = UUID()
-            BackgroundAlertStore.setEnabled(true, serverID: server)
-            let first = finding(rule, "Service failed: a.service", .warning)
-            _ = await cycle(server, [first])
-            BackgroundAlertStore.acknowledgeRule(serverID: server, ruleID: rule)
-            let second = finding(rule, "Service failed: b.service", .warning)
-            print("posted", await cycle(server, [first, second]).posted)
-            print("again", await cycle(server, [first, second]).posted)
-            """)
-        #expect(output.contains("posted [\"Service failed: b.service\"]"), "\(output)")
-        #expect(output.contains("again []"), "\(output)")
-    }
-
     @Test func concurrentUpdatesAreSerialised() throws {
         let output = try runStore("""
             let server = UUID()
@@ -193,41 +177,6 @@ struct BackgroundAlertingRuntimeTests {
             print("answers", answers)
             """)
         #expect(output.contains("answers [true, true]"), "\(output)")
-    }
-
-    /// 17, state half: applying the evaluation persists the firing set on its own,
-    /// with no later whole-state save needed.
-    @Test func applyEvaluationPersistsFiringWithoutALaterSave() throws {
-        let output = try runStore("""
-            let server = UUID(), rule = UUID()
-            BackgroundAlertStore.setEnabled(true, serverID: server)
-            let alert = FiringAlert(ruleID: rule, title: "CPU", severity: .critical)
-            let decision = BackgroundAlertDecision(
-                notify: [], recovered: [:], newFiring: ["f": alert], newOverrides: [:])
-            BackgroundAlertStore.applyEvaluation(
-                serverID: server, decision: decision, seenOverrides: [:], checkedAt: Date())
-            print("firing", BackgroundAlertStore.loadState().firing[server]?["f"] == alert)
-            """)
-        #expect(output.contains("firing true"), "\(output)")
-    }
-
-    /// #26 item 13, through the real store: a breach that recovers and returns within the
-    /// cooldown posts once (the recovery is still reported), and the memory is persisted.
-    @Test func quickReBreachThroughTheStorePostsOnce() throws {
-        let output = try runStore("""
-            let server = UUID(), rule = UUID()
-            BackgroundAlertStore.setEnabled(true, serverID: server)
-            let first = await cycle(server, [finding(rule, "CPU", .critical)])
-            let gone = await cycle(server, [])
-            print("remembered", BackgroundAlertStore.loadState().recentlyRecovered[server]?.count ?? 0)
-            let again = await cycle(server, [finding(rule, "CPU", .critical)])
-            print("posts", first.posted.count, gone.recovered.count, again.posted.count, firingTitles(server))
-            print("memory", BackgroundAlertStore.loadState().recentlyRecovered[server]?.count ?? 0)
-            """)
-        #expect(output.contains("remembered 1"), "\(output)")
-        #expect(output.contains("posts 1 1 0 [\"CPU\"]"), "\(output)")
-        // The memory stays for the rest of the cooldown, so this run's recovery is silent.
-        #expect(output.contains("memory 1"), "\(output)")
     }
 
     /// 1: two findings are ready and the task is cancelled after the first post.
@@ -743,10 +692,110 @@ struct BackgroundAlertingRuntimeTests {
 
         let check = try body(of: "isStillChecked(", in: source)
         #expect(check.contains("BackgroundAlertStore.isEnabled(serverID:") && check.contains("&& isUnchanged(host)"))
-        let unchanged = try body(of: "isUnchanged(", in: source)
-        for field in ["hostname", "port", "username", "authMethod"] {
-            #expect(unchanged.contains("current.\(field) == host.\(field)"), "\(field)")
+        try expectOnlyTheSameAddressAndSignInToBeUnchanged()
+    }
+
+    /// Stand-ins for a saved server, as far as the comparisons of an edit read it.
+    private static let savedServer = #"""
+        import Foundation
+        enum AuthMethod: Equatable { case password(keychainID: String), keyData(keychainID: String) }
+        struct HostConfig: Equatable {
+            var id = UUID()
+            var hostname = "a.example"
+            var port = 22
+            var username = "caf\u{E9}"
+            var authMethod = AuthMethod.password(keychainID: "first")
+            var publicIPEnabled = false
         }
+        /// The server, then one edit of each part of its address and sign-in. "bytes" is the same user name to
+        /// Swift's string comparison and another one to SSH.
+        let edits: [(String, (inout HostConfig) -> Void)] = [
+            ("same", { _ in }), ("hostname", { $0.hostname = "b.example" }), ("port", { $0.port = 2222 }),
+            ("username", { $0.username = "other" }), ("bytes", { $0.username = "cafe\u{301}" }),
+            ("method", { $0.authMethod = .keyData(keychainID: "first") }),
+        ]
+
+        """#
+
+    /// Runs the app's `isUnchanged` against each edit of a saved server, and against its deletion.
+    private func expectOnlyTheSameAddressAndSignInToBeUnchanged() throws {
+        let unchanged = try SourceHarness.declaration(
+            "func isUnchanged(", in: "Nodex/App/AppViewModel+BackgroundAlerts.swift")
+        let program = Self.savedServer + """
+            final class AppViewModel {
+                var servers: [HostConfig] = []
+            }
+            extension AppViewModel {
+            \(unchanged)
+            }
+            let checked = HostConfig()
+            let model = AppViewModel()
+            for (label, edit) in edits {
+                var current = checked
+                edit(&current)
+                model.servers = [current]
+                print(label, model.isUnchanged(checked))
+            }
+            model.servers = []
+            print("deleted", model.isUnchanged(checked))
+            """
+        let output = try SourceHarness.run(sourceFiles: [], program: program)
+        #expect(output.split(whereSeparator: \.isNewline).map(String.init) == [
+            "same true", "hostname false", "port false", "username false", "bytes false", "method false",
+            "deleted false",
+        ], "\(output)")
+    }
+
+    /// Runs the app's `didSaveServer` after each edit of a server that is not the selected one: a row goes only
+    /// when the host name, the port or the bytes of the user name changed.
+    private func expectAChangedEndpointToRemoveItsRow() throws {
+        let identity = try SourceHarness.declaration(
+            "struct SSHServerID:", in: "Nodex/Services/SSH/Client/SSHRuntimeTypes.swift")
+        let saved = try SourceHarness.declaration(
+            "private func didSaveServer(", in: "Nodex/App/AppViewModel+Helpers.swift")
+        let program = Self.savedServer + identity + "\n" + SourceHarness.waitUntil + """
+            actor HealthWidgetCacheWriter {
+                static let shared = HealthWidgetCacheWriter()
+                private(set) var removed: Set<UUID> = []
+                func removeRows(serverIDs: Set<UUID>) { removed.formUnion(serverIDs) }
+            }
+            enum ServerReconnectPolicy {
+                static func requiresReconnect(from previous: HostConfig, to next: HostConfig) -> Bool { false }
+            }
+            struct PollingService { var lastSlowPollDate: Date? }
+            @MainActor final class AppViewModel {
+                var servers: [HostConfig] = []
+                var selectedServerID: UUID? = UUID()
+                var pollingService = PollingService()
+                var canConnectSelectedServer: Bool { false }
+                func updateSystemSurfaceCatalog() {}
+                func clearPublicIP() {}
+                func disconnect(markManual: Bool, preservePrefetch: Bool, closing: HostConfig) {}
+                func connect(preservePrefetch: Bool) async {}
+            }
+            extension AppViewModel {
+            \(saved)
+                func finishSave(from previous: HostConfig) { didSaveServer(from: previous) }
+            }
+            @MainActor func scenario() async {
+                let model = AppViewModel()
+                var labels: [UUID: String] = [:]
+                for (label, edit) in edits where label != "method" {
+                    let previous = HostConfig()
+                    var current = previous
+                    edit(&current)
+                    labels[previous.id] = label
+                    model.servers = [current]
+                    model.finishSave(from: previous)
+                }
+                await waitUntil("the rows are removed") { await HealthWidgetCacheWriter.shared.removed.count >= 4 }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                print("removed", await HealthWidgetCacheWriter.shared.removed.compactMap { labels[$0] }.sorted())
+            }
+            await scenario()
+            """
+        let output = try SourceHarness.run(sourceFiles: [], program: program)
+        #expect(output.contains("removed [\"bytes\", \"hostname\", \"port\", \"username\"]"), "\(output)")
     }
 
     @Test func invalidationRemovesRowsOnDisableDeleteEndpointEditAndStaleRunStart() throws {
@@ -781,13 +830,7 @@ struct BackgroundAlertingRuntimeTests {
         let row = try position(of: "HealthWidgetCacheWriter.shared.removeRows(serverIDs: [serverID]", in: forget)
         let count = try position(of: "syncWidgetExpectedCount()", in: forget)
         #expect(optOut < row && row < count)
-        let saved = try body(of: "didSaveServer(", in: helpers)
-        let remove = try position(of: "HealthWidgetCacheWriter.shared.removeRows(", in: saved)
-        let change = try position(of: ".hostname != ", in: saved)
-        #expect(change < remove, "removal is conditional on an endpoint change")
-        #expect(saved.contains(".port != ") && saved.contains(".username != "))
-        #expect(remove < (try position(of: "guard previous.id == selectedServerID", in: saved)),
-                "removal covers every server, not only the selected one")
+        try expectAChangedEndpointToRemoveItsRow()
     }
 
     /// The queue keeps the order fair between runs (tested in NodexCore). That only works when its turns are saved
@@ -1023,14 +1066,21 @@ struct BackgroundAlertingRuntimeTests {
                 }
                 return Int(UInt16(bigEndian: address.sin_port))
             }
+            // The connection has to be open before the time is up, also on a busy Mac, so the time is long. The two
+            // listeners that never greet use all of it, side by side.
             func dial(_ port: Int) async -> BackgroundDialOutcome {
-                await ExternalProbe.sshProbe(host: "127.0.0.1", port: port, timeout: 1)
+                await ExternalProbe.sshProbe(host: "127.0.0.1", port: port, timeout: 5)
             }
-            print("silent", await dial(startListener("")))
-            print("text", await dial(startListener("220 mail ready\\r\\n")))
-            print("greeting", await dial(startListener("Welcome\\r\\nSSH-2.0-test\\r\\n")))
-            print("busy", await dial(startListener("Exceeded MaxStartups\\r\\n", closes: true)))
-            print("closed", await dial(startListener("", closes: true)))
+            async let silent = dial(startListener(""))
+            async let text = dial(startListener("220 mail ready\\r\\n"))
+            async let greeting = dial(startListener("Welcome\\r\\nSSH-2.0-test\\r\\n"))
+            async let busy = dial(startListener("Exceeded MaxStartups\\r\\n", closes: true))
+            async let closed = dial(startListener("", closes: true))
+            print("silent", await silent)
+            print("text", await text)
+            print("greeting", await greeting)
+            print("busy", await busy)
+            print("closed", await closed)
             """)
         #expect(output.contains("silent sshNotAnswering"), "\(output)")
         #expect(output.contains("text sshNotAnswering"), "\(output)")

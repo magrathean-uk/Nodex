@@ -1,3 +1,6 @@
+#if canImport(CryptoKit)
+import CryptoKit
+#endif
 import Foundation
 import Testing
 
@@ -163,34 +166,136 @@ struct SourceHarness {
         return (URL(fileURLWithPath: "/usr/bin/\(compiler)"), [])
     }
 
+    /// Compiled programs and NodexCore libraries, kept beside the built test product and so gone with the build folder.
+    /// A stored one is named by its key: SHA-256 over the compiler's version, the flags and the name and content of
+    /// every file that goes into the build, never a temporary path. A wrong hit is worse than a miss: a test would pass
+    /// or fail on code that is no longer there, while a miss only costs a compile. So what cannot be read gives no key.
+    private final class BuildProduct {}
+    private static let store: URL = {
+        #if canImport(Darwin)
+        let products = Bundle(for: BuildProduct.self).bundleURL.deletingLastPathComponent()
+        #else
+        let products = Bundle.main.bundleURL
+        #endif
+        return products.appendingPathComponent("harness-programs", isDirectory: true)
+    }()
+
+    private static let compilerVersion = OncePerKey<String>()
+    private static let unkeyed = "unkeyed-"
+
+    /// The key for a build, or nil where nothing is used again. `core` is the key of the NodexCore sources.
+    private static func key(_ flags: [String], files: [URL] = [], headers: [URL] = [], core: String? = nil) -> String? {
+        #if canImport(CryptoKit)
+        var hash = SHA256()
+        // Each list goes in with its count and each part with its length, so that two different sets differ in bytes.
+        func add(_ parts: [Data]) {
+            for part in [Data("\(parts.count)".utf8)] + parts {
+                hash.update(data: Data("\(part.count):".utf8))
+                hash.update(data: part)
+            }
+        }
+        func contents(_ files: [URL]) throws -> [Data] {
+            try files.flatMap { [Data($0.lastPathComponent.utf8), try Data(contentsOf: $0)] }
+        }
+        do {
+            let version = try compilerVersion.value(for: "swiftc") {
+                let (status, output) = try runCompiler(["--version"])
+                guard status == 0 else { throw SourceHarnessError.compileFailed(output) }
+                return output
+            }
+            add([Data(version.utf8)])
+            add(flags.map { Data($0.utf8) })
+            add(try contents(files))
+            add(try contents(headers))
+            add(core.map { [Data($0.utf8)] } ?? [])
+        } catch {
+            return nil
+        }
+        return hash.finalize().map { String(format: "%02x", $0) }.joined()
+        #else
+        return nil
+        #endif
+    }
+
+    /// The bridging header, which says which one it is, then all that it may include from its folder.
+    private static func headers(with header: URL) throws -> [URL] {
+        try [header] + FileManager.default
+            .contentsOfDirectory(at: header.deletingLastPathComponent(), includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "h" }
+            .sorted { $0.path < $1.path }
+    }
+
+    /// Removes, once per process, what no run has used for 14 days.
+    private static let pruned: Void = {
+        let entries = try? FileManager.default.contentsOfDirectory(at: store, includingPropertiesForKeys: nil)
+        for entry in entries ?? [] {
+            let used = try? FileManager.default.attributesOfItem(atPath: entry.path)[.modificationDate] as? Date
+            if let used, used.timeIntervalSinceNow < -14 * 86_400 { try? FileManager.default.removeItem(at: entry) }
+        }
+    }()
+
+    /// The stored build of `key`, marked as used now.
+    private static func stored(_ key: String) -> URL? {
+        _ = pruned
+        let entry = store.appendingPathComponent(key)
+        guard FileManager.default.fileExists(atPath: entry.path) else { return nil }
+        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: entry.path)
+        return entry
+    }
+
+    /// Stores a copy of a finished build and returns the stored one, which may be another test's, or nil.
+    private static func keep(_ item: URL, as key: String) -> URL? {
+        let temporary = store.appendingPathComponent("new-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        try? FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+        // Copied first and then renamed, so that neither a killed run nor a failed copy leaves half of an entry under a key.
+        guard (try? FileManager.default.copyItem(at: item, to: temporary)) != nil else { return nil }
+        try? FileManager.default.moveItem(at: temporary, to: store.appendingPathComponent(key))
+        return stored(key)
+    }
+
     /// NodexCore built once per test process as a static library, so app sources
     /// that import NodexCore can be compiled by `run(sourceFiles:program:linkNodexCore:)`.
     private static let nodexCoreBuild: Result<URL, any Error> = Result { try buildNodexCore(optimized: false) }
     private static let optimizedNodexCoreBuild: Result<URL, any Error> = Result { try buildNodexCore(optimized: true) }
+    private static let nodexCoreKey: String? = currentNodexCoreKey()
+
+    private static func currentNodexCoreKey() -> String? {
+        (try? nodexCoreSources()).flatMap { key([], files: $0) }
+    }
+
+    private static func nodexCoreSources() throws -> [URL] {
+        try FileManager.default
+            .contentsOfDirectory(at: repoFile("Packages/NodexCore/Sources/NodexCore"), includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "swift" }
+            .sorted { $0.path < $1.path }
+    }
 
     private static func buildNodexCore(optimized: Bool) throws -> URL {
+        let flags = (optimized ? ["-O", "-whole-module-optimization"] : [])
+            + ["-parse-as-library", "-emit-library", "-static", "-emit-module", "-module-name", "NodexCore"]
+        let coreKey = nodexCoreKey.flatMap { key(flags, core: $0) }
+        if let coreKey, let entry = stored(coreKey) { return entry }
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("nodex-source-harness-core-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let sourcesDirectory = repoFile("Packages/NodexCore/Sources/NodexCore")
-        let sources = try FileManager.default
-            .contentsOfDirectory(at: sourcesDirectory, includingPropertiesForKeys: nil)
-            .filter { $0.pathExtension == "swift" }
-            .map(\.path)
-            .sorted()
         let (status, output) = try runCompiler(
-            (optimized ? ["-O", "-whole-module-optimization"] : [])
-                + ["-parse-as-library", "-emit-library", "-static", "-emit-module", "-module-name", "NodexCore"]
-                + sources
+            flags
+                + nodexCoreSources().map(\.path)
                 + [
                     "-o", directory.appendingPathComponent("libNodexCore.a").path,
                     "-emit-module-path", directory.appendingPathComponent("NodexCore.swiftmodule").path,
                 ]
         )
         if status != 0 {
+            try? FileManager.default.removeItem(at: directory)
             throw SourceHarnessError.compileFailed(output)
         }
-        return directory
+        // Without a key it is stored under a name that nobody asks for, to go away with the build folder all the same.
+        let known = coreKey.flatMap { $0 == currentNodexCoreKey().flatMap { key(flags, core: $0) } ? $0 : nil }
+        guard let entry = keep(directory, as: known ?? unkeyed + UUID().uuidString) else { return directory }
+        try? FileManager.default.removeItem(at: directory)
+        return entry
     }
 
     /// Compiles the app's C sources to object files in `directory`, for `run(sourceFiles:)`.
@@ -337,23 +442,41 @@ struct SourceHarness {
         }
 
         let binaryURL = tempDirectory.appendingPathComponent("program")
-        var linkArguments: [String] = []
-        if linkNodexCore {
-            let coreDirectory = try (optimized ? optimizedNodexCoreBuild : nodexCoreBuild).get()
-            linkArguments = ["-I", coreDirectory.path, "-L", coreDirectory.path, "-lNodexCore"]
+        let flags = optimized ? ["-O", "-whole-module-optimization"] : []
+        let inputs = sourceFiles.map { $0.hasPrefix("/") ? $0 : repoFile($0).path } + extraSources + [mainURL.path]
+        let header = bridgingHeader.map { repoFile($0) }
+        // Without the key of NodexCore, a program that links it has none either.
+        func programKey(core: String?) -> String? {
+            linkNodexCore && core == nil ? nil : (try? header.map(headers(with:)) ?? []).flatMap {
+                key(flags, files: inputs.map { URL(fileURLWithPath: $0) }, headers: $0, core: core)
+            }
         }
-        if let bridgingHeader {
-            linkArguments += ["-import-objc-header", repoFile(bridgingHeader).path]
-        }
-        let (compileStatus, compileOutput) = try runCompiler(
-            (optimized ? ["-O", "-whole-module-optimization"] : [])
-                + linkArguments
-                + sourceFiles.map { $0.hasPrefix("/") ? $0 : repoFile($0).path }
-                + extraSources
-                + [mainURL.path, "-o", binaryURL.path]
-        )
-        if compileStatus != 0 {
-            throw SourceHarnessError.compileFailed(compileOutput)
+        let wanted = programKey(core: linkNodexCore ? nodexCoreKey : nil)
+
+        let reused = wanted.flatMap { stored($0) }
+            .map { (try? FileManager.default.copyItem(at: $0, to: binaryURL)) != nil } ?? false
+        if !reused {
+            var linkArguments: [String] = []
+            var coreIsKnown = true
+            if linkNodexCore {
+                let coreDirectory = try (optimized ? optimizedNodexCoreBuild : nodexCoreBuild).get()
+                linkArguments = ["-I", coreDirectory.path, "-L", coreDirectory.path, "-lNodexCore"]
+                // A library without a key may hold other sources than the present ones, and so would the program.
+                coreIsKnown = coreDirectory.deletingLastPathComponent().path == store.path
+                    && !coreDirectory.lastPathComponent.hasPrefix(unkeyed)
+            }
+            if let header {
+                linkArguments += ["-import-objc-header", header.path]
+            }
+            let (compileStatus, compileOutput) = try runCompiler(
+                flags + linkArguments + inputs + ["-o", binaryURL.path])
+            if compileStatus != 0 {
+                throw SourceHarnessError.compileFailed(compileOutput)
+            }
+            // A source that somebody edited during the compile may be in the program, but not in its key.
+            if let wanted, coreIsKnown, wanted == programKey(core: linkNodexCore ? currentNodexCoreKey() : nil) {
+                _ = keep(binaryURL, as: wanted)
+            }
         }
 
         let run = Process()

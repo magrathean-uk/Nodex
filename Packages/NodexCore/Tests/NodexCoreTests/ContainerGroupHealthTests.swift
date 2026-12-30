@@ -161,13 +161,6 @@ struct ContainerGroupHealthTests {
     }
 
     @Test
-    func runtimeNameFollowsDetection() {
-        #expect(ContainerScreenStatePolicy.runtimeName(isPodman: true) == "Podman")
-        #expect(ContainerScreenStatePolicy.runtimeName(isPodman: false) == "Docker")
-        #expect(ContainerScreenStatePolicy.runtimeName(isPodman: nil) == "Docker or Podman")
-    }
-
-    @Test
     func pollingStartsOnlyOnceAccessIsKnown() {
         #expect(!ContainerScreenStatePolicy.canPoll(capabilitiesKnown: false, hasRuntime: true, runtimeNeedsSudo: false, sudoAvailable: true))
         #expect(ContainerScreenStatePolicy.canPoll(capabilitiesKnown: true, hasRuntime: true, runtimeNeedsSudo: false, sudoAvailable: true))

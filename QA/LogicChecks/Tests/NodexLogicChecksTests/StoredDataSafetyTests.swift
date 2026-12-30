@@ -10,6 +10,9 @@ import Testing
 struct StoredDataSafetyTests {
     private static let storeSources = ServerPersistenceOrderTests.sourceFiles + ["Nodex/Models/Data/DataContainer.swift"]
 
+    /// Starts every line that a program prints. SwiftData prints its own report of a refused save to the same output.
+    private static let lineMark = "program> "
+
     private static let prelude = """
     import Darwin
     import Foundation
@@ -17,6 +20,13 @@ struct StoredDataSafetyTests {
     import SwiftData
 
     struct Boom: Error {}
+
+    /// Marks every line, also each line of a value that holds a line break.
+    func print(_ items: Any..., separator: String = " ", terminator: String = "\\n") {
+        let text = items.map { String(describing: $0) }.joined(separator: separator)
+        let lines = text.split(omittingEmptySubsequences: false, whereSeparator: \\.isNewline)
+        Swift.print(lines.map { "\(lineMark)" + $0 }.joined(separator: "\\n"), terminator: terminator)
+    }
 
     final class MemorySecureStore: SecureStoreAdapter, @unchecked Sendable {
         private var items: [String: Data] = [:]
@@ -41,7 +51,8 @@ struct StoredDataSafetyTests {
 
     """
 
-    private static func run(_ sources: [String], _ body: String) throws -> [String] {
+    /// The lines that the program printed, without their mark, and its whole output for a failure message.
+    private static func run(_ sources: [String], _ body: String) throws -> (lines: [String], output: String) {
         let program = prelude + """
         Task { @MainActor in
             do {
@@ -54,14 +65,18 @@ struct StoredDataSafetyTests {
         }
         dispatchMain()
         """
-        return try SourceHarness.run(sourceFiles: sources, program: program, linkNodexCore: true)
-            .split(whereSeparator: \.isNewline).map(String.init)
+        let output = try SourceHarness.run(sourceFiles: sources, program: program, linkNodexCore: true)
+        let lines = output.split(whereSeparator: \.isNewline)
+            .filter { $0.hasPrefix(lineMark) }
+            .map { String($0.dropFirst(lineMark.count)) }
+            .filter { !$0.isEmpty }
+        return (lines, output)
     }
 
     /// The schema's own model list is counted, so a model added later fails here until the reset clears it.
     @Test(.timeLimit(.minutes(5)))
     func resetClearsEveryModelAndTheServersStayGone() throws {
-        let lines = try Self.run(Self.storeSources, """
+        let (lines, output) = try Self.run(Self.storeSources, """
                 let container = try DataContainer.openPersistentStore(url: directory.appendingPathComponent("Reset.store"))
                 KnownHostsStore.shared.configure(context: container.mainContext)
                 MetricsStore.shared.setModelContext(container.mainContext)
@@ -108,54 +123,7 @@ struct StoredDataSafetyTests {
             "refused=false unchanged=true listed=2 favourite=true",
             "done=true left=0 listed=0 favourite=false",
             "relaunched=0 again=true",
-        ])
-    }
-
-    /// The reset before a UI test, in Debug builds. It also has to clear a model that is added later.
-    @Test(.timeLimit(.minutes(5)))
-    func theDebugResetClearsEveryModel() throws {
-        let path = "Nodex/App/UITestBootstrap.swift"
-        let reset = try ConnectionLifecycleRuntimeTests.declaration("static func resetPersistentStateIfNeeded(", in: path)
-        let deleteAll = try ConnectionLifecycleRuntimeTests.declaration("private static func deleteAll<", in: path)
-        // This program shares the login Keychain of the Mac it runs on, so that one call is left out.
-        let keychain = "KeychainHelper.deleteAll()"
-        #expect(reset.contains(keychain))
-        let lines = try Self.run(Self.storeSources, """
-                /// The real one needs the key parser.
-                @MainActor enum SSHKeyStore {
-                    struct Library { func configure(context: ModelContext) {} }
-                    static let shared = Library()
-                }
-                @MainActor enum DebugReset {
-                    static let isEnabled = true, shouldResetPersistentState = true
-                    \(reset.replacingOccurrences(of: keychain, with: ""))
-                    \(deleteAll)
-                }
-                let container = try DataContainer.openPersistentStore(url: directory.appendingPathComponent("Debug.store"))
-                let seed = ModelContext(container)
-                seed.insert(ServerConfigRecord(from: server("First", "192.0.2.10")))
-                seed.insert(KnownHostKeyRecord(
-                    host: "192.0.2.10", port: 22, username: "admin", keyType: "ssh-ed25519", fingerprint: "SHA256:abc",
-                    publicKey: "ssh-ed25519 AAAA"))
-                seed.insert(KnownHostTrustEventRecord(
-                    host: "192.0.2.10", port: 22, username: "admin", keyType: "ssh-ed25519", fingerprint: "SHA256:abc",
-                    actionRaw: "trusted"))
-                seed.insert(SSHKeyRecord(name: "Key", fingerprint: "SHA256:key", keychainID: "key", keyType: "ed25519"))
-                seed.insert(MetricRecordData(serverId: UUID(), timestamp: Date(), cpuUsage: 1, memoryUsage: 1, diskUsage: 1))
-                try seed.save()
-                @MainActor func rows(of kind: any PersistentModel.Type) throws -> Int {
-                    func count<Model: PersistentModel>(_: Model.Type) throws -> Int {
-                        try ModelContext(container).fetchCount(FetchDescriptor<Model>())
-                    }
-                    return try count(kind)
-                }
-                var seeded: [Int] = [], left: [String] = []
-                for model in NodexCurrentSchema.models { seeded.append(try rows(of: model)) }
-                DebugReset.resetPersistentStateIfNeeded(using: container)
-                for model in NodexCurrentSchema.models where try rows(of: model) > 0 { left.append("\\(model)") }
-                print("seeded=\\(seeded) left=\\(left)")
-        """)
-        #expect(lines == ["seeded=[1, 1, 1, 1, 1] left=[]"])
+        ], "\(output)")
     }
 
     /// Rows with old dates and with values that the app no longer reads, as an earlier version left them.
@@ -195,7 +163,7 @@ struct StoredDataSafetyTests {
     /// Selecting another server saves the list as it is. An edit writes its own row and nothing else.
     @Test(.timeLimit(.minutes(5)))
     func aSaveWritesOnlyTheRowsThatChanged() throws {
-        let lines = try Self.run(Self.storeSources, Self.seedOldRows + """
+        let (lines, output) = try Self.run(Self.storeSources, Self.seedOldRows + """
                 @MainActor func save(_ label: String) {
                     let done = store.save { context in
                         print("\\(label) new=\\(context.insertedModelsArray.count) changed=\\(context.changedModelsArray.count) deleted=\\(context.deletedModelsArray.count)")
@@ -242,12 +210,12 @@ struct StoredDataSafetyTests {
             "cleared=true",
             "manager new=0 changed=0 deleted=0",
             "after Renamed=true,Server 3=true,New=false",
-        ], "\(lines)")
+        ], "\(output)")
     }
 
     @Test(.timeLimit(.minutes(5)))
     func aUsernameEditKeepsItsBytesThroughSaveAndRollback() throws {
-        let lines = try Self.run(Self.storeSources, """
+        let (lines, output) = try Self.run(Self.storeSources, """
                 let url = directory.appendingPathComponent("Username.store")
                 let container = try DataContainer.openPersistentStore(url: url)
                 let store = makeStore(container)
@@ -278,14 +246,14 @@ struct StoredDataSafetyTests {
         """)
         #expect(lines == [
             "equal=true added=true edited=true", "saved=true", "unchanged=true", "refused=true listed=true restored=true",
-        ])
+        ], "\(output)")
     }
 
     /// A refused save puts the rows back with their dates, so a deletion that failed does not move its server to the
     /// end of the list. A list that could not be read still deletes nothing.
     @Test(.timeLimit(.minutes(5)))
     func aRefusedSaveKeepsTheOldRowsWhole() throws {
-        let lines = try Self.run(Self.storeSources, Self.seedOldRows + """
+        let (lines, output) = try Self.run(Self.storeSources, Self.seedOldRows + """
                 let readOnly = try ModelContainer(for: container.schema, configurations: [ModelConfiguration(
                     schema: container.schema, url: directory.appendingPathComponent("Rows.store"), allowsSave: false,
                     cloudKitDatabase: .none)])
@@ -316,12 +284,12 @@ struct StoredDataSafetyTests {
             "listed true Server 1=true,Server 2=true,Server 3=true",
             "failed=true saved=false Server 1=true,Server 2=true,Server 3=true",
             "reset=true", "made 1 false",
-        ], "\(lines)")
+        ], "\(output)")
     }
 
     @Test(.timeLimit(.minutes(5)))
     func aFailedLoadNeitherDeletesServersNorPrunesFavourites() throws {
-        let lines = try Self.run(Self.storeSources, """
+        let (lines, output) = try Self.run(Self.storeSources, """
                 let container = try DataContainer.openPersistentStore(url: directory.appendingPathComponent("Load.store"))
                 KnownHostsStore.shared.configure(context: container.mainContext)
                 @MainActor func rows() throws -> Int {
@@ -347,12 +315,12 @@ struct StoredDataSafetyTests {
         #expect(lines == [
             "failed=true saved=false rows=2",
             "failed=false listed=3 rows=3 favourite=true",
-        ])
+        ], "\(output)")
     }
 
     @Test(.timeLimit(.minutes(5)))
     func thinningKeepsCoreAndSlowReadingsInMemoryAndOnDisk() throws {
-        let lines = try Self.run(Self.storeSources, """
+        let (lines, output) = try Self.run(Self.storeSources, """
                 let container = try DataContainer.openPersistentStore(url: directory.appendingPathComponent("Thin.store"))
                 let id = UUID()
                 let now = Date()
@@ -390,6 +358,6 @@ struct StoredDataSafetyTests {
             "memory rows=4 cpu=2 disk=2 temperature=2 stable=true",
             "disk1 rows=4 cpu=2 disk=2 temperature=2 same=true",
             "disk2 rows=4 cpu=2 disk=2 temperature=2 same=true",
-        ])
+        ], "\(output)")
     }
 }

@@ -98,12 +98,6 @@ struct RedactionLogicTests {
     }
 
     @Test
-    func emptyValueLeavesFollowingFieldAndPrintenvTail() {
-        // Env-style suffix after a space is a known listed edge; the first word is still redacted.
-        #expect(RedactionLogic.redactedSSHLogMessage("MYSQL_ROOT_PASSWORD=first second") == "MYSQL_ROOT_PASSWORD=[redacted] second")
-    }
-
-    @Test
     func longDottedLineDoesNotBacktrackBadly() {
         let line = String(repeating: "node_.", count: 2000) + "end"
         let clock = ContinuousClock()

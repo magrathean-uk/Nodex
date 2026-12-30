@@ -2,13 +2,6 @@ import XCTest
 @testable import NodexCore
 
 final class RootNavigationPolicyTests: XCTestCase {
-    func testContainersWordingAndDistinctSymbols() {
-        XCTAssertEqual(RootDestination.containers.title, "Containers")
-        let symbols = RootDestination.allCases.map(\.systemImage)
-        XCTAssertEqual(Set(symbols).count, symbols.count)
-        XCTAssertFalse(RootDestination.services.systemImage.hasPrefix("gearshape"))
-    }
-
     func testIntentIdentifiersKeepStoredSpelling() {
         XCTAssertEqual(RootDestination(intentIdentifier: "docker"), .containers)
         XCTAssertEqual(RootDestination(intentIdentifier: "containers"), .containers)

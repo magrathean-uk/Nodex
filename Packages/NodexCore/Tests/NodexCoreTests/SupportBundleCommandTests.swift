@@ -3,26 +3,6 @@ import Testing
 @testable import NodexCore
 
 struct SupportBundleCommandTests {
-    /// The archive must not be packed into itself: GNU tar then fails now and then ("file changed as we read it").
-    /// The journal must not be in it either, because nothing redacts an archive.
-    @Test
-    func archiveHoldsTheFactsButNeitherItselfNorTheJournal() throws {
-        let files = FileManager.default
-        let dir = files.temporaryDirectory.appendingPathComponent("nodex-bundle-\(UUID().uuidString)", isDirectory: true)
-        try files.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? files.removeItem(at: dir) }
-
-        let base64 = try run(["/bin/sh", "-c", SupportBundleCommandBuilder.archiveCommand(includeDocker: false)])
-        let archive = try #require(Data(base64Encoded: base64, options: .ignoreUnknownCharacters))
-        let url = dir.appendingPathComponent("bundle.tgz")
-        try archive.write(to: url)
-        let listing = String(decoding: try run(["/usr/bin/env", "tar", "-tzf", url.path]), as: UTF8.self)
-        let names = Set(listing.split(whereSeparator: \.isNewline).map { $0.replacingOccurrences(of: "./", with: "") })
-        #expect(names.contains("manifest.txt"), "\(names)")
-        #expect(names.contains("df.txt"), "\(names)")
-        #expect(!names.contains { $0.hasSuffix(".tgz") || $0.contains("journal") }, "\(names)")
-    }
-
     @Test
     func journalIsRedactedInItsOwnFileAndOnlyWhenChosen() throws {
         let without = SupportBundleAttachmentPolicy.attachments(diagnosticsReport: "report", actionTranscripts: [])

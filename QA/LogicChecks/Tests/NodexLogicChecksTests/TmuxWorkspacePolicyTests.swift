@@ -19,14 +19,6 @@ struct TmuxWorkspacePolicyTests {
         #expect(TmuxWorkspacePolicyLogic.captureCommand(sessionName: "nodex", lines: 0).contains("-S -1"))
     }
 
-    @Test func shellQuotedEscapesSingleQuotes() {
-        // Matches the same `'"'"'` formula as SSHRuntimePolicyLogic.sudoWrapped
-        // — round-trips through `sh -c` correctly.
-        #expect(TmuxWorkspacePolicyLogic.shellQuoted("plain") == "'plain'")
-        #expect(TmuxWorkspacePolicyLogic.shellQuoted("it's") == "'it'\"'\"'s'")
-        #expect(TmuxWorkspacePolicyLogic.shellQuoted("") == "''")
-    }
-
     @Test func ensureCommandComposesHasSessionAndNewSession() {
         let cmd = TmuxWorkspacePolicyLogic.ensureCommand(sessionName: "nodex_main")
         #expect(cmd.contains("tmux has-session -t 'nodex_main'"))

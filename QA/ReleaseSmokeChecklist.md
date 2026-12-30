@@ -89,21 +89,24 @@ failure as a blocker.
   - `SSHConnectTimingLogicTests`; connect-phase timing aggregator
     (used in a debug build with `NODEX_SSH_CONNECT_TIMING=1`).
 - QA/LogicChecks suites:
-  - `SSHRuntimePolicyLogicTests`; shell-runner reset + sudo-wrap
-    formula; `-S`/`-A`/`--password` must never appear in wrapped
-    output; auth/parse failures must never trip a reset.
+  - `SSHRuntimePolicyLogicTests`; shell-runner reset, and the sudo
+    wrapper through a real shell; auth/parse failures must never trip a
+    reset. `NodexCorePolicyTests` pins the wrapper to `sudo -n`.
   - `RedactionPropertyTests`; covered secret-shape redaction, including
     quoted values, URL user-info credentials, HTTP cookie headers, and AWS
     access-key IDs; each case remains idempotent and leak-free.
   - `KeychainAccessibilityChecksTests`; single-surface Keychain
     access in Models.swift, strict accessibility tier, iCloud-sync
     disabled, no weaker tier anywhere.
-  - `NIOSSHAlgorithmAllowlistTests`; vendored NIOSSH bundles exactly
-    the listed AES-GCM and AES-CTR (encrypt-then-MAC) schemes,
-    elliptic-curve and hybrid key exchanges and host key algorithms.
-    Tripwire on a vendored checkout bump that adds a weak scheme.
+  - `NIOSSHAlgorithmAllowlistTests`; app code leaves the algorithm lists
+    of NIOSSH alone.
   - `SSHStatusMarkerCheckTests`; producer (`SSHDirectCommandRunner`)
     and consumer (`CommandStatusParser`) marker shape stay in sync.
+- QA/SSHRuntimeChecks suites:
+  - `HostKeyExchangeTests` and `HybridNegotiationTests`; the client offers
+    exactly the listed ciphers, MACs, key exchanges and host key
+    algorithms. Tripwire on a bump of the vendored NIOSSH that adds a weak
+    one.
 - Code-shape invariants:
   - `MetricRecordData` retains
     `#Index<MetricRecordData>([\.serverId, \.timestamp], [\.timestamp])`
@@ -113,7 +116,8 @@ failure as a blocker.
   - Manual review, not enforced: `MetricsStore` bulk deletes use
     `context.delete(model:)` (whole table, allowed in a reset path such as
     `resetAll`) or `delete(model:where:)` for partial eviction, not
-    fetch + loop-delete (O(1) Swift-side memory on long histories). The one
+    fetch + loop-delete (O(1) Swift-side memory on long histories). They run
+    as `bulkDelete` of `StorePersistence`, after the save (D152). The one
     exception is `thinPersistedRows`, whose choice depends on the values: it
     reads the rows of one server between 24 hours and 7 days old, at most
     once per 5 minutes.

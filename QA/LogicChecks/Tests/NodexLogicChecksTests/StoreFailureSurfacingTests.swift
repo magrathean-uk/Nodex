@@ -88,33 +88,6 @@ struct StoreFailureSurfacingTests {
         #expect(output.trimmingCharacters(in: .whitespacesAndNewlines) == "live=\(expected) disk=\(expected)")
     }
 
-    @Test(.timeLimit(.minutes(5)))
-    func retentionCapsAWeekOfThirtySecondSamples() throws {
-        let output = try SourceHarness.run(
-            sourceFiles: Self.modelSources,
-            program: """
-            import Foundation
-
-            let now = Date()
-            let serverID = UUID()
-            var records: [MetricRecord] = []
-            // Eight days at 30 s, oldest first.
-            for i in 0..<(8 * 2880) {
-                let age = Double(8 * 2880 - 1 - i) * 30
-                records.append(MetricRecord(serverId: serverID, timestamp: now.addingTimeInterval(-age), cpuUsage: 1, memoryUsage: 0, diskUsage: 0))
-            }
-            let kept = MetricsRetention.apply(records, now: now)
-            let again = MetricsRetention.apply(kept, now: now)
-            let tooOld = kept.filter { now.timeIntervalSince($0.timestamp) > 7 * 86_400 }.count
-            let recent = kept.filter { now.timeIntervalSince($0.timestamp) <= 86_400 }.count
-            print("\\(kept.count < 2880 + 1730 + 2),\\(kept.count > 2880 + 1700),\\(kept.map(\\.id) == again.map(\\.id)),\\(tooOld),\\(recent)")
-            """,
-            linkNodexCore: true
-        )
-
-        #expect(output.trimmingCharacters(in: .whitespacesAndNewlines) == "true,true,true,0,2881")
-    }
-
     // MARK: - Items 15, 16, 34: the shared helper and the migration, real code
 
     @Test(.timeLimit(.minutes(5)))

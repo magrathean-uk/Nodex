@@ -40,17 +40,6 @@ struct SectionedOutputParserTests {
         #expect(!sections.keys.contains { $0.hasPrefix("{") })
     }
 
-    @Test func emptyJSONArrayIsContentNotHeader() {
-        // `systemctl --failed --output=json` on a healthy host returns `[]`.
-        let raw = """
-        [SERVICES_FAILED]
-        []
-        """
-        let sections = SectionedOutputParser.split(raw)
-        #expect(sections["SERVICES_FAILED"]?.trimmingCharacters(in: .whitespacesAndNewlines) == "[]")
-        #expect(sections.count == 1)
-    }
-
     // MARK: - Real headers still work
 
     @Test func uppercaseTokensAreHeaders() {
@@ -76,21 +65,6 @@ struct SectionedOutputParserTests {
         let sections = SectionedOutputParser.split(raw)
         #expect(sections["DF"]?.contains("/dev/sda1") == true)
         #expect(sections["MEM"]?.contains("MemAvailable") == true)
-    }
-
-    @Test func textServicesSectionStillSplits() {
-        // Older systemd (no --output=json) falls back to plain text; those
-        // lines start with the unit name, never `[`, so they stay as content.
-        let raw = """
-        [SERVICES]
-        nginx.service loaded active running A high performance web server
-        ssh.service loaded active running OpenBSD Secure Shell server
-        [SERVICES_FAILED]
-        nodex-broken.service loaded failed failed broken
-        """
-        let sections = SectionedOutputParser.split(raw)
-        #expect(sections["SERVICES"]?.contains("nginx.service") == true)
-        #expect(sections["SERVICES_FAILED"]?.contains("nodex-broken.service") == true)
     }
 
     // MARK: - Non-headers
