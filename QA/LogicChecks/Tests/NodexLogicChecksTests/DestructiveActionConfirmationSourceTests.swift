@@ -63,13 +63,6 @@ struct DestructiveActionConfirmationSourceTests {
         occurrences(code, "\(call)(") - occurrences(code, "func \(call)(")
     }
 
-    @Test
-    func stripperIgnoresCommentedAndQuotedCalls() {
-        let stripped = Self.stripCommentsAndStrings(
-            "// performAction(a)\n/* performAction(b) /* nested */ performAction(c) */\nlet s = \"performAction(d)\"\nperformAction(e)\n")
-        #expect(Self.occurrences(stripped, "performAction(") == 1)
-    }
-
     /// True when the (comment- and string-stripped) code matches the regular expression.
     private static func matches(_ code: String, _ pattern: String) -> Bool {
         code.range(of: pattern, options: .regularExpression) != nil

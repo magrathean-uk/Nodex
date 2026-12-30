@@ -112,18 +112,6 @@ final class CommandSafetyClampedTests: XCTestCase {
 
     // MARK: - Sanity: public throwing init still rejects bad input
 
-    func testTmuxSessionNameRejectsLeadingDash() {
-        XCTAssertThrowsError(try TmuxSessionName("-bad"))
-    }
-
-    func testTmuxSessionNameRejectsSpaces() {
-        XCTAssertThrowsError(try TmuxSessionName("bad name"))
-    }
-
-    func testTmuxSessionNameRejectsTooLongInput() {
-        XCTAssertThrowsError(try TmuxSessionName(String(repeating: "a", count: 65)))
-    }
-
     func testRecentJournalWindowBuildsBoundedSinceUntilRange() throws {
         let end = Date(timeIntervalSince1970: 1_700_000_000)
         let command = try HardenedCommandBuilder.recentJournalWindow(

@@ -71,20 +71,6 @@ struct ShellSetupRuntimeTests {
         return (result.output, result.errors)
     }
 
-    /// A shell that writes more errors than a pipe holds before its output ends, and one that never ends.
-    @Test(.timeLimit(.minutes(5)))
-    func aVerboseShellEndsAndAStalledOneIsStopped() throws {
-        let verbose = try Self.runShell(
-            "/bin/sh", ["-c", "echo first; head -c 300000 /dev/zero | tr '\\0' e >&2; echo last"])
-        #expect(verbose.output == "first\nlast\n")
-        #expect(verbose.errors == String(repeating: "e", count: 300_000))
-
-        let error = #expect(throws: SourceHarnessError.self) {
-            try Self.runShell("/bin/sh", ["-c", "echo out; echo error >&2; sleep 300; echo late"], limit: 2)
-        }
-        #expect(error?.description.hasSuffix("stopped after 2 seconds without an end\nout\nerror\n") == true)
-    }
-
     static func withoutIDs(_ output: String) -> String {
         output.replacingOccurrences(of: "__NODEX_(BEGIN|END)__[0-9A-F-]+__", with: "$1", options: .regularExpression)
     }

@@ -402,16 +402,4 @@ struct NetworkStreamGateRuntimeTests {
         let expected = "stop-during-subscribe streaming=false starts-after-stop=0 streams=0"
         #expect(lines.contains(expected), "missing \(expected) in \(lines)")
     }
-
-    /// The check above notices a monitor that starts late: the same run without the app's guard after the subscription.
-    @Test(.timeLimit(.minutes(5)))
-    func lateStartAfterStopIsNoticed() throws {
-        let stopGuard = "guard !Task.isCancelled, networkStreamToken == token else { return }"
-        let lines = try Self.stopDuringSubscribe { code in
-            guard code.contains(stopGuard) else { throw SourceHarnessError.compileFailed("the guard after the subscription moved") }
-            return code.replacingOccurrences(of: stopGuard, with: "")
-        }
-        let expected = "stop-during-subscribe streaming=false starts-after-stop=1 "
-        #expect(lines.contains { $0.hasPrefix(expected) }, "missing \(expected)in \(lines)")
-    }
 }

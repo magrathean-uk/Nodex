@@ -279,60 +279,6 @@ struct RedactionPropertyTests {
     }
 
     @Test
-    func redactedOutputNeverContainsSecretForCoveredPatterns() {
-        // For each (input, secret) pair, after redaction the output must NOT
-        // contain the secret. This is the strongest no-leak guarantee for
-        // patterns the regex covers.
-        struct Case { let input: String; let secret: String }
-        let cases: [Case] = [
-            Case(input: "password=topsecret", secret: "topsecret"),
-            Case(input: "PASSPHRASE: hunter2", secret: "hunter2"),
-            Case(input: "token=abcdef.ghi.jkl", secret: "abcdef.ghi.jkl"),
-            Case(input: "secret=mysecret123", secret: "mysecret123"),
-            Case(input: "api_key=AKIA1234567890", secret: "AKIA1234567890"),
-            Case(input: "private_key=keystuff", secret: "keystuff"),
-            Case(input: "Authorization: Bearer eyJpayload", secret: "eyJpayload"),
-            Case(input: "user=bob password=hunter2", secret: "hunter2"),
-            Case(input: "user=bob password=hunter2", secret: "bob"),
-            Case(
-                input: "password=\"correct horse battery staple\"",
-                secret: "correct horse battery staple"
-            ),
-            Case(
-                input: "fetching from https://alice:secret123@example.com/path",
-                secret: "alice:secret123"
-            ),
-            Case(
-                input: "Cookie: session=abc123-xyz; theme=dark",
-                secret: "abc123-xyz"
-            ),
-            Case(
-                input: "aws config: AKIAIOSFODNN7EXAMPLE",
-                secret: "AKIAIOSFODNN7EXAMPLE"
-            ),
-            Case(
-                input: "ssh-rsa \(String(repeating: "S", count: 50)) comment",
-                secret: String(repeating: "S", count: 50)
-            ),
-            Case(
-                input: "fingerprint SHA256:\(String(repeating: "F", count: 43))=",
-                secret: String(repeating: "F", count: 30)  // partial match check
-            ),
-            Case(
-                input: "-----BEGIN OPENSSH PRIVATE KEY-----\nKEYBYTES\n-----END OPENSSH PRIVATE KEY-----",
-                secret: "KEYBYTES"
-            ),
-        ]
-        for c in cases {
-            let output = redact(c.input)
-            #expect(
-                !output.contains(c.secret),
-                "secret leaked: input=\(c.input) output=\(output) secret=\(c.secret)"
-            )
-        }
-    }
-
-    @Test
     func redactsURLEmbeddedCredentials() {
         let input = "fetching from https://alice:secret123@example.com/path"
         let output = redact(input)

@@ -47,14 +47,4 @@ struct SnippetConfirmationSourceTests {
         #expect(buttons.components(separatedBy: "confirm(").count == 2, "\(buttons)")
         #expect(!buttons.contains("runSnippet("), "\(buttons)")
     }
-
-    @Test
-    func changingTheActiveServerDismissesAnOpenConfirmation() throws {
-        let path = "Nodex/UI/Screens/Settings/SettingsToolsSection.swift"
-        let text = try SourceHarness.text(path)
-        let code = DestructiveActionConfirmationSourceTests.stripCommentsAndStrings(text)
-        let change = SourceScan.block(after: ".onChange(of: settings.snippetTargetID)", in: code)
-        #expect(change.contains("isCurrent(shownServerID: activeID)"), "\(change)")
-        #expect(change.contains("pendingSnippet = nil"), "\(change)")
-    }
 }

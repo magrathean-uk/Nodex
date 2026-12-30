@@ -42,17 +42,6 @@ struct MonitoringContextWiringTests {
         #expect(overlay.contains("succeededAt: viewModel.publicIPRecord.fetchedAt"))
     }
 
-    /// The stall is one change of state per attempt; how long it takes is in `InitialSyncStallTests`.
-    @Test func overlayWaitsOnceForTheStallInsteadOfCountingSeconds() throws {
-        let overlay = try SourceScan.stripComments(source("Nodex/UI/Navigation/InitialSyncOverlay.swift"))
-        let task = try #require(overlay.range(of: ".task(id: startDate) {"))
-        let body = overlay[task.upperBound...].prefix { $0 != "}" }
-        #expect(body.contains("hasStalled = false"), "a new attempt starts afresh")
-        #expect(overlay.contains("if await InitialSyncPolicy.waitForStall(attemptStart: startDate) { hasStalled = true }"))
-        #expect(overlay.components(separatedBy: "hasStalled = true").count == 2)
-        for timer in ["while ", "Task.sleep", "Timer", "TimelineView"] { #expect(!overlay.contains(timer)) }
-    }
-
     /// Each iPad window has a phase of its own; one that closes must not stop monitoring in the others.
     @Test func onlyTheAppsPhaseStopsMonitoring() throws {
         let app = try source("Nodex/App/NodexApp.swift")

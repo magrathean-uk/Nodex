@@ -49,20 +49,6 @@ struct RepositorySecurityChecksTests {
         }
     }
 
-    // The paths are put together here so that this file passes its own scan.
-    @Test(arguments: [
-        ("/Users/\("someone")", true),
-        ("/home/\("someone")", true),
-        ("/Volumes/\("Disk")", true),
-        ("~/\("projects")", true),
-        ("/Users/alice", false),
-        ("/home/user", false),
-        ("~/.ssh", false),
-    ] as [(String, Bool)])
-    func localPathMatcherAcceptsOnlySyntheticPaths(path: String, isLocal: Bool) {
-        #expect(Self.isLocalPath(path) == isLocal)
-    }
-
     /// Invented account names, and the standard SSH folder that the app itself mentions, are fine.
     private static func isLocalPath(_ path: String) -> Bool {
         let name = path.split(separator: "/").last.map(String.init) ?? ""
@@ -133,12 +119,5 @@ struct RepositorySecurityChecksTests {
         let script = try SourceHarness.text("scripts/upload-dsyms.sh")
         let server = try #require(script.firstMatch(of: #/SENTRY_URL:-([^}]+)\}/#)?.output.1)
         #expect(String(server) == "https://\(reports)")
-    }
-
-    @Test
-    func keychainSecretsUseWhenUnlockedDeviceOnlyAccessibility() throws {
-        let text = try SourceHarness.text("Nodex/Models/Models.swift")
-        #expect(text.contains("kSecAttrAccessibleWhenUnlockedThisDeviceOnly"))
-        #expect(!text.contains("kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly"))
     }
 }

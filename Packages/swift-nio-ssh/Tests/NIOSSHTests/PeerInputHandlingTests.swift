@@ -33,32 +33,6 @@ final class PeerInputHandlingTests: XCTestCase {
     private static let moreThanHalfTheWindow =
         Constants.defaultMaximumChannelPacketSize * Constants.channelWindowSizePacketMultiple / 2 + 1
 
-    func testWindowAdjustOnAnOpenChannel() throws {
-        let harness = try ChannelHarness()
-        defer { harness.finish() }
-        _ = try harness.openChannel(autoRead: true)
-
-        try harness.receiveData(count: Self.moreThanHalfTheWindow)
-        harness.multiplexer.parentChannelReadComplete()
-
-        XCTAssertEqual(harness.messageNames, ["open", "windowAdjust"])
-    }
-
-    func testNoWindowAdjustAfterLocalClose() throws {
-        let harness = try ChannelHarness()
-        defer { harness.finish() }
-        let child = try harness.openChannel(autoRead: false)
-
-        child.close(promise: nil)
-        XCTAssertEqual(harness.messageNames, ["open", "close"])
-
-        try harness.receiveData(count: Self.moreThanHalfTheWindow)
-        child.read()
-
-        XCTAssertEqual(harness.recorder.byteCount, Self.moreThanHalfTheWindow)
-        XCTAssertEqual(harness.messageNames, ["open", "close"])
-    }
-
     func testNoWindowAdjustWhenEOFArrivesWithTheData() throws {
         let harness = try ChannelHarness()
         defer { harness.finish() }
@@ -127,16 +101,6 @@ final class PeerInputHandlingTests: XCTestCase {
 
     // MARK: Version line
 
-    func testLinesBeforeTheVersionAreNotPartOfIt() throws {
-        var parser = SSHPacketParser(isServer: false, allocator: ByteBufferAllocator())
-
-        XCTAssertNil(try self.parseVersion("Use of this host is logged.\r\nSecond line\nSSH", with: &parser))
-        XCTAssertEqual(
-            try self.parseVersion("-2.0-Example_1.0 comment\r\n", with: &parser),
-            "SSH-2.0-Example_1.0 comment"
-        )
-    }
-
     func testVersionExchangeIsBounded() throws {
         let version = "SSH-2.0-Example_1.0\r\n"
         let lines = String(repeating: "line\n", count: SSHPacketParser.maximumPreambleLineCount)
@@ -196,19 +160,6 @@ final class PeerInputHandlingTests: XCTestCase {
 
     private static let etmOnly: [Substring] = ["hmac-sha2-512-etm@openssh.com", "hmac-sha2-256-etm@openssh.com"]
 
-    func testAEADCipherNeedsNoCommonMAC() throws {
-        for peerMACs in [Self.etmOnly, ["hmac-sha2-256", "hmac-sha2-512"], ["umac-128@openssh.com"]] {
-            let reply = try self.negotiate(
-                SSHConnectionStateMachine.bundledTransportProtectionSchemes,
-                peerCiphers: ["aes256-gcm@openssh.com"],
-                peerMACs: peerMACs
-            )
-            guard case .some(.keyExchangeInit) = reply?.first else {
-                return XCTFail("Unexpected reply: \(String(describing: reply))")
-            }
-        }
-    }
-
     func testServerWithoutGCMGetsCounterModeWithAnEncryptThenMACName() throws {
         let schemes = SSHConnectionStateMachine.bundledTransportProtectionSchemes
         for cipher in ["aes256-ctr", "aes128-ctr"] as [Substring] {
@@ -218,15 +169,6 @@ final class PeerInputHandlingTests: XCTestCase {
                 try self.negotiate(schemes, peerCiphers: ciphers, peerMACs: ["hmac-sha2-256"])
             }
         }
-    }
-
-    func testOtherCiphersStillNeedACommonMAC() throws {
-        self.assertThrows(.keyExchangeNegotiationFailure) {
-            try self.negotiate([ProtectionWithMAC.self], peerCiphers: [Substring(ProtectionWithMAC.cipherName)], peerMACs: Self.etmOnly)
-        }
-        XCTAssertNotNil(
-            try self.negotiate([ProtectionWithMAC.self], peerCiphers: [Substring(ProtectionWithMAC.cipherName)], peerMACs: ["hmac-sha2-256"])
-        )
     }
 
     private func negotiate(

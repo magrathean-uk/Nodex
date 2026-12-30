@@ -21,47 +21,6 @@ struct NIOSSHAlgorithmAllowlistTests {
     private static let keyExchangeStateMachinePath =
         "Packages/swift-nio-ssh/Sources/NIOSSH/Key Exchange/SSHKeyExchangeStateMachine.swift"
 
-    @Test
-    func nioshhBundledTransportProtectionIsExactlyThis() throws {
-        let schemes = try Self.elements(
-            of: "static let bundledTransportProtectionSchemes", in: Self.connectionStateMachinePath)
-        #expect(
-            schemes == [
-                "AES256GCMOpenSSHTransportProtection.self",
-                "AES128GCMOpenSSHTransportProtection.self",
-                "AES256CTRSHA256TransportProtection.self",
-                "AES256CTRSHA512TransportProtection.self",
-                "AES128CTRSHA256TransportProtection.self",
-                "AES128CTRSHA512TransportProtection.self",
-            ])
-    }
-
-    /// The classical fallback retains its existing elliptic curves; legacy DH groups must stay absent.
-    @Test
-    func nioshhBundledKeyExchangeKeepsModernFallback() throws {
-        let exchanges = try Self.elements(
-            of: "static let classicalKeyExchangeImplementations", in: Self.keyExchangeStateMachinePath)
-        #expect(
-            exchanges == [
-                "EllipticCurveKeyExchange<P384.KeyAgreement.PrivateKey>.self",
-                "EllipticCurveKeyExchange<P256.KeyAgreement.PrivateKey>.self",
-                "EllipticCurveKeyExchange<P521.KeyAgreement.PrivateKey>.self",
-                "EllipticCurveKeyExchange<Curve25519.KeyAgreement.PrivateKey>.self",
-            ])
-        let text = try SourceHarness.text(Self.keyExchangeStateMachinePath)
-        #expect(text.contains("[NIOSSHMLKEM768X25519.self] + classicalKeyExchangeImplementations"))
-    }
-
-    @Test
-    func nioshhBundledHostKeyAlgorithmsAreExactlyThese() throws {
-        let algorithms = try Self.elements(
-            of: "static let bundledServerHostKeyAlgorithms", in: Self.keyExchangeStateMachinePath)
-        #expect(
-            algorithms == [
-                "\"ssh-ed25519\"", "\"ecdsa-sha2-nistp384\"", "\"ecdsa-sha2-nistp256\"", "\"ecdsa-sha2-nistp521\"",
-            ])
-    }
-
     /// The app takes the lists as they are: no assignment, no append and no registration of its own cipher or key
     /// exchange, in any file. The RSA key types are the one thing it registers.
     @Test

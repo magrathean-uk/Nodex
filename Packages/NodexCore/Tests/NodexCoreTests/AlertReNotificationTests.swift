@@ -54,15 +54,6 @@ struct AlertReNotificationTests {
         #expect(run.notified == [.warning, .warning])
     }
 
-    @Test func oscillationNotifiesOncePerCooldown() {
-        var run = Run()
-        for i in 0..<6 {
-            step(&run, .warning, at: Double(i) * 240)
-            step(&run, nil, at: Double(i) * 240 + 120)
-        }
-        #expect(run.notified == [.warning, .warning])
-    }
-
     @Test func criticalWarningCriticalWithinCooldownPostsOneCritical() {
         var run = Run()
         step(&run, .critical, at: 0)

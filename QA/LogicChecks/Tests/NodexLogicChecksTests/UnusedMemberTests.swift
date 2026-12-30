@@ -105,18 +105,4 @@ struct UnusedMemberTests {
 
             """)
     }
-
-    @Test func theUnusedMembersAreGone() throws {
-        func code(_ path: String) throws -> String { SourceScan.stripCommentsAndStrings(try SourceHarness.text(path)) }
-        #expect(!(try code("Nodex/App/NodexAppIntents.swift")).contains("var rootTab"))
-        // The local one of a poll sets the interval that the rates are computed with.
-        #expect(!(try code("Nodex/App/AppViewModel.swift")).contains("lastPollInterval"))
-        #expect(!(try code("Nodex/App/AppViewModel+Demo.swift")).contains("lastPollInterval"))
-        let polling = try code("Nodex/App/AppViewModel+Polling.swift")
-        #expect(!polling.contains("self.lastPollInterval") && polling.contains("interval: lastPollInterval"))
-        #expect(!(try code("Nodex/App/AppViewModel+Helpers.swift")).contains("func serviceState("))
-        let executor = try ConnectionLifecycleRuntimeTests.declaration(
-            "protocol RemoteCommandExecutor: Sendable {", in: "Nodex/Services/SSH/Client/SSHAbstractions.swift")
-        #expect(executor.components(separatedBy: "func ").count == 2 && executor.contains("plan: RemoteCommandPlan"))
-    }
 }

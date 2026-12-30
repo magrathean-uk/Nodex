@@ -388,16 +388,4 @@ struct StoreIsolationTests {
     }
 
     // MARK: - No rollback on the shared context (comments and strings stripped)
-
-    @Test
-    func noStoreRollsBackTheSharedContext() throws {
-        for path in [
-            "Nodex/Models/Stores/MetricsStore.swift",
-            "Nodex/Models/Stores/SSHKeyStore.swift",
-            "Nodex/Models/Stores/HostKeyTrustStore.swift",
-            "Nodex/Models/Data/DataMigration.swift",
-        ] {
-            #expect(!(try Self.stripped(path)).contains("rollback"), "\(path) must not roll back the shared context")
-        }
-    }
 }

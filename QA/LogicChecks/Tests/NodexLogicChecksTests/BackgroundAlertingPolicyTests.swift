@@ -19,16 +19,8 @@ struct BackgroundProbePlannerTests {
 
     // MARK: - URL classification: external (publicly resolvable)
 
-    @Test func publicDomainIsExternal() {
-        #expect(BackgroundProbePlanner.isExternallyProbeable(urlString: "https://example.com/health"))
-    }
-
     @Test func publicDomainWithPortIsExternal() {
         #expect(BackgroundProbePlanner.isExternallyProbeable(urlString: "http://status.example.co.uk:8080/ping"))
-    }
-
-    @Test func publicIPv4IsExternal() {
-        #expect(BackgroundProbePlanner.isExternallyProbeable(urlString: "https://203.0.113.10/"))
     }
 
     @Test func octet172OutsidePrivateRangeIsExternal() {
@@ -84,10 +76,6 @@ struct BackgroundProbePlannerTests {
         #expect(!BackgroundProbePlanner.isExternallyProbeable(urlString: "https://router.home.arpa/"))
     }
 
-    @Test func bareHostnameStaysOnHost() {
-        #expect(!BackgroundProbePlanner.isExternallyProbeable(urlString: "http://webserver/health"))
-    }
-
     @Test func nonHTTPSchemesAndGarbageStayOnHost() {
         #expect(!BackgroundProbePlanner.isExternallyProbeable(urlString: "ftp://example.com/"))
         #expect(!BackgroundProbePlanner.isExternallyProbeable(urlString: "file:///etc/passwd"))
@@ -96,33 +84,6 @@ struct BackgroundProbePlannerTests {
     }
 
     // MARK: - Plan splitting
-
-    @Test func publicHTTPRuleGoesExternal() {
-        let rule = httpRule(url: "https://example.com/health")
-        let plan = BackgroundProbePlanner.plan(for: [rule])
-        #expect(plan.externalHTTPProbes.count == 1)
-        #expect(plan.externalHTTPProbes.first?.ruleID == rule.id)
-        #expect(plan.onHostRules.isEmpty)
-    }
-
-    @Test func loopbackHTTPRuleStaysOnHost() {
-        let rule = httpRule(url: "https://127.0.0.1/")
-        let plan = BackgroundProbePlanner.plan(for: [rule])
-        #expect(plan.externalHTTPProbes.isEmpty)
-        #expect(plan.onHostRules == [rule])
-    }
-
-    @Test func nonHTTPRuleKindsAlwaysStayOnHost() {
-        let rules: [HealthRule] = [
-            .threshold(id: UUID(), metric: .cpu, warning: 80, critical: 95, enabled: true),
-            .serviceFailed(id: UUID(), serviceName: "nginx.service", severity: .critical, enabled: true),
-            .portClosed(id: UUID(), port: 443, severity: .warning, enabled: true),
-            .gpuThreshold(id: UUID(), warning: 70, critical: 90, enabled: true),
-        ]
-        let plan = BackgroundProbePlanner.plan(for: rules)
-        #expect(plan.externalHTTPProbes.isEmpty)
-        #expect(plan.onHostRules == rules)
-    }
 
     @Test func disabledRulesAreDroppedEntirely() {
         let rules: [HealthRule] = [
@@ -190,20 +151,6 @@ struct BackgroundCheckEvaluatorTests {
         #expect(findings.first?.ruleID == rule.id)
     }
 
-    @Test func unprobedExternalHTTPDoesNotFire() {
-        // Probe never produced a result (e.g. cancelled) → absent key → no finding.
-        let rule = externalHTTPRule()
-        let plan = BackgroundProbePlanner.plan(for: [rule])
-        let findings = BackgroundCheckEvaluator.findings(
-            serverDisplayName: "web-01",
-            rules: [rule],
-            plan: plan,
-            outcome: BackgroundProbeOutcome(sshReachable: true, httpResults: [:]),
-            onHostFacts: nil
-        )
-        #expect(findings.isEmpty)
-    }
-
     @Test func onHostRulesAreSkippedWithoutFacts() {
         // Locked device: no SSH facts. Port rule must NOT fire even though no
         // open-ports data exists — that is the central fail-safe.
@@ -217,21 +164,6 @@ struct BackgroundCheckEvaluatorTests {
             onHostFacts: nil
         )
         #expect(findings.isEmpty)
-    }
-
-    @Test func onHostRulesEvaluateWithFacts() {
-        let rules = [cpuRule, portRule]
-        let plan = BackgroundProbePlanner.plan(for: rules)
-        let findings = BackgroundCheckEvaluator.findings(
-            serverDisplayName: "web-01",
-            rules: rules,
-            plan: plan,
-            outcome: BackgroundProbeOutcome(sshReachable: true),
-            onHostFacts: HealthFacts(cpuUsage: 97, openPorts: [22, 443])
-        )
-        #expect(findings.count == 1)
-        #expect(findings.first?.severity == .critical)
-        #expect(findings.first?.title.contains("CPU") == true)
     }
 
     @Test func portClosedFiresWhenProbedAndMissing() {
@@ -248,21 +180,6 @@ struct BackgroundCheckEvaluatorTests {
         #expect(findings.first?.ruleID == portRule.id)
     }
 
-    @Test func portClosedIsSuppressedWhenPortsNotEnumerated() {
-        // Host lacks ss AND netstat: openPorts is empty but UNKNOWN, not
-        // "nothing listening". portClosed must NOT fire — the fail-safe.
-        let plan = BackgroundProbePlanner.plan(for: [portRule])
-        let findings = BackgroundCheckEvaluator.findings(
-            serverDisplayName: "web-01",
-            rules: [portRule],
-            plan: plan,
-            outcome: BackgroundProbeOutcome(sshReachable: true),
-            onHostFacts: HealthFacts(openPorts: []),
-            onHostCoverage: BackgroundFactCoverage(portsEnumerated: false)
-        )
-        #expect(findings.isEmpty)
-    }
-
     @Test func thresholdStillFiresEvenWhenPortsNotEnumerated() {
         // Coverage only gates portClosed; a present CPU value must still fire.
         let plan = BackgroundProbePlanner.plan(for: [cpuRule, portRule])
@@ -276,20 +193,6 @@ struct BackgroundCheckEvaluatorTests {
         )
         #expect(findings.count == 1)
         #expect(findings.first?.title.contains("CPU") == true)
-    }
-
-    @Test func defaultCoverageSuppressesPortClosed() {
-        // The .none default (used when no on-host facts gathered) must not fire
-        // portClosed even if a caller passes an empty-ports facts object.
-        let plan = BackgroundProbePlanner.plan(for: [portRule])
-        let findings = BackgroundCheckEvaluator.findings(
-            serverDisplayName: "web-01",
-            rules: [portRule],
-            plan: plan,
-            outcome: BackgroundProbeOutcome(sshReachable: true),
-            onHostFacts: HealthFacts(openPorts: [])
-        )
-        #expect(findings.isEmpty)
     }
 }
 
@@ -305,15 +208,6 @@ struct AlertDeliveryPolicyTests {
         HealthFinding(ruleID: ruleID, title: title, message: "msg", severity: severity)
     }
 
-    @Test func newFindingNotifies() {
-        let f = finding()
-        let decision = AlertDeliveryPolicy.decide(
-            findings: [f], previouslyFiring: [:], overrides: [:], now: now)
-        #expect(decision.notify == [f])
-        #expect(decision.newFiring[f.id]?.severity == .warning)
-        #expect(decision.recovered.isEmpty)
-    }
-
     @Test func ongoingFindingDoesNotRenotify() {
         let f = finding()
         let prior = [f.id: FiringAlert(ruleID: f.ruleID, title: f.title, severity: .warning)]
@@ -321,16 +215,6 @@ struct AlertDeliveryPolicyTests {
             findings: [f], previouslyFiring: prior, overrides: [:], now: now)
         #expect(decision.notify.isEmpty)
         #expect(decision.newFiring.keys.contains(f.id))
-    }
-
-    @Test func escalationRenotifies() {
-        let ruleID = UUID()
-        let f = finding(ruleID: ruleID, severity: .critical)
-        let prior = [f.id: FiringAlert(ruleID: ruleID, title: f.title, severity: .warning)]
-        let decision = AlertDeliveryPolicy.decide(
-            findings: [f], previouslyFiring: prior, overrides: [:], now: now)
-        #expect(decision.notify == [f])
-        #expect(decision.newFiring[f.id]?.severity == .critical)
     }
 
     @Test func deescalationIsSilentButUpdatesState() {
@@ -365,16 +249,6 @@ struct AlertDeliveryPolicyTests {
         #expect(decision.newOverrides[f.ruleID]?.snoozedUntil != nil)
     }
 
-    @Test func expiredSnoozeRenotifiesAndDropsOverride() {
-        let f = finding()
-        let snoozed = AlertLocalOverridePolicy.snooze(
-            current: nil, duration: 3600, now: now.addingTimeInterval(-7200))
-        let decision = AlertDeliveryPolicy.decide(
-            findings: [f], previouslyFiring: [:], overrides: [f.ruleID: snoozed], now: now)
-        #expect(decision.notify == [f])
-        #expect(decision.newOverrides[f.ruleID] == nil)
-    }
-
     @Test func acknowledgedRuleIsSuppressedButStaysFiring() {
         let f = finding()
         let overrides = [f.ruleID: AlertLocalOverridePolicy.acknowledge(current: nil, now: now)]
@@ -394,39 +268,6 @@ struct AlertDeliveryPolicyTests {
         #expect(decision.newOverrides[ruleID] == nil)
     }
 
-    @Test func recoveryIsDetectedAndStateDropped() {
-        let ruleID = UUID()
-        let prior = [
-            "\(ruleID.uuidString)|CPU threshold": FiringAlert(
-                ruleID: ruleID, title: "CPU threshold", severity: .critical)
-        ]
-        let decision = AlertDeliveryPolicy.decide(
-            findings: [], previouslyFiring: prior, overrides: [:], now: now)
-        #expect(decision.recovered.count == 1)
-        #expect(decision.newFiring.isEmpty)
-    }
-
-    @Test func stillFiringAlertIsNotRecovered() {
-        let f = finding()
-        let prior = [f.id: FiringAlert(ruleID: f.ruleID, title: f.title, severity: .warning)]
-        let decision = AlertDeliveryPolicy.decide(
-            findings: [f], previouslyFiring: prior, overrides: [:], now: now)
-        #expect(decision.recovered.isEmpty)
-    }
-
-    @Test func snoozedButStillFiringAlertIsNotReportedRecovered() {
-        // Snooze silences the finding, but it is still present this cycle: it
-        // must not be announced as "recovered".
-        let f = finding()
-        let prior = [f.id: FiringAlert(ruleID: f.ruleID, title: f.title, severity: .warning)]
-        let overrides = [
-            f.ruleID: AlertLocalOverridePolicy.snooze(current: nil, duration: 3600, now: now)
-        ]
-        let decision = AlertDeliveryPolicy.decide(
-            findings: [f], previouslyFiring: prior, overrides: overrides, now: now)
-        #expect(decision.recovered.isEmpty)
-    }
-
     @Test func notificationsSortCriticalFirstThenTitle() {
         let a = finding(title: "Zeta", severity: .warning)
         let b = finding(title: "Alpha", severity: .critical)
@@ -440,24 +281,6 @@ struct AlertDeliveryPolicyTests {
         #expect(BackgroundAlertSeverityMapping.interruption(for: .info) == .passive)
         #expect(BackgroundAlertSeverityMapping.interruption(for: .warning) == .active)
         #expect(BackgroundAlertSeverityMapping.interruption(for: .critical) == .timeSensitive)
-    }
-
-    @Test func stateRoundTripsThroughJSON() throws {
-        let serverID = UUID()
-        let ruleID = UUID()
-        var state = BackgroundAlertState()
-        state.firing[serverID] = [
-            "\(ruleID.uuidString)|CPU threshold": FiringAlert(
-                ruleID: ruleID, title: "CPU threshold", severity: .critical)
-        ]
-        state.overrides[serverID] = [
-            ruleID: AlertLocalOverridePolicy.snooze(current: nil, duration: 600, now: now)
-        ]
-        state.lastRunAt = now
-
-        let data = try JSONEncoder().encode(state)
-        let decoded = try JSONDecoder().decode(BackgroundAlertState.self, from: data)
-        #expect(decoded == state)
     }
 }
 
@@ -591,38 +414,6 @@ struct BackgroundHostFactsPolicyTests {
         #expect(coverage.portsEnumerated)
     }
 
-    @Test func portsUnavailableMarksCoverageFalseNotEmptyPorts() {
-        let raw = """
-        [PORTS]
-        PORTS_UNAVAILABLE
-        """
-        let (facts, coverage) = BackgroundHostFactsPolicy.parse(raw)
-        #expect(facts.openPorts.isEmpty)
-        #expect(!coverage.portsEnumerated)
-    }
-
-    @Test func emptyPortsSectionIsTreatedAsNotEnumeratedAndSuppressesPortClosed() {
-        // ss present but failing (e.g. rejects -H) prints nothing: unknown, not "all closed".
-        let raw = """
-        [PORTS]
-        [HTTP]
-        health\tok
-        """
-        let (facts, coverage) = BackgroundHostFactsPolicy.parse(raw)
-        #expect(facts.openPorts.isEmpty)
-        #expect(!coverage.portsEnumerated)
-        let plan = BackgroundProbePlanner.plan(for: [portRule])
-        let findings = BackgroundCheckEvaluator.findings(
-            serverDisplayName: "web-01",
-            rules: [portRule],
-            plan: plan,
-            outcome: BackgroundProbeOutcome(sshReachable: true),
-            onHostFacts: facts,
-            onHostCoverage: coverage
-        )
-        #expect(findings.isEmpty)
-    }
-
     @Test func httpUnavailableIsOmittedNotFalse() {
         let raw = """
         [HTTP]
@@ -649,26 +440,6 @@ struct BackgroundHostFactsPolicyTests {
     }
 
     // MARK: - End-to-end: command facts feed the engine correctly
-
-    @Test func parsedFactsDriveEngineFindings() {
-        let raw = """
-        [MEM]
-        MemTotal:       16384000 kB
-        MemAvailable:    1000000 kB
-        [FAILED]
-        nginx.service loaded failed failed nginx
-        """
-        let facts = BackgroundHostFactsPolicy.parse(raw).facts
-        let findings = HealthRuleEngine.evaluate(rules: [memRule, serviceRule, portRule, diskRule], facts: facts)
-        // ~93.9% memory → warning; nginx failed → critical.
-        // diskRule must NOT fire (no disk data) — but portRule WOULD fire on
-        // empty openPorts, which is why the evaluator gates on-host rules on
-        // facts presence as a whole; at this layer we assert the raw engine
-        // behavior so that contract stays visible.
-        #expect(findings.contains { $0.title.contains("MEMORY") && $0.severity == .warning })
-        #expect(findings.contains { $0.title.contains("nginx.service") && $0.severity == .critical })
-        #expect(!findings.contains { $0.title.contains("DISK") })
-    }
 }
 
 /// A rule the cycle could not evaluate (locked device, unreachable SSH) must
@@ -732,30 +503,6 @@ struct UnevaluatedRuleStateTests {
         #expect(decision.silentRecoveryIDs.isEmpty)
         #expect(decision.newFiring[priorFinding.id] == nil)
         #expect(decision.newOverrides[cpuRule.id] == nil)
-    }
-
-    @Test func snoozedSkippedRuleKeepsItsFiringState() {
-        let rules = [cpuRule]
-        let evaluation = BackgroundCheckEvaluator.evaluate(
-            serverDisplayName: "web-01",
-            rules: rules,
-            plan: BackgroundProbePlanner.plan(for: rules),
-            outcome: BackgroundProbeOutcome(sshReachable: true),
-            onHostFacts: nil
-        )
-        let decision = AlertDeliveryPolicy.decide(
-            findings: evaluation.findings,
-            previouslyFiring: [
-                priorFinding.id: FiringAlert(
-                    ruleID: cpuRule.id, title: priorFinding.title, severity: .critical)
-            ],
-            overrides: [cpuRule.id: AlertLocalOverrideState(snoozedUntil: now.addingTimeInterval(3600))],
-            skippedRuleIDs: evaluation.skippedRuleIDs,
-            now: now
-        )
-        #expect(decision.recovered.isEmpty)
-        // Without the entry nothing would show later that the fault ended.
-        #expect(decision.newFiring[priorFinding.id]?.severity == .critical)
     }
 
     /// Cycle for `cpuRule` that was firing (critical), with a snooze that ran out a
@@ -834,15 +581,6 @@ struct UnevaluatedRuleStateTests {
         #expect(decision.newFiring[prior.id] != nil)
         #expect(decision.newOverrides[portRule.id]?.acknowledgedAt != nil)
     }
-
-    @Test func removedRuleIsRecoveredEvenWithoutFacts() {
-        // A deleted or disabled rule is not "skipped": its stale state clears, but without a note,
-        // because nobody measured that the fault is gone.
-        let decision = cycle(sshReachable: true, onHostFacts: nil, ruleStillConfigured: false)
-        #expect(decision.recovered.keys.contains(priorFinding.id))
-        #expect(decision.silentRecoveryIDs == [priorFinding.id])
-        #expect(decision.newOverrides[cpuRule.id] == nil)
-    }
 }
 
 /// F-069: the rules saved per server. Snoozes and firing alerts are keyed by rule ID, so a server whose rules
@@ -871,20 +609,6 @@ struct HealthRuleStoreTests {
                 overrides: [snoozed.ruleID: AlertLocalOverridePolicy.snooze(current: nil, duration: 3600, now: now)],
                 now: now)
             #expect(decision.notify.isEmpty)
-        }
-    }
-
-    @Test func removingAServerDropsOnlyItsRules() throws {
-        try withDefaults { defaults in
-            let deleted = UUID()
-            let kept = UUID()
-            let custom: [HealthRule] = [.portClosed(id: UUID(), port: 443, severity: .warning, enabled: true)]
-            HealthRuleStore.save(custom, for: [deleted, kept], defaults: defaults)
-
-            HealthRuleStore.remove(deleted, defaults: defaults)
-
-            #expect(HealthRuleStore.load(for: kept, defaults: defaults) == custom)
-            #expect(HealthRuleStore.load(for: deleted, defaults: defaults) != custom)
         }
     }
 

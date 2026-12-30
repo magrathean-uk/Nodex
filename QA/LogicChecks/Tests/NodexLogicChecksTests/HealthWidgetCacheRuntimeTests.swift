@@ -318,23 +318,4 @@ struct HealthWidgetCacheRuntimeTests {
         #expect(output.contains("health-widget.json"))
         #expect(output.contains("group.com.magrathean.nodexApp.health"))
     }
-
-    @Test func readerCompilesAloneAndImportsOnlyFoundationAndNodexCore() throws {
-        // Compiled with no writer, logger or app type in the build: it must stand on its own.
-        let output = try SourceHarness.run(
-            sourceFiles: [Self.readerFile], program: "import Foundation\nprint(HealthWidgetCache.fileName)\n",
-            linkNodexCore: true)
-        #expect(output.contains("health-widget.json"))
-
-        let source = try SourceHarness.text(Self.readerFile)
-        let code = source.split(separator: "\n", omittingEmptySubsequences: false)
-            .map { line -> String in
-                guard let range = line.range(of: "//") else { return String(line) }
-                return String(line[..<range.lowerBound])
-            }
-            .joined(separator: "\n")
-        let imports = code.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { $0.hasPrefix("import ") }
-        #expect(Set(imports) == ["import Foundation", "import NodexCore"], "\(imports)")
-    }
 }

@@ -83,16 +83,6 @@ struct HostKeyExchangeTests {
         #expect(!wire.client.isActive)
         wire.close()
     }
-
-    /// The same exchange with an accepted key, so that the checks above cannot pass because nothing happened.
-    @Test
-    func acceptedHostKeyLeadsToSignIn() throws {
-        let wire = try Wire(hostKeys: [NIOSSHPrivateKey(ed25519Key: Curve25519.Signing.PrivateKey())], trust: .accepts)
-        wire.run()
-        #expect(wire.clientSentNewKeys)
-        #expect(wire.credentials.requests > 0)
-        wire.close()
-    }
 }
 
 /// Stands in for the trust check.

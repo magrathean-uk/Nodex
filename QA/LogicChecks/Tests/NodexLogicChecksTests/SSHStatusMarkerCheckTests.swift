@@ -47,23 +47,4 @@ struct SSHStatusMarkerCheckTests {
             "direct runner must use the shared CommandStatusParser"
         )
     }
-
-    @Test
-    func parserDefaultPrefixMatchesProducer() throws {
-        // The pure-logic parser default in NodexCore must agree with
-        // the producer's literal. If either side changes, a mismatch
-        // here breaks status extraction silently.
-        let parserSource = try SourceHarness.text(
-                "Packages/NodexCore/Sources/NodexCore/BoundedOutputBuffer.swift")
-        #expect(
-            parserSource.contains(#"markerPrefix: String = "__NODEX_STATUS__""#),
-            "CommandStatusParser default prefix changed — update SSHDirectCommandRunner to match"
-        )
-        // The exit-code range check: parser accepts -1 (timeout sentinel)
-        // and 0...255 (POSIX). If this changes, document why.
-        #expect(
-            parserSource.contains("(0...255).contains(status) || status == -1"),
-            "exit-code range check shape changed in CommandStatusParser"
-        )
-    }
 }

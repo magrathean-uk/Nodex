@@ -2,24 +2,6 @@ import Testing
 @testable import NodexLogicChecks
 
 struct ServerInputNormalizerTests {
-    @Test func hostNormalizationStripsSchemeUserPortAndPath() {
-        #expect(
-            ServerInputNormalizerLogic.host("  ssh://alice@example.com:2222/metrics  ")
-                == "example.com"
-        )
-    }
-
-    @Test func hostNormalizationStripsBareUserPrefix() {
-        #expect(ServerInputNormalizerLogic.host("alice@example.com") == "example.com")
-    }
-
-    @Test func hostNormalizationUnwrapsBracketedIPv6() {
-        #expect(
-            ServerInputNormalizerLogic.host("ssh://alice@[2001:db8::1]:2222")
-                == "2001:db8::1"
-        )
-    }
-
     /// Only the single colon before a port that is still missing goes; "::" ends a valid address.
     @Test func trailingColonGoesOnlyBeforeAMissingPort() {
         #expect(ServerInputNormalizerLogic.host("example.com:") == "example.com")

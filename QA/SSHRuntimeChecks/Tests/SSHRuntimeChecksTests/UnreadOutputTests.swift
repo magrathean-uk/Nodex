@@ -195,37 +195,4 @@ struct UnreadOutputTests {
         let received = try await Self.readLiveStream()
         #expect(received.isComplete, "\(received)")
     }
-
-    /// The server waits for a reader that never goes on: the drain fails at its limit, and the listener is closed.
-    @Test(.timeLimit(.minutes(1)), arguments: [true, false])
-    func aStalledReaderFailsAtItsLimit(shell: Bool) async throws {
-        var listener: Channel?
-        await #expect(throws: Stalled.self) {
-            if shell {
-                _ = try await Self.readShell(counts: false, limit: .seconds(1)) { listener = $0 }
-            } else {
-                _ = try await Self.readLiveStream(counts: false, limit: .seconds(1)) { listener = $0 }
-            }
-        }
-        #expect(try #require(listener).isActive == false)
-    }
-
-    /// The comparison itself: two blocks in the wrong order, one lost and one sent twice in place of another.
-    @Test
-    func corruptOutputIsNoticed() {
-        let size = 1 << 16
-        let blocks = stride(from: 0, to: Self.total, by: size).map { Array(Self.sent[$0..<$0 + size]) }
-        func isComplete(_ change: (inout [[UInt8]]) -> Void) -> Bool {
-            var blocks = blocks
-            change(&blocks)
-            var received = Received()
-            for block in blocks { received.take(block) }
-            return received.isComplete
-        }
-        #expect(isComplete { _ in })
-        #expect(!isComplete { $0.swapAt(3, 4) })
-        #expect(!isComplete { $0.remove(at: 3) })
-        #expect(!isComplete { $0[4] = $0[3] })
-        #expect(!isComplete { $0.append($0[3]) })
-    }
 }

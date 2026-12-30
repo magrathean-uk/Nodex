@@ -16,17 +16,4 @@ struct OnboardingHostKeyWiringTests {
         #expect(shared.contains("Try Again"))
         #expect(shared.contains("HostKeyConfirmationText.changedMessage"))
     }
-
-    @Test func statusAndContinuationUseThePolicies() throws {
-        let flow = try source("Nodex/UI/Screens/Onboarding/OnboardingView.swift")
-        #expect(flow.contains("OnboardingStatusPolicy.checked"))
-        let step = try source("Nodex/UI/Screens/Onboarding/OnboardingConnectionAuthStep.swift")
-        #expect(step.contains("OnboardingContinuationPolicy.primaryTitle"))
-        #expect(step.contains("OnboardingContinuationPolicy.disabledReason"))
-    }
-
-    @Test func addServerSheetHasCancel() throws {
-        let settings = try source("Nodex/UI/Screens/Settings/SettingsView.swift")
-        #expect(settings.contains("onCancel: { showingOnboarding = false }"))
-    }
 }

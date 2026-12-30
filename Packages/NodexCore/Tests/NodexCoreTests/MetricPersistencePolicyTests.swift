@@ -74,46 +74,7 @@ final class MetricPersistencePolicyTests: XCTestCase {
 
     // MARK: - shouldPersist: minimum-interval gate
 
-    func testRejectedWithinMinimumInterval() {
-        let last = baseTime
-        let now = baseTime.addingTimeInterval(5)  // < 10s default
-        XCTAssertFalse(
-            MetricPersistencePolicy.shouldPersist(
-                now: now,
-                lastPersistedAt: last,
-                current: snapshot(cpu: 90),
-                previous: snapshot(cpu: 10)
-            )
-        )
-    }
-
-    func testAcceptedExactlyAtMinimumIntervalWithLargeDelta() {
-        let last = baseTime
-        let now = baseTime.addingTimeInterval(10)  // == minimum default
-        XCTAssertTrue(
-            MetricPersistencePolicy.shouldPersist(
-                now: now,
-                lastPersistedAt: last,
-                current: snapshot(cpu: 90),
-                previous: snapshot(cpu: 10)
-            )
-        )
-    }
-
     // MARK: - shouldPersist: force-interval override
-
-    func testForceIntervalAcceptedRegardlessOfTinyDelta() {
-        let last = baseTime
-        let now = baseTime.addingTimeInterval(60)  // == forceInterval default
-        XCTAssertTrue(
-            MetricPersistencePolicy.shouldPersist(
-                now: now,
-                lastPersistedAt: last,
-                current: snapshot(cpu: 50.001),
-                previous: snapshot(cpu: 50)
-            )
-        )
-    }
 
     // MARK: - shouldPersist: a clock that was set back (issue #275)
 

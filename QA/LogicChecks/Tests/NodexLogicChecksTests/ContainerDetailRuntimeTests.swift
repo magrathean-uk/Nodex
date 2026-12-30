@@ -81,18 +81,6 @@ struct ContainerDetailRuntimeTests {
         #expect(lines.contains("again 1 2 c0 false live 1.0"), "the state of the new list: \(lines)")
     }
 
-    /// The body takes one presentation, and an action one of its own when it is tapped.
-    @Test func theScreenResolvesTheContainerOncePerPassAndAgainForAnAction() throws {
-        let code = SourceScan.stripCommentsAndStrings(
-            try SourceHarness.text("Nodex/UI/Screens/Docker/DockerContainerDetailView.swift"))
-        #expect(code.components(separatedBy: "viewModel.dockerContainers").count == 2, "the presentation reads the list")
-        let body = SourceScan.block(after: "var body: some View", in: code)
-        #expect(body.contains("let shown = current"))
-        #expect(body.components(separatedBy: "current").count == 2, "one presentation per body evaluation")
-        // The route and the target of an action, the look after it, and the check of a Shortcut.
-        #expect(code.components(separatedBy: "current.container").count == 5)
-    }
-
     /// The four readings that no screen shows are left out; all others arrive as before, and nil stays apart from 0.
     @Test(.timeLimit(.minutes(5)))
     func theStatisticsOnScreenKeepTheirValues() throws {

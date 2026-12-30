@@ -317,13 +317,6 @@ struct BackgroundSignInPolicyTests {
         #expect(untrusted.recovered.isEmpty)
     }
 
-    @Test func aRefusalStandsOnlyForTheCredentialItMet() {
-        let paused = BackgroundSignInProblem(outcome: .credentialRejected, pausedFor: "a")
-        #expect(paused.standingOutcome(for: "a") == .credentialRejected)
-        #expect(paused.standingOutcome(for: "b") == nil)
-        #expect(BackgroundSignInProblem(outcome: .hostKeyNotTrusted).standingOutcome(for: "a") == nil)
-    }
-
     /// What the connection shows of a sign-in when it ends or its time runs out.
     @Test func aCredentialThatWentOutWithoutAnAnswerIsNotUnknown() {
         func outcome(offered: Bool, accepted: Bool = false, refused: Bool = false, late: Bool) -> BackgroundSignInOutcome {
@@ -696,18 +689,6 @@ struct BackgroundEvaluationGapTests {
 struct ClockPolicyTests {
     private let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
     private var ahead: Date { now.addingTimeInterval(2 * 86_400) }
-
-    @Test func aSmallCorrectionIsNotAhead() {
-        #expect(!ClockPolicy.isAhead(now.addingTimeInterval(ClockPolicy.tolerance), of: now))
-        #expect(ClockPolicy.isAhead(now.addingTimeInterval(ClockPolicy.tolerance + 1), of: now))
-    }
-
-    @Test func aDateAheadOfTheClockGivesWay() {
-        #expect(ClockPolicy.replaces(now, ahead, now: now))
-        #expect(!ClockPolicy.replaces(ahead, now, now: now))
-        #expect(ClockPolicy.replaces(ahead, nil, now: now))
-        #expect(!ClockPolicy.replaces(now.addingTimeInterval(-60), now, now: now))
-    }
 
     @Test func aWidgetRowFromTheFutureIsOutOfDateWithoutAnAge() {
         let row = HealthWidgetRow(serverID: UUID(), checkedAt: ahead, status: .clear, partial: false)

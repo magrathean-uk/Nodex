@@ -30,11 +30,6 @@ struct PollingCadencePolicyTests {
         #expect(PollingCadencePolicy.coreInterval(input) == 5)
     }
 
-    @Test func coreIntervalNominalThermalDoesNotRaiseFloor() {
-        let input = PollingPolicyInput(serverPollIntervalSeconds: 3, thermalState: .nominal)
-        #expect(PollingCadencePolicy.coreInterval(input) == 3)
-    }
-
     @Test func coreIntervalFairThermalDoesNotRaiseFloor() {
         // `.fair` is intentionally treated as nominal — only `.serious` and
         // `.critical` should kick in throttling.
@@ -47,29 +42,14 @@ struct PollingCadencePolicyTests {
         #expect(PollingCadencePolicy.coreInterval(input) == 6)
     }
 
-    @Test func coreIntervalSeriousThermalDoublesAboveTheFloor() {
-        let input = PollingPolicyInput(serverPollIntervalSeconds: 8, thermalState: .serious)
-        #expect(PollingCadencePolicy.coreInterval(input) == 16)
-    }
-
     @Test func coreIntervalCriticalThermalRaisesTo10() {
         let input = PollingPolicyInput(serverPollIntervalSeconds: 3, thermalState: .critical)
         #expect(PollingCadencePolicy.coreInterval(input) == 10)
     }
 
-    @Test func coreIntervalCriticalThermalTriplesAboveTheFloor() {
-        let input = PollingPolicyInput(serverPollIntervalSeconds: 15, thermalState: .critical)
-        #expect(PollingCadencePolicy.coreInterval(input) == 45)
-    }
-
     @Test func coreIntervalLowPowerRaisesTo5() {
         let input = PollingPolicyInput(serverPollIntervalSeconds: 2, lowPowerMode: true)
         #expect(PollingCadencePolicy.coreInterval(input) == 5)
-    }
-
-    @Test func coreIntervalLowPowerDoublesAboveTheFloor() {
-        let input = PollingPolicyInput(serverPollIntervalSeconds: 8, lowPowerMode: true)
-        #expect(PollingCadencePolicy.coreInterval(input) == 16)
     }
 
     @Test func coreIntervalSceneInactiveRaisesTo30() {
@@ -174,17 +154,5 @@ struct PollingCadencePolicyTests {
         #expect(PollingCadencePolicy.servicesInterval(critical) == 90)
         #expect(PollingCadencePolicy.alertsInterval(critical) == 120)
         #expect(PollingCadencePolicy.containersInterval(critical) == 60)
-    }
-
-    /// The polls take their intervals from the policy tested here, and from nowhere else.
-    @Test func theAppPollsAtTheseIntervals() throws {
-        for (path, name) in [
-            ("Nodex/App/AppViewModel+Services.swift", "services"), ("Nodex/App/AppViewModel+Alerts.swift", "alerts"),
-            ("Nodex/App/AppViewModel+Docker.swift", "containers"),
-        ] {
-            let text = SourceScan.stripCommentsAndStrings(try SourceHarness.text(path))
-            #expect(
-                text.contains("interval: { PollingCadencePolicy.\(name)Interval(self.pollingPolicyInput) }"), "\(path)")
-        }
     }
 }

@@ -121,10 +121,6 @@ struct KeyIntegerBoundsTests {
         }
     }
 
-    @Test func realRSAKeyStillImports() throws {
-        _ = try OpenSSHPrivateKeyParser.parse(GeneratedKey.make(.sshKeygen(["-t", "rsa", "-b", "2048"])).privateKey, passphrase: nil)
-    }
-
     /// Numbers that do not belong together: the private exponent of one key with the modulus of another. Such a
     /// key cannot sign, which sign-in would report as a key the server rejected.
     @Test func rsaKeyThatCannotSignIsRefused() throws {

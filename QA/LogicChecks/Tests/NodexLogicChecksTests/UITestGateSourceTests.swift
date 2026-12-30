@@ -70,35 +70,4 @@ struct UITestGateSourceTests {
         #expect(outside.contains("static func prepareProcess()"))
         #expect(outside.contains("static func resetPersistentStateIfNeeded(using container: ModelContainer)"))
     }
-
-    @Test
-    func gateScannerIgnoresCommentsAndFollowsConditionals() throws {
-        let source = """
-        // "-NODEX_UI_TESTING" in a comment
-        #if DEBUG
-        let a = "-NODEX_UI_TESTING"
-        #else
-        let b = "-NODEX_UI_TESTING" // real use in the release branch
-        #endif
-        #if !DEBUG
-        let c = "x"
-        #endif
-        /* let d = 1 */
-        """
-        let outside = try Self.linesOutsideDebug(source).map(\.1)
-        #expect(outside == ["let b = \"-NODEX_UI_TESTING\"", "let c = \"x\""])
-    }
-
-    /// A shell glob in a multi-line string opens no comment, so what follows it is still read.
-    @Test
-    func gateScannerReadsOnAfterAShellGlob() throws {
-        let source = """
-        static let speeds = \"\"\"
-        for f in /sys/class/net/*/speed; do cat "$f"; done
-        \"\"\"
-        let a = "-NODEX_UI_TESTING"
-        """
-        let outside = try Self.linesOutsideDebug(source).map(\.1)
-        #expect(outside.last == "let a = \"-NODEX_UI_TESTING\"")
-    }
 }

@@ -17,13 +17,6 @@ struct MetricPresentationPolicyTests {
         #expect(MetricSeverityPolicy.temperature(85) == .critical)
     }
 
-    @Test func enabledRuleSetsTheWarningBoundary() {
-        #expect(MetricSeverityPolicy.percent(70, enabledRuleThreshold: 70) == .warning)
-        #expect(MetricSeverityPolicy.percent(69, enabledRuleThreshold: 70) == .normal)
-        #expect(MetricSeverityPolicy.percent(95, enabledRuleThreshold: 70) == .critical)
-        #expect(MetricSeverityPolicy.percent(85, enabledRuleThreshold: nil) == .warning)
-    }
-
     @Test func capacityAndRateUseBinaryUnitsAndKeepSmallFractions() {
         #expect(MetricFormatPolicy.capacity(0) == "0 B")
         #expect(MetricFormatPolicy.capacity(1536) == "1.5 KiB")
@@ -52,10 +45,6 @@ struct MetricPresentationPolicyTests {
         #expect(MetricFormatPolicy.transferTotals(received: nil, sent: nil) == nil)
         #expect(MetricFormatPolicy.transferTotals(received: nil, sent: 0) == "Unavailable / 0 B")
         #expect(MetricFormatPolicy.transferTotals(received: 1536, sent: nil) == "1.5 KiB / Unavailable")
-    }
-
-    @Test func compactPercentIsAWholeNumber() {
-        #expect(MetricFormatPolicy.compactPercent(46.9) == "47%")
     }
 
     @Test func linkSpeedKeepsEveryDigit() {

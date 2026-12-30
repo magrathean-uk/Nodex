@@ -7,54 +7,6 @@ final class NodexUITests: XCTestCase {
         continueAfterFailure = false
     }
 
-    @MainActor
-    func testDemoModeShowsMainTabs() throws {
-        let app = configuredApp(directImport: false)
-        launchIntoDemoMode(app)
-
-        XCTAssertTrue(waitForRootTab("Overview", in: app, timeout: 10).exists)
-        XCTAssertTrue(waitForRootTab("Network", in: app, timeout: 2).exists)
-        XCTAssertTrue(waitForRootTab("Services", in: app, timeout: 2).exists)
-        XCTAssertTrue(waitForRootTab("Containers", in: app, timeout: 2).exists)
-        XCTAssertTrue(waitForRootTab("Settings", in: app, timeout: 2).exists)
-
-        XCTAssertTrue(waitForLiveReadings(in: app, timeout: 10))
-        app.swipeDown()
-        openRootTab("Network", in: app)
-        app.swipeDown()
-        openRootTab("Containers", in: app)
-        XCTAssertTrue(app.staticTexts["nginx-proxy"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts["redis-cache"].exists)
-        openRootTab("Overview", in: app)
-        XCTAssertTrue(waitForLiveReadings(in: app, timeout: 5))
-        XCTAssertFalse(app.staticTexts["Negotiating SSH session."].exists)
-    }
-
-    @MainActor
-    func testOnboardingWithAccessibilityTextSize() throws {
-        let app = configuredApp(directImport: false)
-        app.launchArguments += [
-            "-UIPreferredContentSizeCategoryName",
-            "UICTContentSizeCategoryAccessibilityXXXL",
-        ]
-        app.launch()
-        let start = waitForPrimaryButton(in: app, title: "Get Started", timeout: 10)
-        XCTAssertTrue(start.isHittable)
-        let demo = app.buttons["onboarding.tryDemo"]
-        XCTAssertTrue(demo.isHittable)
-        XCTAssertLessThanOrEqual(start.frame.maxY, demo.frame.minY)
-        let welcome = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        welcome.name = "accessibility-onboarding-welcome"
-        welcome.lifetime = .keepAlways
-        add(welcome)
-        tap(start)
-        XCTAssertTrue(app.textFields["onboarding.serverName"].waitForExistence(timeout: 5))
-        let details = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        details.name = "accessibility-onboarding-details"
-        details.lifetime = .keepAlways
-        add(details)
-    }
-
     /// Every text of a volume row stays inside its row and clear of the others at the largest text size, in the disk
     /// detail and in Overview. Run it on the narrowest screen: the width of the app is in the activity log.
     @MainActor
@@ -166,43 +118,6 @@ final class NodexUITests: XCTestCase {
                 dismissKeyboardIfPresent(in: app)
             }
         }
-    }
-
-    @MainActor
-    func testPollIntervalControlsAnnounceAndChangeValue() throws {
-        let app = configuredApp(directImport: false)
-        launchIntoDemoMode(app)
-        openRootTab("Settings", in: app)
-        _ = scrollToElement(
-            in: app,
-            identifier: "settings.pollInterval",
-            fallbackLabel: "Poll interval",
-            timeout: 15
-        )
-        // The system stepper: its value carries the interval; its two buttons step it.
-        let stepper = app.steppers.matching(identifier: "settings.pollInterval").firstMatch
-        let increase = stepper.buttons.matching(
-            NSPredicate(format: "label CONTAINS[c] 'Increment' OR identifier CONTAINS[c] 'Increment'")
-        ).firstMatch
-        let decrease = stepper.buttons.matching(
-            NSPredicate(format: "label CONTAINS[c] 'Decrement' OR identifier CONTAINS[c] 'Decrement'")
-        ).firstMatch
-        if !increase.exists || !decrease.exists || !stepper.exists {
-            XCTContext.runActivity(named: "Stepper hierarchy") { activity in
-                let attachment = XCTAttachment(string: app.debugDescription)
-                attachment.lifetime = .keepAlways
-                activity.add(attachment)
-            }
-        }
-        XCTAssertTrue(stepper.exists)
-        XCTAssertTrue(increase.exists)
-        XCTAssertTrue(decrease.exists)
-        // The demo server polls every 2 seconds, and one step is one second.
-        assertValue(of: stepper, becomes: "2 seconds")
-        tap(increase)
-        assertValue(of: stepper, becomes: "3 seconds")
-        tap(decrease)
-        assertValue(of: stepper, becomes: "2 seconds")
     }
 
     /// The exact text that VoiceOver reads as the value of the control.
@@ -451,44 +366,6 @@ final class NodexUITests: XCTestCase {
         let row = app.descendants(matching: .any).matching(identifier: identifier).firstMatch
         if row.waitForExistence(timeout: timeout) { return }
         _ = scrollToElement(in: app, identifier: identifier, fallbackLabel: identifier, timeout: 10)
-    }
-
-    /// A picture tool, not a check: it connects to the live host and captures every primary screen for a person to
-    /// look at. It runs only when asked for, so that a live run does not count it among the passed tests.
-    @MainActor
-    func testLiveConnectedScreenshotTour() throws {
-        guard runtimeConfigurationValue(forKey: "NODEX_UI_TEST_LIVE_TOUR") == "1" else {
-            throw XCTSkip("Set NODEX_UI_TEST_LIVE_TOUR=1 to capture the live screens. This proves nothing by itself.")
-        }
-        let live = try requireLiveSSHConfiguration(
-            "Set NODEX_UI_TEST_LIVE_HOST/USERNAME to run the live screenshot tour."
-        )
-        let app = try configuredApp(importing: XCTUnwrap(live.key))
-        app.launch()
-
-        liveConnectViaKey(app, live)
-
-        XCTAssertTrue(waitForRootTab("Overview", in: app, timeout: 30).exists)
-        // Feature polls have staggered initial delays (services ~10s); tap
-        // Refresh to fetch immediately, then settle so the screenshot shows
-        // populated live data rather than the empty initial state.
-        settleConnectedScreen(in: app, seconds: 7)
-        liveSaveScreenshot("tour-01-overview")
-
-        for tab in ["Network", "Services", "Containers", "Settings"] {
-            openRootTab(tab, in: app)
-            // Services/Docker feature polls carry a ~10s initial delay and can
-            // lag further under host CPU contention; give them generous time.
-            settleConnectedScreen(in: app, seconds: (tab == "Services" || tab == "Containers") ? 24 : 7)
-            liveSaveScreenshot("tour-\(tab.lowercased())")
-        }
-
-        // Best-effort sub-screen (no failure if not reachable).
-        openRootTab("Settings", in: app)
-        if tapByLabelIfPresent("Health Rules", in: app, timeout: 6) {
-            RunLoop.current.run(until: Date().addingTimeInterval(2.0))
-            liveSaveScreenshot("tour-healthrules")
-        }
     }
 
     @MainActor

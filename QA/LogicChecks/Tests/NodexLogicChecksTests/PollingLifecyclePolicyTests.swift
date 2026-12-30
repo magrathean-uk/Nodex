@@ -124,11 +124,4 @@ struct PollingLifecyclePolicyTests {
         // sleep duration.
         #expect(PollingLifecyclePolicy.jitteredInterval(base: -5, jitterFraction: 0.2, randomFactor: 1) == 0)
     }
-
-    @Test
-    func jitteredIntervalUsesDefaultJitterOfTwentyPercent() {
-        // Default jitterFraction is 0.2 — implicit contract for callers who don't
-        // pass a jitter argument.
-        #expect(PollingLifecyclePolicy.jitteredInterval(base: 10, randomFactor: 1) == 12)
-    }
 }

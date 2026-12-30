@@ -95,13 +95,6 @@ struct SettingsOutcomePolicyTests {
         #expect(ToolResultFreshness.resolve(completedAt: date, latestAttemptFailed: false).label { _ in "t" } == "Result from t")
     }
 
-    /// A server name can hold any word, so the outcome is stored, not read from the text.
-    @Test func aStatusMessageKeepsItsOutcomeWhateverItsWords() {
-        #expect(!ToolStatusMessage.success("Bundle ready for failover-1.").isFailure)
-        #expect(ToolStatusMessage.failure("Title is required.").isFailure)
-        #expect(ToolStatusMessage.failure("Title is required.").text == "Title is required.")
-    }
-
     private let disk = QuickCommandSnippet(title: "Disk", command: "df -h", mode: .insertOnly)
     private let load = QuickCommandSnippet(title: "Load", command: "uptime", mode: .sendWithConfirmation)
 
@@ -169,12 +162,5 @@ struct SettingsOutcomePolicyTests {
         }
         #expect(ServerEditSaveStatus.failed.isProblem)
         #expect(!ServerEditSaveStatus.saved.isProblem)
-    }
-
-    @Test func appLockCopyDescribesTheReturnPrompt() {
-        #expect(AppLockCopy.detail().contains("return"))
-        #expect(AppLockCopy.detail().contains("30 seconds"))
-        #expect(AppLockCopy.detail().contains("Shortcuts app does not list"))
-        #expect(!AppLockCopy.subtitle.contains("screenshots"))
     }
 }

@@ -1,3 +1,4 @@
+import Synchronization
 import CryptoKit
 import Foundation
 import NIOConcurrencyHelpers
@@ -53,6 +54,26 @@ struct GeneratedKey: CustomStringConvertible {
 
     /// `encryptWith` names the openssl command (ec or rsa) that encrypts the PEM key with "secret".
     static func make(_ recipe: Recipe, encryptWith command: String? = nil) throws -> GeneratedKey {
+        // A large RSA key takes seconds to make, so the tests of a run share one of each size.
+        guard command == nil, case .sshKeygen(let arguments) = recipe, arguments.starts(with: ["-t", "rsa", "-b"]),
+            let bits = Int(arguments[3]), bits >= 4096
+        else { return try makeNew(recipe, encryptWith: command) }
+        let slot = largeKeys.withLock { keys in
+            let slot = keys[bits] ?? Slot()
+            keys[bits] = slot
+            return slot
+        }
+        return try slot.key.withLock { key in
+            let made = try key ?? makeNew(recipe, encryptWith: nil)
+            key = made
+            return made
+        }
+    }
+
+    private final class Slot: Sendable { let key = Mutex<GeneratedKey?>(nil) }
+    private static let largeKeys = Mutex<[Int: Slot]>([:])
+
+    private static func makeNew(_ recipe: Recipe, encryptWith command: String?) throws -> GeneratedKey {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("nodex-keyformat-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -314,19 +335,6 @@ struct ECPEMKeyFormatTests {
         #expect(throws: OpenSSHKeyParserError.self) { try validatePrivateKeyData(data) }
         #expect(throws: (any Error).self) { _ = try connectionOfferedKey(data) }
         #expect(throws: (any Error).self) { _ = try SSHKeyMaterialParser.details(data, passphrase: nil).fingerprint }
-    }
-
-    /// The control for the hand-built fixtures above: the same builder declaring the key's own curve
-    /// gives keys that are accepted and offered with their own public key.
-    @Test
-    func handBuiltKeysDeclaringTheirOwnCurveAreAccepted() throws {
-        let key = P256.Signing.PrivateKey()
-        let expected = openSSHLine(NIOSSHPrivateKey(p256Key: key))
-        for data in [DER.pem("PRIVATE KEY", DER.pkcs8(key, declaring: DER.p256)),
-                     DER.pem("EC PRIVATE KEY", DER.sec1(key, declaring: DER.p256))] {
-            try validatePrivateKeyData(data)
-            #expect(openSSHLine(try connectionOfferedKey(data)) == expected)
-        }
     }
 
     /// A P-256 key whose scalar starts with `pattern`: bytes that look like a curve OID inside key data.

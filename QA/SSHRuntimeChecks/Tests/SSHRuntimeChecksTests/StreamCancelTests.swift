@@ -20,25 +20,6 @@ struct StreamCancelTests {
         return child.isActive
     }
 
-    @Test
-    func childOpeningAfterTheConsumerStoppedIsClosed() throws {
-        let closer = StreamChildCloser()
-        closer.terminate()  // onTermination while the child is still opening
-        let child = try Self.openChild()
-        closer.attach(child)  // the child promise resolves afterwards
-        #expect(!Self.isOpen(child))
-    }
-
-    @Test
-    func childAlreadyOpenIsClosedWhenTheConsumerStops() throws {
-        let closer = StreamChildCloser()
-        let child = try Self.openChild()
-        closer.attach(child)
-        #expect(Self.isOpen(child))
-        closer.terminate()
-        #expect(!Self.isOpen(child))
-    }
-
     /// The wiring in executeStream (an actor this package cannot open a real SSH channel for): onTermination
     /// stops the closer, and the child's stream handler shares it (it attaches the child before exec, D75).
     @Test

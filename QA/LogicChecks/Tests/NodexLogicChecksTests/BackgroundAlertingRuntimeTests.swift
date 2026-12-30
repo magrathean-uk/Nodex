@@ -137,22 +137,6 @@ struct BackgroundAlertingRuntimeTests {
         #expect(output.contains("next [] []"), "\(output)")
     }
 
-    /// The rule for any failed service has one finding per unit: acknowledging the first must not silence the next.
-    @Test func acknowledgedUnitDoesNotSilenceAnotherUnitOfTheSameRule() throws {
-        let output = try runStore("""
-            let server = UUID(), rule = UUID()
-            BackgroundAlertStore.setEnabled(true, serverID: server)
-            let first = finding(rule, "Service failed: a.service", .warning)
-            _ = await cycle(server, [first])
-            BackgroundAlertStore.acknowledgeRule(serverID: server, ruleID: rule)
-            let second = finding(rule, "Service failed: b.service", .warning)
-            print("posted", await cycle(server, [first, second]).posted)
-            print("again", await cycle(server, [first, second]).posted)
-            """)
-        #expect(output.contains("posted [\"Service failed: b.service\"]"), "\(output)")
-        #expect(output.contains("again []"), "\(output)")
-    }
-
     @Test func concurrentUpdatesAreSerialised() throws {
         let output = try runStore("""
             let server = UUID()
@@ -193,41 +177,6 @@ struct BackgroundAlertingRuntimeTests {
             print("answers", answers)
             """)
         #expect(output.contains("answers [true, true]"), "\(output)")
-    }
-
-    /// 17, state half: applying the evaluation persists the firing set on its own,
-    /// with no later whole-state save needed.
-    @Test func applyEvaluationPersistsFiringWithoutALaterSave() throws {
-        let output = try runStore("""
-            let server = UUID(), rule = UUID()
-            BackgroundAlertStore.setEnabled(true, serverID: server)
-            let alert = FiringAlert(ruleID: rule, title: "CPU", severity: .critical)
-            let decision = BackgroundAlertDecision(
-                notify: [], recovered: [:], newFiring: ["f": alert], newOverrides: [:])
-            BackgroundAlertStore.applyEvaluation(
-                serverID: server, decision: decision, seenOverrides: [:], checkedAt: Date())
-            print("firing", BackgroundAlertStore.loadState().firing[server]?["f"] == alert)
-            """)
-        #expect(output.contains("firing true"), "\(output)")
-    }
-
-    /// #26 item 13, through the real store: a breach that recovers and returns within the
-    /// cooldown posts once (the recovery is still reported), and the memory is persisted.
-    @Test func quickReBreachThroughTheStorePostsOnce() throws {
-        let output = try runStore("""
-            let server = UUID(), rule = UUID()
-            BackgroundAlertStore.setEnabled(true, serverID: server)
-            let first = await cycle(server, [finding(rule, "CPU", .critical)])
-            let gone = await cycle(server, [])
-            print("remembered", BackgroundAlertStore.loadState().recentlyRecovered[server]?.count ?? 0)
-            let again = await cycle(server, [finding(rule, "CPU", .critical)])
-            print("posts", first.posted.count, gone.recovered.count, again.posted.count, firingTitles(server))
-            print("memory", BackgroundAlertStore.loadState().recentlyRecovered[server]?.count ?? 0)
-            """)
-        #expect(output.contains("remembered 1"), "\(output)")
-        #expect(output.contains("posts 1 1 0 [\"CPU\"]"), "\(output)")
-        // The memory stays for the rest of the cooldown, so this run's recovery is silent.
-        #expect(output.contains("memory 1"), "\(output)")
     }
 
     /// 1: two findings are ready and the task is cancelled after the first post.

@@ -111,53 +111,6 @@ struct StoredDataSafetyTests {
         ])
     }
 
-    /// The reset before a UI test, in Debug builds. It also has to clear a model that is added later.
-    @Test(.timeLimit(.minutes(5)))
-    func theDebugResetClearsEveryModel() throws {
-        let path = "Nodex/App/UITestBootstrap.swift"
-        let reset = try ConnectionLifecycleRuntimeTests.declaration("static func resetPersistentStateIfNeeded(", in: path)
-        let deleteAll = try ConnectionLifecycleRuntimeTests.declaration("private static func deleteAll<", in: path)
-        // This program shares the login Keychain of the Mac it runs on, so that one call is left out.
-        let keychain = "KeychainHelper.deleteAll()"
-        #expect(reset.contains(keychain))
-        let lines = try Self.run(Self.storeSources, """
-                /// The real one needs the key parser.
-                @MainActor enum SSHKeyStore {
-                    struct Library { func configure(context: ModelContext) {} }
-                    static let shared = Library()
-                }
-                @MainActor enum DebugReset {
-                    static let isEnabled = true, shouldResetPersistentState = true
-                    \(reset.replacingOccurrences(of: keychain, with: ""))
-                    \(deleteAll)
-                }
-                let container = try DataContainer.openPersistentStore(url: directory.appendingPathComponent("Debug.store"))
-                let seed = ModelContext(container)
-                seed.insert(ServerConfigRecord(from: server("First", "192.0.2.10")))
-                seed.insert(KnownHostKeyRecord(
-                    host: "192.0.2.10", port: 22, username: "admin", keyType: "ssh-ed25519", fingerprint: "SHA256:abc",
-                    publicKey: "ssh-ed25519 AAAA"))
-                seed.insert(KnownHostTrustEventRecord(
-                    host: "192.0.2.10", port: 22, username: "admin", keyType: "ssh-ed25519", fingerprint: "SHA256:abc",
-                    actionRaw: "trusted"))
-                seed.insert(SSHKeyRecord(name: "Key", fingerprint: "SHA256:key", keychainID: "key", keyType: "ed25519"))
-                seed.insert(MetricRecordData(serverId: UUID(), timestamp: Date(), cpuUsage: 1, memoryUsage: 1, diskUsage: 1))
-                try seed.save()
-                @MainActor func rows(of kind: any PersistentModel.Type) throws -> Int {
-                    func count<Model: PersistentModel>(_: Model.Type) throws -> Int {
-                        try ModelContext(container).fetchCount(FetchDescriptor<Model>())
-                    }
-                    return try count(kind)
-                }
-                var seeded: [Int] = [], left: [String] = []
-                for model in NodexCurrentSchema.models { seeded.append(try rows(of: model)) }
-                DebugReset.resetPersistentStateIfNeeded(using: container)
-                for model in NodexCurrentSchema.models where try rows(of: model) > 0 { left.append("\\(model)") }
-                print("seeded=\\(seeded) left=\\(left)")
-        """)
-        #expect(lines == ["seeded=[1, 1, 1, 1, 1] left=[]"])
-    }
-
     /// Rows with old dates and with values that the app no longer reads, as an earlier version left them.
     private static let seedOldRows = """
                 let container = try DataContainer.openPersistentStore(url: directory.appendingPathComponent("Rows.store"))

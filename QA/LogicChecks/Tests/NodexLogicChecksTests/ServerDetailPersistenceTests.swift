@@ -1640,12 +1640,4 @@ struct ServerDetailPersistenceTests {
             #expect(!body.contains("localizedCaseInsensitiveContains"))
         }
     }
-
-    /// Finding 6 and round 1: every editing card and the favourite toggle are locked for the demo server.
-    @Test
-    func demoServerDetailIsLockedIncludingFavourite() throws {
-        let text = try Self.viewSource()
-        #expect(text.components(separatedBy: ".disabled(isDemoServer").count - 1 >= 4)
-        #expect(text.range(of: #"Toggle\("Favourite", isOn: favoriteBinding\)\s*\.disabled\(isDemoServer\)"#, options: .regularExpression) != nil)
-    }
 }

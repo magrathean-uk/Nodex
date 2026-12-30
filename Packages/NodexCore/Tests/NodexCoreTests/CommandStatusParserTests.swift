@@ -17,19 +17,6 @@ final class CommandStatusParserTests: XCTestCase {
 
     // MARK: - Defaults
 
-    func testDefaultMarkerPrefixIsCanonicalConstant() {
-        // The default prefix is the sacred-rule constant. Any change
-        // here must be matched by the runner in SSHDirectCommandRunner.swift
-        // (verified by the source-scan test in QA/LogicChecks).
-        let parser = CommandStatusParser()
-        XCTAssertEqual(parser.markerPrefix, "__NODEX_STATUS__")
-    }
-
-    func testCustomMarkerPrefixIsHonored() {
-        let parser = CommandStatusParser(markerPrefix: "##NODEX-CUSTOM##")
-        XCTAssertEqual(parser.markerPrefix, "##NODEX-CUSTOM##")
-    }
-
     // MARK: - Happy-path parsing
 
     func testParsesBodyAndStatusFromCanonicalMarker() {

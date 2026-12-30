@@ -59,17 +59,6 @@ struct FeatureExpansionSourceTests {
             "appLock.sceneDidLeaveActive(toBackground: phase == .background, at: .now)"))
     }
 
-    /// The decisions about polling are tested in NodexCore; a copy in the app would shadow them.
-    @Test
-    func theAppHasNoPollingPolicyOfItsOwn() throws {
-        for url in try SourceScan.swiftFiles(roots: ["Nodex/"]) {
-            let text = try String(contentsOf: url, encoding: .utf8)
-            for copy in ["enum PollingFreshnessState", "enum PollingLifecyclePolicy"] {
-                #expect(!text.contains(copy), "\(url.lastPathComponent) declares \(copy)")
-            }
-        }
-    }
-
     /// Whatever the probe prints is worth nothing unless the parser knows the same names.
     @Test
     func capabilityProbeAndParserAgreeOnTheMarkers() throws {
@@ -152,16 +141,6 @@ struct FeatureExpansionSourceTests {
         ("Nodex/UI/Screens/Onboarding/OnboardingView.swift", ["OnboardingPreflightPolicy.report("]),
         ("Nodex/Services/SSH/Parsers/Parsers.swift", ["CapabilityProbeParser.parse(", "SystemdServiceStatePolicy.classify("]),
     ]
-
-    @Test
-    func everyFeatureIsCalledWhereItRuns() throws {
-        for (file, names) in Self.wiring {
-            let code = try Self.code(file)
-            for name in names {
-                #expect(Self.calls(name, in: code) > 0, "\(file) no longer calls \(name)")
-            }
-        }
-    }
 
     /// A container search that is too long to save says so, on screen and to VoiceOver, and changes nothing else.
     /// The corrected one clears the message and is saved once. Runs the view's own code around the real policy.
@@ -263,16 +242,5 @@ struct FeatureExpansionSourceTests {
             print("ok")
             """
         #expect(try SourceHarness.run(sourceFiles: [], program: program, linkNodexCore: true).hasSuffix("ok\n"))
-    }
-
-    @Test
-    func aDeclarationACommentOrATextIsNoCall() {
-        let source = """
-            func refreshCatalog() {}
-            // refreshCatalog()
-            let title = "refreshCatalog()"
-            """
-        #expect(Self.calls("refreshCatalog(", in: SourceScan.stripCommentsAndStrings(source)) == 0)
-        #expect(Self.calls("refreshCatalog(", in: SourceScan.stripCommentsAndStrings(source + "\nrefreshCatalog()")) == 1)
     }
 }

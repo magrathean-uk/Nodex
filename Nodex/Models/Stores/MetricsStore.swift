@@ -90,18 +90,27 @@ enum MetricsRetention {
 /// container and is saved once; a failure just discards that context, so nothing another part of the app has
 /// staged in the shared context is touched (no rollback of the shared context anywhere). Failures are
 /// logged locally (never sent anywhere) and reported to the caller.
+///
+/// A bulk delete (`delete(model:where:)`) does not wait for the save: the rows are gone at once, and dropping the
+/// context does not bring them back. So it never goes into `changes`, only into `bulkDelete`.
 @MainActor
 enum StorePersistence {
     /// Runs `changes` on a short-lived context, then one save; any failure is rethrown and the context dropped.
+    /// `bulkDelete` runs last, once nothing before it can fail any more. The save after it is for a system that does
+    /// hold a bulk delete back until then.
     static func commitThrowing(
         _ shared: ModelContext,
         changes: (ModelContext) throws -> Void = { _ in },
-        save: (ModelContext) throws -> Void = { try $0.save() }
+        save: (ModelContext) throws -> Void = { try $0.save() },
+        bulkDelete: ((ModelContext) throws -> Void)? = nil
     ) throws {
         let scratch = ModelContext(shared.container)
         scratch.autosaveEnabled = false
         try changes(scratch)
         try save(scratch)
+        guard let bulkDelete else { return }
+        try bulkDelete(scratch)
+        try scratch.save()
     }
 
     /// Same, for callers with no way to surface the error themselves: logs it and returns false.
@@ -111,10 +120,11 @@ enum StorePersistence {
         _ operation: String,
         logger: Logger = .store,
         changes: (ModelContext) throws -> Void = { _ in },
-        save: (ModelContext) throws -> Void = { try $0.save() }
+        save: (ModelContext) throws -> Void = { try $0.save() },
+        bulkDelete: ((ModelContext) throws -> Void)? = nil
     ) -> Bool {
         do {
-            try commitThrowing(shared, changes: changes, save: save)
+            try commitThrowing(shared, changes: changes, save: save, bulkDelete: bulkDelete)
             return true
         } catch {
             logger.error("\(operation, privacy: .public) failed: \(error, privacy: .public)")
@@ -384,12 +394,14 @@ final class MetricsStore {
     ) -> Bool {
         if let context = modelContext {
             let serverIdValue = serverId
-            let cleared = StorePersistence.commit(context, "Clear metric history", logger: .metrics, changes: { scratch in
-                try scratch.delete(
-                    model: MetricRecordData.self,
-                    where: #Predicate { $0.serverId == serverIdValue }
-                )
-            }, save: save)
+            let cleared = StorePersistence.commit(
+                context, "Clear metric history", logger: .metrics, save: save,
+                bulkDelete: { scratch in
+                    try scratch.delete(
+                        model: MetricRecordData.self,
+                        where: #Predicate { $0.serverId == serverIdValue }
+                    )
+                })
             guard cleared else { return false }
         } else {
             rewriteFallbackStore(excludingServerID: serverId)
@@ -424,7 +436,7 @@ final class MetricsStore {
 
         if let context = modelContext {
             // One bulk delete, so the rows are never read into memory.
-            return StorePersistence.commit(context, "Reset metric history", logger: .metrics, changes: { scratch in
+            return StorePersistence.commit(context, "Reset metric history", logger: .metrics, bulkDelete: { scratch in
                 try scratch.delete(model: MetricRecordData.self)
             })
         } else {
@@ -475,7 +487,6 @@ final class MetricsStore {
         guard !pendingRecords.isEmpty else { return }
         let recordsToPersist = Array(pendingRecords.values)
         let now = Date()
-        // Age prune: bulk delete by predicate on the timestamp index, O(1) Swift-side memory.
         let cutoff = MetricsRetention.cutoff(now: now)
         // Thinning (D66): rows from 24 h to 7 d keep one sample of each reading per 5 minutes, and its peak, on
         // disk too, so a cold fetch stays bounded. Per server at most once per thinning interval (always on the
@@ -483,16 +494,12 @@ final class MetricsStore {
         let toThin = Set(recordsToPersist.map(\.serverId)).filter { id in
             lastThinned[id].map { now.timeIntervalSince($0) >= MetricsRetention.thinningInterval } ?? true
         }
-        // One short-lived context, one save: a failed insert, prune, thinning or save is discarded whole and
-        // the samples stay queued.
+        // One short-lived context, one save: a failed insert, thinning or save is discarded whole and the samples
+        // stay queued.
         let saved = StorePersistence.commit(context, "Save metric history", logger: .metrics, changes: { scratch in
             for record in recordsToPersist {
                 scratch.insert(MetricRecordData(from: record))
             }
-            try scratch.delete(
-                model: MetricRecordData.self,
-                where: #Predicate { $0.timestamp < cutoff }
-            )
             for serverId in toThin {
                 try Self.thinPersistedRows(for: serverId, in: scratch, now: now)
             }
@@ -500,6 +507,14 @@ final class MetricsStore {
         if saved {
             pendingRecords.removeAll()
             for serverId in toThin { lastThinned[serverId] = now }
+            // Age prune: bulk delete by predicate on the timestamp index, O(1) Swift-side memory. It is a commit of
+            // its own, because the samples are saved by now and must not be queued again when only the prune fails.
+            StorePersistence.commit(context, "Prune old metric history", logger: .metrics, bulkDelete: { scratch in
+                try scratch.delete(
+                    model: MetricRecordData.self,
+                    where: #Predicate { $0.timestamp < cutoff }
+                )
+            })
         } else {
             boundPendingRecords(now: now)
         }

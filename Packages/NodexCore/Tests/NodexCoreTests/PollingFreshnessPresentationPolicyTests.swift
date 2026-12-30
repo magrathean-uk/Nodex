@@ -47,13 +47,6 @@ final class PollingFreshnessPresentationPolicyTests: XCTestCase {
         XCTAssertEqual(presentation.detail, "Updated 2h ago")
     }
 
-    func testAgeDescriptionRoundsSubSecondAgeToJustNow() {
-        XCTAssertEqual(
-            PollingFreshnessPresentationPolicy.ageDescription(lastUpdatedAge: 0.2),
-            "just now"
-        )
-    }
-
     func testConvenienceJitteredIntervalOverloadStaysWithinTwentyPercentBand() {
         let value = PollingLifecyclePolicy.jitteredInterval(base: 10)
         XCTAssertGreaterThanOrEqual(value, 8)

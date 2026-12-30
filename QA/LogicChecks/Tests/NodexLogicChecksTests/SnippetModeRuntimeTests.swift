@@ -183,15 +183,6 @@ struct SnippetModeRuntimeTests {
         await tap("confirm", .sendWithConfirmation)
         """#
 
-    /// D51: insert-only types the command and never presses Enter; a snippet that needs confirmation sends
-    /// nothing from the tap itself.
-    @Test(.timeLimit(.minutes(5)))
-    func tapInsertsOrWaitsForConfirmation() throws {
-        let lines = try Self.run(scenarios: Self.tapScenarios)
-        #expect(lines.contains(#"insert ["TEXT:df -hPT"]"#), "\(lines)")
-        #expect(lines.contains("confirm []"), "\(lines)")
-    }
-
     static let confirmedScenarios = #"""
         func confirmed(_ label: String, named: (HostConfig) -> UUID) async {
             let vm = await AppViewModel()

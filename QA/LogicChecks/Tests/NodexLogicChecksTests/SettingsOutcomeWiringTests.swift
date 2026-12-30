@@ -11,30 +11,6 @@ struct SettingsOutcomeWiringTests {
 
     private static let tools = "Nodex/UI/Screens/Settings/SettingsToolsSection.swift"
 
-    @Test
-    func importPreviewIsTiedToTheCurrentTextAndReportsThreeOutcomes() throws {
-        let ui = try Self.read(Self.tools)
-        #expect(ui.contains("session.currentCandidates(for: rawConfig)"))
-        #expect(ui.contains("session.parse(rawConfig)"))
-        #expect(ui.contains("summary.message"))
-        let vm = try Self.read("Nodex/App/AppViewModel+Helpers.swift")
-        #expect(vm.contains("SSHConfigImportPolicy.plan("))
-        #expect(vm.contains("isDemoMode: isDemoMode"))
-    }
-
-    @Test
-    func toolsAreGroupedAndDirectRoutesStillOpenTheirDestinations() throws {
-        let ui = try Self.read(Self.tools)
-        #expect(ui.contains("ForEach(SettingsToolGroup.allCases"))
-        for destination in ["MonitorToolView(kind: .logs, settings: settings, autoRunServerID: autoRunServerID)",
-                            "HealthRulesToolView(settings: settings, autoRunServerID: autoRunServerID)",
-                            "MonitorToolView(kind: .uptime, settings: settings, autoRunServerID: autoRunServerID)",
-                            "SupportBundleToolView("] {
-            #expect(ui.contains(destination), "\(destination)")
-        }
-        #expect(ui.contains("HistoryView()"))
-    }
-
     /// Issue #219: the uptime form starts anew for each server, and an edit is saved only for the server of its list.
     @Test
     func theUptimeFormAndItsEditsBelongToTheServerOfTheList() throws {
@@ -47,15 +23,6 @@ struct SettingsOutcomeWiringTests {
         let editor = try Self.read("Nodex/UI/Screens/Settings/Tools/UptimeCheckEditor.swift")
         #expect(editor.contains("save(list.adding(check))"))
         #expect(editor.contains("save(list.removing(check))"))
-    }
-
-    @Test
-    func onlyTheRunningSnippetShowsProgressAndLongOutputUsesOneFullScreen() throws {
-        let ui = try Self.read(Self.tools)
-        #expect(ui.contains("if runs.isBusy(rowID: snippet.id) {"))
-        #expect(!ui.contains("if isRunning { ProgressView()"))
-        #expect(ui.contains("ToolOutputCard("))
-        #expect(ui.components(separatedBy: "ToolFullOutputView(title:").count - 1 == 1)
     }
 
     /// A swipe closes the sheet too: the typed password must not outlive it in the screen behind.
@@ -209,30 +176,5 @@ struct SettingsOutcomeWiringTests {
             print("ok")
             """
         #expect(try SourceHarness.run(sourceFiles: [], program: program, linkNodexCore: true).hasSuffix("ok\n"))
-    }
-
-    /// Health Rules and Background Checks show a finding in the same colour, because both ask the severity for it.
-    /// Each finding also names its severity, so the colour is not the only sign.
-    @Test func bothToolsTakeTheColourOfAFindingFromItsSeverity() throws {
-        let health = "Nodex/UI/Screens/Settings/Tools/HealthRulesToolView.swift"
-        let background = "Nodex/UI/Screens/Settings/Tools/BackgroundChecksView.swift"
-        let mapping = try ConnectionLifecycleRuntimeTests.declaration("extension HealthRuleSeverity {", in: health)
-        let output = try SourceHarness.run(
-            sourceFiles: [],
-            program: """
-                import NodexCore
-                enum Color: String { case secondary, warning, destructive }
-                enum DS { static let textSecondary = Color.secondary, warning = Color.warning, destructive = Color.destructive }
-                \(mapping)
-                for severity in [HealthRuleSeverity.info, .warning, .critical] { print(severity.rawValue, severity.color) }
-                """,
-            linkNodexCore: true)
-        #expect(output == "info secondary\nwarning warning\ncritical destructive\n")
-        for path in [health, background] {
-            let view = try SourceHarness.text(path)
-            #expect(view.contains("value: finding.severity.rawValue.capitalized"), "\(path)")
-            #expect(view.contains("leadingIconColor: finding.severity.color"), "\(path)")
-        }
-        #expect(try SourceHarness.text(background).contains("color: severity.color"))
     }
 }

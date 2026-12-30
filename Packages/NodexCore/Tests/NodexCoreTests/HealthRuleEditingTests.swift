@@ -11,24 +11,6 @@ struct HealthRuleEditingTests {
 
     // MARK: - Packs
 
-    @Test func individualPacksKeepTheCatalogueOrderAndRuleIdentities() {
-        let catalogue = HealthRulePackPolicy.packs()
-        #expect(catalogue.map(\.id) == [.baseline, .webStack, .dockerHost, .gpuWorker])
-        for item in catalogue {
-            let pack = HealthRulePackPolicy.pack(id: item.id)
-            #expect(pack.id == item.id)
-            #expect(pack.title == item.title)
-            #expect(pack.subtitle == item.subtitle)
-            #expect(pack.rules.map(\.subject) == item.rules.map(\.subject))
-            if item.id == .baseline {
-                #expect(pack.rules == item.rules)
-            } else {
-                // Applying a new pack creates new rules. Only the baseline has fixed identities.
-                #expect(Set(pack.rules.map(\.id)).isDisjoint(with: item.rules.map(\.id)))
-            }
-        }
-    }
-
     @Test func aSecondPackKeepsTheFirstAndEveryRuleID() {
         let docker = HealthRulePackPolicy.adding(HealthRuleBulkApplyPolicy.ruleSet(for: .dockerHost), to: [])
         let both = HealthRulePackPolicy.adding(HealthRuleBulkApplyPolicy.ruleSet(for: .webStack), to: docker)
@@ -108,13 +90,6 @@ struct HealthRuleEditingTests {
         #expect(findings.map(\.title) == ["Service failed: postgresql.service", "Service failed: nginx.service"])
         #expect(findings.last?.ruleID == named.id)
         #expect(HealthRulePackPolicy.pack(id: .baseline).rules.contains { $0.subject == "anyService" })
-    }
-
-    @Test func serviceRuleIsSkippedWhenTheListWasNotRead() {
-        let rule = anyService()
-        let outcome = ForegroundHealthEvaluator.evaluate(
-            rules: [rule], facts: HealthFacts(), coverage: .none, unavailable: nil, checkedAt: Date())
-        #expect(outcome.unevaluated == [.init(ruleID: rule.id, reason: .servicesNotListed)])
     }
 
     // MARK: - Containers

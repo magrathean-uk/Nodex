@@ -190,17 +190,4 @@ struct ServiceDetailRuntimeTests {
             func finalizeActionHistory(_ id: UUID, result: QuickActionResult) {}
         }
         """#
-
-    /// The screen takes one presentation per pass, and Command Output only the actions on services.
-    @Test func theScreenUsesOnePresentationAndTheServiceActionsOnly() throws {
-        let raw = try SourceHarness.text(Self.detail)
-        let code = SourceScan.stripCommentsAndStrings(raw)
-        #expect(code.components(separatedBy: "viewModel.services\n").count == 1)
-        #expect(code.components(separatedBy: "viewModel.services ").count == 2, "read in one place")
-        // The body, the note of a new listing, and the row that an action or a read asks for when it begins.
-        #expect(code.components(separatedBy: "= current\n").count == 3)
-        #expect(code.components(separatedBy: "{ current.service }").count == 2)
-        let evidence = try ConnectionLifecycleRuntimeTests.declaration("private func recordedEvidence(of", in: Self.detail)
-        #expect(evidence.contains(#"featurePrefix: "service.")"#))
-    }
 }

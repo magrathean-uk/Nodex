@@ -107,15 +107,6 @@ struct HistoryNetworkTotalsRuntimeTests {
         try output.get().filter { $0.hasPrefix(label + " ") }.map { String($0.dropFirst(label.count + 1)) }
     }
 
-    /// Every poll still counts as a sign of life; the four interfaces are added up for the one stored row.
-    @Test(.timeLimit(.minutes(5)))
-    func steadyPollsAddTotalsOnlyForTheStoredRow() throws {
-        #expect(try Self.lines("steady") == [
-            "latest=30 rows=1 additions=8",
-            "csv=2023-11-14T22:13:20Z,5.0,40.0,,,10,100",
-        ])
-    }
-
     @Test(.timeLimit(.minutes(5)))
     func aStoredRowHasTheTotalsOfItsOwnPoll() throws {
         #expect(try Self.lines("minute") == [

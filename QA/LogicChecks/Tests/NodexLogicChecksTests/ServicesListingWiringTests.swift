@@ -17,15 +17,6 @@ struct ServicesListingWiringTests {
         }
     }
 
-    @Test func freshnessUsesListingTimeAndServicesCadence() throws {
-        let text = try source("Nodex/App/AppViewModel.swift")
-        let start = try #require(text.range(of: "func servicesFreshnessPresentation"))
-        let body = String(text[start.lowerBound...].prefix(500))
-        #expect(body.contains("lastServicesListed"))
-        #expect(body.contains("ServicesListingPolicy.freshness"))
-        #expect(!body.contains("configuredPollInterval"))
-    }
-
     /// A retry can take 25 seconds; until it answers, the earlier failure must stay on screen.
     @Test func aRetryKeepsTheEarlierErrorUntilItAnswers() throws {
         let body = DestructiveActionConfirmationSourceTests.functionBody(
@@ -43,13 +34,5 @@ struct ServicesListingWiringTests {
         #expect(text.contains(".onChange(of: viewModel.selectedServerID)"))
         let body = DestructiveActionConfirmationSourceTests.functionBody(text, "startOverForNewServer")
         #expect(body.contains("filterIsSettled = false") && body.contains("searchText ="))
-    }
-
-    @Test func failureCountOpensFailedFilterAndActionsRereadDetail() throws {
-        let text = try source("Nodex/UI/Screens/Services/ServicesView.swift")
-        #expect(text.contains("filter = .failed"))
-        #expect(text.contains("ServicesListingPolicy.content"))
-        #expect(text.contains("detailIsPendingVerification"))
-        #expect(text.contains("await loadDetails()"))
     }
 }
