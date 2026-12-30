@@ -1,7 +1,7 @@
 #!/bin/sh
 # Prints the LogicChecks suites that read the given app files, as a filter for swift test:
 #   swift test --package-path QA/LogicChecks --filter "$(QA/logic-tests-for.sh Nodex/App/AppViewModel+Alerts.swift)"
-# The suites that read the whole tree are always in it. They compile nothing.
+# The suites that read the whole tree are always in it.
 set -eu
 [ $# -gt 0 ] || { echo "Usage: $0 FILE... (paths from the root of the repository)" >&2; exit 2; }
 cd "$(dirname "$0")/LogicChecks/Tests/NodexLogicChecksTests"
@@ -35,7 +35,5 @@ while :; do
   [ "$before" = "$(printf '%s\n' $found | sort -u)" ] && break
 done
 
-{
-  printf '%s\n' CodeShapeTests KeychainAccessibilityChecksTests RepositorySecurityChecksTests SourceRedactionChecksTests
-  [ -z "$before" ] || grep -hoE '^(final class|struct) [A-Za-z]+Tests' $before | awk '{ print $NF }'
-} | sort -u | paste -sd '|' -
+whole=$(grep -lE 'swiftFiles\(|repoFile\("Nodex"\)|\["grep",' ./*Tests.swift)
+grep -hoE '^(final class|struct) [A-Za-z]+Tests' $before $whole | awk '{ print $NF }' | sort -u | paste -sd '|' -

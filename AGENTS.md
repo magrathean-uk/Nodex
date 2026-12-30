@@ -60,7 +60,7 @@ Run these while you work, and `QA/fast-checks.sh` once before the merge. A file 
 | `Packages/swift-nio-ssh`, `Packages/SSHPlatformCrypto` | The package's own suite and `SSHRuntimeChecks` |
 | `Packages/SSHHybridKEX`, `Packages/magrathean-stats`, `Packages/magrathean-telemetry` | The package's own suite |
 
-`QA/logic-tests-for.sh` finds the logic suites that read a file, also through a file list that one suite borrows from another. The suites that read the whole tree are always among them; they compile nothing.
+`QA/logic-tests-for.sh` finds the logic suites that read a file, also through a file list that one suite borrows from another. The suites that read the whole tree are always among them.
 
 ```bash
 swift test --package-path QA/LogicChecks --filter "$(QA/logic-tests-for.sh Nodex/App/AppViewModel+Alerts.swift)"
