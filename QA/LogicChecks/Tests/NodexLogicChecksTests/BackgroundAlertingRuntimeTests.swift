@@ -1066,14 +1066,21 @@ struct BackgroundAlertingRuntimeTests {
                 }
                 return Int(UInt16(bigEndian: address.sin_port))
             }
+            // The connection has to be open before the time is up, also on a busy Mac, so the time is long. The two
+            // listeners that never greet use all of it, side by side.
             func dial(_ port: Int) async -> BackgroundDialOutcome {
-                await ExternalProbe.sshProbe(host: "127.0.0.1", port: port, timeout: 1)
+                await ExternalProbe.sshProbe(host: "127.0.0.1", port: port, timeout: 5)
             }
-            print("silent", await dial(startListener("")))
-            print("text", await dial(startListener("220 mail ready\\r\\n")))
-            print("greeting", await dial(startListener("Welcome\\r\\nSSH-2.0-test\\r\\n")))
-            print("busy", await dial(startListener("Exceeded MaxStartups\\r\\n", closes: true)))
-            print("closed", await dial(startListener("", closes: true)))
+            async let silent = dial(startListener(""))
+            async let text = dial(startListener("220 mail ready\\r\\n"))
+            async let greeting = dial(startListener("Welcome\\r\\nSSH-2.0-test\\r\\n"))
+            async let busy = dial(startListener("Exceeded MaxStartups\\r\\n", closes: true))
+            async let closed = dial(startListener("", closes: true))
+            print("silent", await silent)
+            print("text", await text)
+            print("greeting", await greeting)
+            print("busy", await busy)
+            print("closed", await closed)
             """)
         #expect(output.contains("silent sshNotAnswering"), "\(output)")
         #expect(output.contains("text sshNotAnswering"), "\(output)")
