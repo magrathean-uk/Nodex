@@ -113,7 +113,8 @@ failure as a blocker.
   - Manual review, not enforced: `MetricsStore` bulk deletes use
     `context.delete(model:)` (whole table, allowed in a reset path such as
     `resetAll`) or `delete(model:where:)` for partial eviction, not
-    fetch + loop-delete (O(1) Swift-side memory on long histories). The one
+    fetch + loop-delete (O(1) Swift-side memory on long histories). They run
+    as `bulkDelete` of `StorePersistence`, after the save (D152). The one
     exception is `thinPersistedRows`, whose choice depends on the values: it
     reads the rows of one server between 24 hours and 7 days old, at most
     once per 5 minutes.

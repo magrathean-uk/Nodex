@@ -39,10 +39,40 @@ xcodebuild -project Nodex.xcodeproj -scheme "Nodex Dev" -configuration Debug \
 ```
 
 - Start with the smallest check that covers the change: one package, or one `--filter`. A policy change needs `NodexCore`; a change under `Nodex/Services/SSH` needs `SSHRuntimeChecks` as well, and one in `Packages/swift-nio-ssh` needs its own suite and `SSHRuntimeChecks`.
+- `LogicChecks` compiles small programs from the app's sources while it runs. It keeps them in the build folder and compiles a program again only when something in it changed, so the first run takes minutes and the next one far less. A change in `NodexCore` compiles all of them again.
 - Termex has a sibling copy of `Packages/swift-nio-ssh`, `Packages/SSHHybridKEX` and the key code. A fix in one copy is checked against the other in the same task.
 - The suites do not prove that the app compiles, so build the `Nodex Dev` scheme after changes under `Nodex/` or `NodexWidgets/`.
 - `LogicChecks` reads the old data models from the tags `release-2026-05-06`, `v6.1.0` and `v2027.1.0` for the migration tests. In a shallow clone, fetch those tags first.
 - UI tests run through the `Nodex Dev` scheme. The ones that need a real server skip themselves without a configuration (`.github/CONTRIBUTING.md`). A skipped test is not evidence.
+
+### Which tests a change needs
+
+Run these while you work, and `QA/fast-checks.sh` once before the merge. A file that is not listed runs everything.
+
+| Changed | Run |
+|---|---|
+| Documents, `marketing/` | `QA/fast-checks.sh --guards-only` |
+| A text, colour or spacing in a view | Build `Nodex Dev` and look at it |
+| One file under `Nodex/` or `NodexWidgets/` | The `LogicChecks` suites that name the file, see below; then build `Nodex Dev` |
+| `Models.swift`, `MetricsStore.swift`, `MetricRecordData.swift`, `Logging.swift` | All of `LogicChecks`, because about half of its programs use them |
+| `Nodex/Services/SSH` | The `LogicChecks` suites that name the file, and `SSHRuntimeChecks` |
+| `Packages/NodexCore` | `NodexCore` while you work; `LogicChecks` before the merge |
+| `Packages/swift-nio-ssh`, `Packages/SSHPlatformCrypto` | The package's own suite and `SSHRuntimeChecks` |
+| `Packages/SSHHybridKEX`, `Packages/magrathean-stats`, `Packages/magrathean-telemetry` | The package's own suite |
+
+A logic test names each app file that it reads, so the name of the changed file finds its suites:
+
+```bash
+f='AppViewModel+ServiceActions.swift'
+swift test --package-path QA/LogicChecks --filter "$(grep -l "/$f\"" QA/LogicChecks/Tests/NodexLogicChecksTests/*.swift | xargs grep -hoE '^(final class|struct) [A-Za-z]+Tests' | awk '{print $NF}' | sort -u | paste -sd'|' -)|CodeShapeTests|KeychainAccessibilityChecksTests|RepositorySecurityChecksTests|SourceRedactionChecksTests"
+```
+
+- The last four suites read the whole tree and compile nothing.
+- Some files were split by subject, and their tests name the first file: `splitFiles` in `SourceHarness.swift` lists them. For `AppViewModel+Alerts.swift`, search for `AppViewModel+Services.swift` too.
+
+### Adding a test
+
+Add one when nothing else would notice the fault, and see it fail without the change. Put a further input of the same call into the table that is there. Do not test a test helper, exact wording, colour or layout, what VoiceOver says, or the text of a source file; run the code instead.
 
 ## Adding a file
 
